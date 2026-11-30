@@ -667,9 +667,12 @@ Naming: overlay `naming` rendered with the shared environment, else the job id; 
 
 `util.atomic_write`: temp file in the same directory, write, flush, fsync, `os.replace`, fsync the
 directory where supported. `util.FileLock`: `<job file>.lock` created with `O_CREAT|O_EXCL` holding pid,
-host, time, command; a lock older than 10 minutes whose pid is not alive on this host is broken (event
-`resumed` notes it); otherwise `LockedError` ("job open elsewhere", exit 8). Every mutating command
-holds the lock for the whole call and writes the job file once.
+host, time, command. A lock is broken (event `resumed` notes it) when either holds: it was taken on
+this host and its pid is no longer alive (at once: a command killed mid-call must not lock the job out,
+ENG-5); or it is older than 10 minutes, whatever the host or pid (no engine call lasts that long, so
+this clears a lock left by an earlier cloud session and one whose pid was reused). Otherwise
+`LockedError` ("job open elsewhere", exit 8). Every mutating command holds the lock for the whole call
+and writes the job file once.
 
 ### 9.9 No folder (GEN-14)
 
@@ -770,7 +773,11 @@ COQUILL_END_7Q3F
 
 ### 10.2 Text responses
 
-The table below fixes the order of text lines (it overrides `Response`'s field order).
+The table below fixes the order of text lines (it overrides `Response`'s field order). Payload
+lines (`match:`/`candidate:`, `open:`, the resume card's `template:`/`unconfirmed:`/`recent:`/
+`reminder:`, `field:`/`help:`/`clause:`, `folder:`/`can:`, `batch:`, `pack:`, `stage:`/`summary:`/
+table/`question:`/`files:`) come right after `notice:`. `protocol.text.card_plain(card)` is the
+plain-chat form of a card (GEN-3).
 
 Line 1 is always `state: <state>  mode: <mode>` followed by `  job: <id>` or `  workspace: <id>` when
 there is one. States (closed set, `schema.response.State`): `collecting`, `review`, `done`, `cancelled`
@@ -780,7 +787,7 @@ when empty:
 
 | Key | Content |
 |---|---|
-| `replayed:` | `turn 4 (no changes applied)` |
+| `replayed:` | `same turn sent again; no changes applied` |
 | `notice:` | first-run notice text |
 | `accepted:` | `name; name=display (from "entered"); milestones[1].title` (display only when it differs from entered) |
 | `confirm:` | one line per value: `path "entered" -> display: reason. Ask the user.` |
@@ -890,7 +897,10 @@ Caps always applied (`protocol.budget`): `confirm:` 8 lines, gate-change lines 6
 
 Shrink order when over budget, re-measuring after each step:
 
-1. Truncate echoed values to 60 characters + `… (N chars)` and help to 160 characters.
+Always (no pressure needed): echoed values over 80 characters print as 60 + `… (N chars)`, help is cut
+at 160, line breaks in values print as ` / `.
+
+1. Truncate harder: echoes to 24 characters, help to 60.
 2. Drop `:type` codes from filled index entries.
 3. Reduce `ask:` lines from 3 to 1; drop all but the first `card:`.
 4. Print `hidden:` as names only, then as a count.
@@ -899,14 +909,20 @@ Shrink order when over budget, re-measuring after each step:
 7. Reduce `rejected:` to 3 lines plus `+M more`; `confirm:` and gate lines to 3 plus a count.
 8. Limit `accepted:` to a count.
 
+Last resort, reached only by the 400-token resume card: keep as many index entries as fit and add
+`+M more fields (status <job>)`. Interview responses never reach it (tested).
+
 Never dropped: the state line, at least 3 `confirm:` and `rejected:` lines with their counts, gate
 changes (capped), `progress:`, `error:`, `next:`. A response still over budget after step 8 is a bug;
 `tests/unit/protocol/test_budget.py` asserts T2 on an 80-field fixture for every interview state,
 including "nothing filled + 10 rejected lines".
 
 Table paging: rows in `compiled.order`; a page holds as many rows as fit `TABLE_ROWS_BUDGET` = 800
-estimated tokens, measured with `protocol.budget.row_tokens(label, value, source)`, the one row-size
-function both `job.state.review_table` (F) and `protocol.text` (D0) use. The rest of a review response
+estimated tokens, measured with `protocol.budget.row_tokens(label, value, source)` on **raw** strings (it
+truncates values at 160 → 140 + count and escapes pipes exactly as the formatter prints them; fold a
+flag into the source with `budget.source_cell(source, flag)`). F should call
+`budget.paginate_rows(rows)` (pages in order, each ≤ 800, a lone oversized row gets its own page) and
+put raw values into `ReviewRow`. The formatter omits the index, `hidden:` and `ask:` in `review`. The rest of a review response
 (state, accepted, card, progress, next) fits the remaining ~300, so the whole response stays within
 1,100. `review … page i/n`; the next page is `status <job> --table <i+1>`. For an 80-field fixture that
 is about two pages (T4a's "+2"). A correction after review re-shows only changed rows
