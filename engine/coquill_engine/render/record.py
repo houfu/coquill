@@ -181,6 +181,11 @@ def build_record(job: JobFile, compiled: CompiledTemplate) -> dict[str, Any]:
             "updated_at": job.updated_at,
             "engine_version_at_start": job.engine_version,
             "unattended": job.unattended,
+            "human_review": (
+                "no human review"
+                if job.unattended
+                else ("signed off" if job.signoff else "not signed off")
+            ),
             "review_required": job.review_required,
             "from_job": job.from_job,
         },
@@ -258,7 +263,10 @@ def render_markdown(rec: dict[str, Any]) -> str:
     else:
         lines.append("- Approval: none recorded")
     if job["unattended"]:
-        lines.append("- Unattended (fill/batch): no interview, cannot be signed off")
+        lines.append(
+            "- Unattended (fill/batch): no human review; no interview; "
+            "cannot be signed off"
+        )
     lines.append(
         "- Review: required before sign-off"
         if job["review_required"]

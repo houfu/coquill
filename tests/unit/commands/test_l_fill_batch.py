@@ -148,8 +148,10 @@ def test_unattended_runs_record_no_human_review_and_cannot_sign_off(project):
     jid = r.data["job"]
     rec = json.loads((project.job_dir(jid) / "record.json").read_text())
     assert rec["job"]["unattended"] is True and rec["signoff"] is None
+    assert rec["job"]["human_review"] == "no human review"
     md = (project.job_dir(jid) / "record.md").read_text()
-    assert "Unattended (fill/batch)" in md and "Not signed off" in md
+    assert "Unattended (fill/batch): no human review" in md
+    assert "Not signed off" in md
     s = project.cli("signoff", jid, stdin="by: H. Ang\n!end\n")
     assert s.code == 12
     assert "no human review" in s.out
