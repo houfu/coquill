@@ -105,7 +105,10 @@ TEXT_EXPECTED: dict[str, tuple[dict[str, str], list[str]]] = {
     "09_loop_index": ({"items": "list", "items.text": "text"}, []),
     # smart quotes, after docxtpl's clean_tags (the Word path; see below)
     "10_smart_quotes": (
-        {"jurisdiction": "choice[siac]", "seat": "text when jurisdiction == 'siac'"},
+        {
+            "jurisdiction": "choice[siac,other]",
+            "seat": "text when jurisdiction == 'siac'",
+        },
         [],
     ),
     "11_ws_control": ({"a": "boolean", "x_val": "text when a"}, []),
@@ -113,7 +116,7 @@ TEXT_EXPECTED: dict[str, tuple[dict[str, str], list[str]]] = {
     "12_set_macro": ({"full": "text"}, ["TPL002", "TPL003", "TPL005"]),
     "13_for_tuple": ({}, ["TPL007"]),
     "14_for_else": ({"items": "list", "items.n": "text"}, ["TPL008"]),
-    "15_dq_nospace": ({"t": "choice[a]", "v": "text when t == 'a'"}, []),
+    "15_dq_nospace": ({"t": "choice[a,other]", "v": "text when t == 'a'"}, []),
     # attribute of a non-loop name: one error per attribute read
     "16_attr_dotted_toplevel": ({}, ["TPL016", "TPL016"]),
     # a tag inside a comment is never asked: warning
@@ -215,7 +218,7 @@ DOCX_PROBES = {
             "Signed by {{ signatory_name }}",
         ],
         {
-            "jurisdiction_type": "choice[siac]",
+            "jurisdiction_type": "choice[siac,other]",
             "seat_city": "text when jurisdiction_type == 'siac'",
             "parties_list": "list",
             "parties_list.name": "text",
@@ -232,7 +235,7 @@ DOCX_PROBES = {
             "{% endif %}",
         ],
         {
-            "jurisdiction_type": "choice[siac]",
+            "jurisdiction_type": "choice[siac,other]",
             "seat_city": "text when jurisdiction_type == 'siac'",
         },
         ["TPL021", "TPL021"],

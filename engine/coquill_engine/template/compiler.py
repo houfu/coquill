@@ -233,7 +233,9 @@ class _Compiler:
         if key in self._noted:
             return
         self._noted.add(key)
-        self.findings.append(_make(code, location=loc, subject=subject, **data))
+        from coquill_engine.lint.registry import make
+
+        self.findings.append(make(code, location=loc, subject=subject, **data))
 
     def unsupported(self, exc: Any, loc: SourceLocation) -> None:
         data = dict(exc.data)
@@ -728,35 +730,6 @@ class _Compiler:
                         lu.items[attr].open_choice = True
 
 
-def _make(code: str, *, location, subject, **data) -> Finding:
-    """``lint.registry.make``, tolerating registry templates that
-    ``str.format`` cannot parse (TPL004, TPL008, TPL020, TPL021, TPL022 hold a
-    literal ``{%`` / ``{#``): those are filled by plain substitution."""
-    from coquill_engine.lint import registry
-
-    try:
-        return registry.make(code, location=location, subject=subject, **data)
-    except (ValueError, IndexError):
-        entry = registry.get(code)
-
-        def fill(text: str | None) -> str | None:
-            if text is None:
-                return None
-            for k, v in data.items():
-                text = text.replace("{" + k + "}", str(v))
-            return text
-
-        return Finding(
-            code=code,
-            severity=entry.severity,
-            message=fill(entry.message),
-            location=location,
-            fix=fill(entry.fix),
-            subject=subject,
-            data=dict(data),
-        )
-
-
 def _subexprs(e: Any):
     yield e
     for a in e.args:
@@ -1011,22 +984,46 @@ def _choice_findings(
                 check(item, ofield.fields.get(attr), f"{name}.{attr}")
 
 
-def _add_other(fields: dict[str, FieldSpec]) -> None:
-    def one(spec: FieldSpec) -> None:
-        if spec.type is not FieldType.CHOICE or not spec.open_choice:
+def _add_other(fields: dict[str, FieldSpec], overlay: Overlay | None) -> None:
+    """The automatic ``other`` key ("Something else").
+
+    A choice derived from template tests always has a case where none of the
+    tested values applies: the explicit ``else``/``!=`` branch
+    (``open_choice``), or the implicit empty else of an ``if``/``elif`` chain
+    without one, where the clause is simply left out. So ``other`` is added
+    unless the overlay declares the field's choices (its keys are then the
+    whole set) or, with an explicit else, an overlay-only key already reaches
+    it. The implicit case is recorded by the ``other`` ChoiceSpec itself
+    (``derived=True``, empty ``tested_at``) while ``open_choice`` stays False.
+    """
+
+    def declared(path: tuple[str, ...]) -> bool:
+        if overlay is None:
+            return False
+        of = overlay.fields.get(path[0])
+        if of is not None and len(path) == 2:
+            of = of.fields.get(path[1])
+        return bool(of is not None and of.choices)
+
+    def one(spec: FieldSpec, path: tuple[str, ...]) -> None:
+        if spec.type is not FieldType.CHOICE:
             return
-        if any(not c.derived for c in spec.choices):
-            return
+        if not any(c.derived and c.tested_at for c in spec.choices):
+            return  # not derived from template tests
         if any(c.key == "other" for c in spec.choices):
             return
+        if any(not c.derived for c in spec.choices):
+            return  # an overlay-only key covers the remaining case
+        if declared(path) and not spec.open_choice:
+            return  # the declared keys are the whole set
         spec.choices.append(
             ChoiceSpec(key="other", label="Something else", derived=True)
         )
 
-    for spec in fields.values():
-        one(spec)
-        for item in spec.item_fields.values():
-            one(item)
+    for name, spec in fields.items():
+        one(spec, (name,))
+        for attr, item in spec.item_fields.items():
+            one(item, (name, attr))
 
 
 # ---------------------------------------------------------------------------
@@ -1113,7 +1110,7 @@ def compile_source(
         comp.findings = []
         _choice_findings(compiled.fields, overlay, comp)
         findings.extend(comp.findings)
-    _add_other(compiled.fields)
+    _add_other(compiled.fields, overlay)
     compiled.findings = findings
     return compiled
 

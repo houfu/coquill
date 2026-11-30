@@ -52,7 +52,7 @@ WORD_PROBES = {
     ),
     "d2_p_tags": (
         {
-            "jurisdiction_type": "choice[siac]",
+            "jurisdiction_type": "choice[siac,other]",
             "seat_city": "text when jurisdiction_type == 'siac'",
             "parties_list": "list",
             "parties_list.name": "text",
@@ -74,7 +74,7 @@ WORD_PROBES = {
     ),
     "d4_smart_quotes": (
         {
-            "jurisdiction_type": "choice[siac]",
+            "jurisdiction_type": "choice[siac,other]",
             "seat_city": "text when jurisdiction_type == 'siac'",
         },
         ["TPL021", "TPL021"],
