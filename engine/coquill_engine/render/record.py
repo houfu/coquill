@@ -6,16 +6,339 @@ needs_review warning, unattended/no-review flag, every value with its source
 and as-entered text, the event timeline (seq, time, kind, summary), outputs
 with hashes, sign-off. The markdown says plainly that it is the engine's log
 of what was recorded, not a transcript of the conversation.
+
+Everything here is derived from the job file and the compiled template; the
+only clock read is ``util.utc_now_iso()`` (``COQUILL_NOW`` honoured) for the
+``generated_at`` stamp. Both files are written with ``util.atomic_write``.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
-from coquill_engine.errors import not_implemented
 from coquill_engine.schema.compiled import CompiledTemplate
-from coquill_engine.schema.job import JobFile
+from coquill_engine.schema.job import JobFile, ValueEntry
+
+RECORD_SCHEMA = "coquill.record/1"
+DISCLAIMER = (
+    "This is the engine's log of what was recorded for this job, generated "
+    "by code from the job file's event log. It is not a transcript of the "
+    "conversation."
+)
+
+_SOURCE_WORDS = {
+    "user": "you",
+    "default": "default",
+    "suggested": "suggested by Claude",
+    "answers": "answers file",
+    "party": "party record",
+}
+
+
+def _source_text(entry: ValueEntry) -> str:
+    kind = entry.source.kind.value
+    ref = entry.source.ref
+    if kind == "file":
+        return f"from {ref}"
+    if kind == "job":
+        return f"from job {ref}"
+    if kind == "tool":
+        return f"supplied by {ref}"
+    text = _SOURCE_WORDS.get(kind, kind)
+    if kind == "answers" and ref:
+        text += f" ({ref})"
+    return text
+
+
+def _display(compiled: CompiledTemplate, path: str, entry: ValueEntry) -> str:
+    """The value as the document prints it (falls back to the canonical)."""
+    if entry.state.value == "skipped":
+        return "(left out)"
+    if entry.state.value == "pending":
+        return "(pending)"
+    if entry.value is None:
+        return ""
+    spec = None
+    head = path.split("[", 1)[0]
+    top = compiled.fields.get(head)
+    if top is not None and "." in path:
+        spec = top.item_fields.get(path.rsplit(".", 1)[1])
+    elif top is not None:
+        spec = top
+    if spec is not None:
+        from coquill_engine.values.display import wrap
+
+        try:
+            return str(
+                wrap(
+                    spec.type.value,
+                    entry.value,
+                    fmt=spec.format,
+                    label=spec.label,
+                    display_mode=spec.display,
+                    choices=spec.choices,
+                )
+            )
+        except Exception:  # noqa: BLE001 - the record never fails on a value
+            pass
+    if isinstance(entry.value, dict) and "amount" in entry.value:
+        return f"{entry.value.get('currency', '')} {entry.value['amount']}".strip()
+    return str(entry.value)
+
+
+def _values(job: JobFile, compiled: CompiledTemplate) -> list[dict[str, Any]]:
+    rows: list[tuple[str, ValueEntry]] = list(job.scalars.items())
+    for name in sorted(job.lists):
+        for i, item in enumerate(job.lists[name], start=1):
+            for attr, entry in item.fields.items():
+                rows.append((f"{name}[{i}].{attr}", entry))
+    order = {n: i for i, n in enumerate(compiled.order)}
+    rows.sort(key=lambda r: (order.get(r[0].split("[", 1)[0], len(order)), r[0]))
+    out = []
+    for path, entry in rows:
+        out.append(
+            {
+                "path": path,
+                "value": entry.value,
+                "display": _display(compiled, path, entry),
+                "entered": entry.entered,
+                "state": entry.state.value,
+                "source": entry.source.kind.value,
+                "source_ref": entry.source.ref,
+                "source_text": _source_text(entry),
+                "quote": entry.source.quote,
+                "reason": entry.reason,
+                "turn": entry.turn,
+                "seq": entry.seq,
+            }
+        )
+    return out
+
+
+def _short(value: Any, limit: int = 60) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _summary(kind: str, data: dict[str, Any]) -> str:
+    path = data.get("path") or data.get("field") or data.get("name")
+    entry = data.get("entry") if isinstance(data.get("entry"), dict) else data
+    if kind in ("value_set", "value_changed", "value_confirmed"):
+        src = (entry.get("source") or {}).get("kind") if entry else None
+        val = entry.get("value") if entry else None
+        bits = [str(path) if path else "", "=", _short(val)]
+        if src:
+            bits.append(f"(source {src})")
+        return " ".join(b for b in bits if b)
+    if kind in ("pending", "skipped", "value_cleared", "invalidated"):
+        reason = (entry or {}).get("reason") or data.get("reason")
+        return f"{path}" + (f": {_short(reason)}" if reason else "")
+    if kind == "rule_ack":
+        return f"rule {data.get('rule_id') or data.get('rule')}"
+    if kind in ("render", "render_failed", "signoff"):
+        keys = ("path", "output_path", "output_kind", "draft", "by", "reason", "error")
+        return ", ".join(f"{k} {_short(data[k])}" for k in keys if k in data)
+    parts = [f"{k} {_short(v, 40)}" for k, v in sorted(data.items())[:4]]
+    return ", ".join(parts)
+
+
+def _approval(compiled: CompiledTemplate) -> dict[str, Any]:
+    ov = compiled.overlay
+    return {
+        "effective_status": ov.status.value,
+        "declared_status": ov.declared_status.value if ov.declared_status else None,
+        "approved_by": ov.approved_by,
+        "approved_on": ov.approved_on,
+        "approved_template_matches": ov.approved_match,
+        "pack_version": ov.version,
+    }
+
+
+def build_record(job: JobFile, compiled: CompiledTemplate) -> dict[str, Any]:
+    """The machine record (``record.json``) as a plain dict."""
+    from coquill_engine import ENGINE_VERSION, util
+    from coquill_engine.schema._base import to_jsonable
+
+    needs_review = [
+        to_jsonable(w)
+        for w in job.warnings
+        if w.code == "OVL005" or "needs_review" in (w.message or "")
+    ]
+    return {
+        "schema": RECORD_SCHEMA,
+        "note": DISCLAIMER,
+        "generated_at": util.utc_now_iso(),
+        "engine_version": ENGINE_VERSION,
+        "job": {
+            "job_id": job.job_id,
+            "job_uid": job.job_uid,
+            "version": job.version,
+            "status": job.status.value,
+            "created_at": job.created_at,
+            "updated_at": job.updated_at,
+            "engine_version_at_start": job.engine_version,
+            "unattended": job.unattended,
+            "review_required": job.review_required,
+            "from_job": job.from_job,
+        },
+        "pack": {
+            "name": job.pack or compiled.pack,
+            "display_name": compiled.overlay.display_name,
+            "template_file": compiled.template.file,
+            "template_sha256": job.template_sha256 or compiled.template.sha256,
+            "template_sha256_now": compiled.template.sha256,
+            "overlay_sha256": job.overlay_sha256,
+            "overlay_sha256_now": compiled.overlay.sha256,
+            "template_status_at_start": job.template_status,
+            **_approval(compiled),
+        },
+        "needs_review_warnings": needs_review,
+        "warnings": [to_jsonable(w) for w in job.warnings],
+        "acknowledgements": [to_jsonable(a) for a in job.acks],
+        "notice": to_jsonable(job.notice) if job.notice else None,
+        "values": _values(job, compiled),
+        "events": [
+            {
+                "seq": e.seq,
+                "at": e.at,
+                "kind": e.kind,
+                "turn": e.turn,
+                "summary": _summary(e.kind, e.data),
+            }
+            for e in job.events
+        ],
+        "outputs": [to_jsonable(o) for o in job.outputs],
+        "signoff": to_jsonable(job.signoff) if job.signoff else None,
+    }
+
+
+def _cell(value: Any) -> str:
+    if value is None or value == "":
+        return "—"
+    text = str(value).replace("\r", "").replace("\n", "<br>")
+    return text.replace("|", "\\|")
+
+
+def render_markdown(rec: dict[str, Any]) -> str:
+    job, pack = rec["job"], rec["pack"]
+    lines = [
+        f"# Record: {job['job_id']}",
+        "",
+        f"> {rec['note']}",
+        "",
+        "## Job",
+        "",
+        f"- Engine: {rec['engine_version']} (job started with "
+        f"{job['engine_version_at_start'] or 'unknown'})",
+        f"- Status: {job['status']}, version {job['version']}",
+        f"- Created: {job['created_at'] or '—'}; record generated "
+        f"{rec['generated_at']}",
+        f"- Pack: {pack['display_name'] or pack['name']} ({pack['template_file']})",
+        f"- Template sha256: {pack['template_sha256']}",
+    ]
+    if (
+        pack["template_sha256_now"]
+        and pack["template_sha256_now"] != pack["template_sha256"]
+    ):
+        lines.append(f"- Template sha256 at render: {pack['template_sha256_now']}")
+    lines += [
+        f"- Overlay sha256: {pack['overlay_sha256'] or 'none'}",
+        f"- Template status: {pack['effective_status']} (at start: "
+        f"{pack['template_status_at_start']})",
+    ]
+    if pack["approved_by"]:
+        match = pack["approved_template_matches"]
+        lines.append(
+            f"- Approved by {pack['approved_by']} on {pack['approved_on'] or '—'}"
+            + ("" if match is not False else "; the template changed since")
+        )
+    else:
+        lines.append("- Approval: none recorded")
+    if job["unattended"]:
+        lines.append("- Unattended (fill/batch): no interview, cannot be signed off")
+    lines.append(
+        "- Review: required before sign-off"
+        if job["review_required"]
+        else "- Review: not required by the pack"
+    )
+    if rec["needs_review_warnings"]:
+        lines += ["", "**Needs review:**"]
+        lines += [
+            f"- {w['code']}: {w['message']}" for w in rec["needs_review_warnings"]
+        ]
+    others = [w for w in rec["warnings"] if w not in rec["needs_review_warnings"]]
+    if others:
+        lines += ["", "## Warnings", ""]
+        lines += [f"- {w['code']} ({w['severity']}): {w['message']}" for w in others]
+    if rec["acknowledgements"]:
+        lines += ["", "## Acknowledgements", ""]
+        for a in rec["acknowledgements"]:
+            quote = f': "{a["quote"]}"' if a.get("quote") else ""
+            lines.append(f"- Rule {a['rule_id']} at {a['at']}{quote}")
+    lines += [
+        "",
+        "## Values",
+        "",
+        "| Field | Value | As entered | Source | State |",
+        "|---|---|---|---|---|",
+    ]
+    for v in rec["values"]:
+        state = v["state"] + (f" ({v['reason']})" if v["reason"] else "")
+        source = v["source_text"] + (f'; quote "{v["quote"]}"' if v["quote"] else "")
+        lines.append(
+            f"| {_cell(v['path'])} | {_cell(v['display'])} | {_cell(v['entered'])} "
+            f"| {_cell(source)} | {_cell(state)} |"
+        )
+    lines += [
+        "",
+        "## Timeline",
+        "",
+        "| # | Time | Event | Summary |",
+        "|---|---|---|---|",
+    ]
+    for e in rec["events"]:
+        lines.append(
+            f"| {e['seq']} | {e['at']} | {e['kind']} | {_cell(e['summary'])} |"
+        )
+    lines += ["", "## Outputs", ""]
+    if rec["outputs"]:
+        for o in rec["outputs"]:
+            draft = " (draft)" if o.get("draft") else ""
+            lines.append(
+                f"- {o['path']} ({o['kind']}, version {o['version']}{draft}): "
+                f"sha256 {o['sha256']}"
+            )
+    else:
+        lines.append("- none")
+    lines += ["", "## Sign-off", ""]
+    s = rec["signoff"]
+    lines.append(
+        f"- Signed off by {s['by']} at {s['at']}: {s['output_path']} "
+        f"(sha256 {s['output_sha256']})"
+        if s
+        else "- Not signed off"
+    )
+    return "\n".join(lines) + "\n"
 
 
 def write_record(job: JobFile, compiled: CompiledTemplate, job_dir: Path) -> list[Path]:
-    raise not_implemented("write_record")
+    """Write ``record.md`` and ``record.json`` into ``job_dir`` (atomic) and
+    return their paths, markdown first. Reads the job; never mutates it."""
+    from coquill_engine import util
+
+    job_dir = Path(job_dir)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    rec = build_record(job, compiled)
+    md = job_dir / "record.md"
+    js = job_dir / "record.json"
+    util.atomic_write(md, render_markdown(rec).encode("utf-8"))
+    util.atomic_write(
+        js,
+        (json.dumps(rec, ensure_ascii=False, indent=2, sort_keys=False) + "\n").encode(
+            "utf-8"
+        ),
+    )
+    return [md, js]

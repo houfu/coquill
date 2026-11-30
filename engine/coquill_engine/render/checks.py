@@ -2,11 +2,86 @@
 
 from __future__ import annotations
 
-from coquill_engine.schema.compiled import CompiledTemplate
-from coquill_engine.schema.job import JobFile
+from coquill_engine.schema.common import FieldType, Severity
+from coquill_engine.schema.compiled import CompiledTemplate, ExprRef, TreeNode
+from coquill_engine.schema.job import JobFile, ValueEntry, ValueState
 from coquill_engine.schema.lint import Finding
 from coquill_engine.schema.response import Gap
-from coquill_engine.errors import not_implemented
+
+
+def tested_names(compiled: CompiledTemplate) -> set[str]:
+    """Names whose value the template (or a field's ``when``) tests: an
+    ``if`` test or a reachability condition. A pending value there cannot
+    print ``[PENDING: …]``: the branch itself is unknown (``pending_gate``)."""
+    out: set[str] = set()
+
+    def add(ref: ExprRef | None, loop_vars: dict[str, str]) -> None:
+        if ref is None:
+            return
+        for n in ref.names:
+            head, _, attr = n.partition(".")
+            if attr and head in loop_vars:
+                out.add(f"{loop_vars[head]}.{attr}")
+            else:
+                out.add(head)
+
+    def walk(nodes: list[TreeNode], loop_vars: dict[str, str]) -> None:
+        for node in nodes:
+            if node.kind == "if":
+                for br in node.branches:
+                    add(br.test, loop_vars)
+                    walk(br.body, loop_vars)
+            elif node.kind == "for":
+                inner = dict(loop_vars)
+                if node.target and node.iter:
+                    inner[node.target] = node.iter
+                walk(node.body, inner)
+
+    walk(compiled.tree, {})
+    for name, spec in compiled.fields.items():
+        if spec.gates:
+            out.add(name)
+        if any(o.kind == "test" for o in spec.occurrences):
+            out.add(name)
+        add(spec.when, {})
+        for attr, ispec in spec.item_fields.items():
+            if any(o.kind == "test" for o in ispec.occurrences):
+                out.add(f"{name}.{attr}")
+            add(ispec.when, {spec.loop_var or "item": name})
+    return out
+
+
+def _gap_for(
+    path: str,
+    label: str,
+    entry: ValueEntry | None,
+    *,
+    required: bool,
+    has_default: bool,
+    may_stay_pending: bool,
+    is_gate: bool,
+    draft: bool,
+) -> Gap | None:
+    if entry is not None and entry.state in (ValueState.SET, ValueState.SKIPPED):
+        return None
+    if entry is None and (has_default or not required):
+        return None
+    if draft:
+        if is_gate:
+            # [PENDING] cannot stand in for a test: the branch is unknown
+            return Gap(path, "pending_gate", f"{label}: opens or closes clauses")
+        return None
+    if is_gate and entry is not None and entry.state is ValueState.PENDING:
+        # may_stay_pending does not cover a value that chooses a branch
+        return Gap(path, "pending_gate", f"{label}: opens or closes clauses")
+    if entry is None:
+        return Gap(path, "missing", label)
+    if entry.state is ValueState.NEEDS_CONFIRM:
+        why = f"{label}: {entry.reason}" if entry.reason else label
+        return Gap(path, "confirm", why)
+    if may_stay_pending:
+        return None
+    return Gap(path, "pending", label)
 
 
 def completeness(
@@ -14,11 +89,135 @@ def completeness(
 ) -> list[Gap]:
     """Gaps: missing required reachable values, pending (unless draft),
     needs_confirm values (suggested/tool/job/ambiguous: GEN-4), min_items,
-    pending gates (even in draft), escalate rules without ack."""
-    raise not_implemented("completeness")
+    pending gates (even in draft), escalate rules without ack.
+
+    Draft renders (``draft=True``) print ``[PENDING: …]`` for missing,
+    pending and unconfirmed values, so only pending gates and unacknowledged
+    escalations are gaps then. Error rules are not gaps here: ``render_job``
+    adds them from :func:`evaluate_rules`."""
+    from coquill_engine.render.context import resolve
+
+    res = resolve(job, compiled, mode="gate")
+    tested = tested_names(compiled)
+    gaps: list[Gap] = []
+    for name in compiled.order + [
+        n for n in compiled.fields if n not in compiled.order
+    ]:
+        spec = compiled.fields.get(name)
+        if spec is None or res.reach.get(name) != "true":
+            continue  # closed, or hidden behind a gate (the gate is the gap)
+        label = spec.label or name
+        if spec.type is FieldType.LIST:
+            rows = job.lists.get(name)
+            if rows is None:
+                entry = job.scalars.get(name)
+                gap = _gap_for(
+                    name,
+                    label,
+                    entry,
+                    required=spec.required,
+                    has_default=False,
+                    may_stay_pending=spec.may_stay_pending,
+                    is_gate=name in tested,
+                    draft=draft,
+                )
+                if gap:
+                    gaps.append(gap)
+                rows = []
+                if entry is not None and entry.state is ValueState.SKIPPED:
+                    continue
+            if spec.min_items and len(rows) < spec.min_items and not draft:
+                if spec.required or rows:
+                    gaps.append(
+                        Gap(
+                            name,
+                            "min_items",
+                            f"{label}: {len(rows)} of at least {spec.min_items}",
+                        )
+                    )
+            for i, item in enumerate(rows, start=1):
+                for attr, ispec in spec.item_fields.items():
+                    path = f"{name}[{i}].{attr}"
+                    if res.item_reach.get(path, "true") != "true":
+                        continue
+                    gap = _gap_for(
+                        path,
+                        f"{ispec.label or attr} ({label} {i})",
+                        item.fields.get(attr),
+                        required=ispec.required,
+                        has_default=ispec.default is not None,
+                        may_stay_pending=ispec.may_stay_pending,
+                        is_gate=f"{name}.{attr}" in tested,
+                        draft=draft,
+                    )
+                    if gap:
+                        gaps.append(gap)
+            continue
+        gap = _gap_for(
+            name,
+            label,
+            job.scalars.get(name),
+            required=spec.required,
+            has_default=spec.default is not None,
+            may_stay_pending=spec.may_stay_pending,
+            is_gate=name in tested,
+            draft=draft,
+        )
+        if gap:
+            gaps.append(gap)
+    for f in evaluate_rules(job, compiled, _resolved=res):
+        if f.code == "RUL002":
+            gaps.append(Gap(f.subject or "", "ack", f.message))
+    return gaps
 
 
-def evaluate_rules(job: JobFile, compiled: CompiledTemplate) -> list[Finding]:
+def _acked(job: JobFile, rule_id: str) -> bool:
+    return any(a.rule_id == rule_id for a in job.acks)
+
+
+def evaluate_rules(
+    job: JobFile, compiled: CompiledTemplate, *, _resolved=None
+) -> list[Finding]:
     """RUL001 per failed rule (severity = rule severity); RUL002 for an
-    unacknowledged failed escalate rule."""
-    raise not_implemented("evaluate_rules")
+    unacknowledged failed escalate rule.
+
+    A rule is evaluated only when its ``when`` is TRUE and its ``check`` is
+    TRUE or FALSE over the gate context (DESIGN.md §5.3); a check that reads
+    an unanswered, closed or skipped-and-ordered value is not evaluated yet."""
+    from coquill_engine.expr.evaluate import Truth, truth
+    from coquill_engine.lint.registry import make
+    from coquill_engine.render.context import resolve
+    from coquill_engine.values.display import PendingGate
+
+    res = _resolved or resolve(job, compiled, mode="gate")
+    findings: list[Finding] = []
+    for rule in compiled.rules:
+        try:
+            if rule.when is not None:
+                if truth(rule.when, res.context, answered=res.answered) is not (
+                    Truth.TRUE
+                ):
+                    continue
+            t = truth(rule.check, res.context, answered=res.answered)
+        except (TypeError, ArithmeticError, PendingGate):
+            continue  # e.g. ordering a skipped value: not evaluated
+        if t is not Truth.FALSE:
+            continue
+        findings.append(
+            make(
+                "RUL001",
+                subject=rule.id,
+                severity=rule.severity,
+                message=rule.message,
+                rule=rule.id,
+                fields=list(rule.fields),
+                acknowledged=(
+                    _acked(job, rule.id) if rule.severity is Severity.ESCALATE else None
+                ),
+            )
+        )
+        if rule.severity is Severity.ESCALATE and not _acked(job, rule.id):
+            findings.append(
+                make("RUL002", subject=rule.id, rule=rule.id, message=rule.message)
+            )
+    return findings
