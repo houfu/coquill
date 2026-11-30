@@ -206,10 +206,6 @@ def test_skipped_prints_empty_is_falsy_and_equals_only_skipped():
         assert s != other and not (s == other)
     assert s != w("number", "0") and s != w("boolean", False)
     assert hash(s) == hash(skipped())
-    with pytest.raises(TypeError):
-        s > 3
-    with pytest.raises(TypeError):
-        s < skipped()
 
 
 @pytest.mark.req("ENG-6", "GEN-13")
@@ -361,3 +357,44 @@ def test_a_value_cannot_forge_the_sentinels():
     from coquill_engine.values.normalise import normalise
 
     assert normalise(f"a{MARK_START}b{MARK_END}", FieldType.TEXT).text == "ab"
+
+
+ALL_WRAPPED = [
+    ("text", "x"),
+    ("date", "2026-12-05"),
+    ("money", {"amount": "5", "currency": "SGD"}),
+    ("number", "5"),
+    ("boolean", True),
+    ("choice", "a"),
+]
+
+
+@pytest.mark.req("ENG-6", "GEN-13")
+@pytest.mark.parametrize("spec_type,canonical", ALL_WRAPPED)
+def test_ordering_against_skipped_is_false_both_sides_and_equality_is_not(
+    spec_type, canonical
+):
+    v, s = w(spec_type, canonical), skipped()
+    for a, b in ((v, s), (s, v)):
+        assert (a < b) is False and (a <= b) is False
+        assert (a > b) is False and (a >= b) is False
+        assert (a == b) is False and (a != b) is True
+    assert (s < skipped()) is False and (s >= skipped()) is False
+    assert s == skipped() and not (s != skipped())
+
+
+@pytest.mark.req("ENG-6")
+def test_raw_values_order_against_skipped_as_false():
+    s = skipped()
+    for raw in (3, 2.5, Decimal("1"), "x", D(2026, 1, 1)):
+        assert (raw < s) is False and (raw > s) is False
+        assert (s < raw) is False and (s >= raw) is False
+
+
+@pytest.mark.req("ENG-6")
+def test_skipped_in_a_jinja_if_closes_the_branch_instead_of_failing():
+    jinja2 = pytest.importorskip("jinja2")
+    env = jinja2.Environment(finalize=finalize, undefined=jinja2.StrictUndefined)
+    src = "{% if a > b %}Y{% else %}N{% endif %}{% if a < b %}Y{% else %}N{% endif %}"
+    out = env.from_string(src).render(a=w("date", "2026-12-05"), b=skipped())
+    assert out == "NN"

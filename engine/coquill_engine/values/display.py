@@ -72,18 +72,26 @@ class Value:
         return NotImplemented if o is NotImplemented else self._key() == o
 
     def __lt__(self, other: Any) -> Any:
+        if isinstance(other, SkippedValue):
+            return False  # a skipped value is falsy: no ordering holds
         o = self._operand(other, True)
         return NotImplemented if o is NotImplemented else self._key() < o
 
     def __le__(self, other: Any) -> Any:
+        if isinstance(other, SkippedValue):
+            return False  # a skipped value is falsy: no ordering holds
         o = self._operand(other, True)
         return NotImplemented if o is NotImplemented else self._key() <= o
 
     def __gt__(self, other: Any) -> Any:
+        if isinstance(other, SkippedValue):
+            return False  # a skipped value is falsy: no ordering holds
         o = self._operand(other, True)
         return NotImplemented if o is NotImplemented else self._key() > o
 
     def __ge__(self, other: Any) -> Any:
+        if isinstance(other, SkippedValue):
+            return False  # a skipped value is falsy: no ordering holds
         o = self._operand(other, True)
         return NotImplemented if o is NotImplemented else self._key() >= o
 
@@ -215,6 +223,11 @@ class SkippedValue(Value):
 
     def _key(self) -> Any:
         return None
+
+    def __lt__(self, other: Any) -> Any:
+        return False
+
+    __le__ = __gt__ = __ge__ = __lt__
 
 
 class PendingValue(Value):
