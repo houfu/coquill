@@ -1,0 +1,22 @@
+schema_version: 2
+template: d4_smart_quotes.docx
+template_path: dprobes/d4_smart_quotes/d4_smart_quotes.docx
+format: docx
+analyzed_at: '2026-11-29T05:23:04Z'
+variable_count: 2
+variables:
+- name: jurisdiction_type == “siac”
+  label: Jurisdiction Type == “Siac”
+  type: boolean
+conditionals:
+- condition: jurisdiction_type == “siac”
+  gate_type: boolean
+  if_variables:
+  - name: seat_city
+    label: Seat City
+    type: text
+  else_variables: []
+loops: []
+dependencies:
+  jurisdiction_type == “siac”:
+  - seat_city

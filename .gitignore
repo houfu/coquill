@@ -30,3 +30,12 @@ build/
 
 # Claude Code internal
 .claude/worktrees/
+
+# v4 build output: the engine archive is built by tools/build_pyz.py, and
+# tools/vendor.py caches downloaded sources under build/ (already ignored above)
+coquill/skills/coquill/scripts/coquill.pyz
+coquill/skills/coquill/scripts/.coquill-*.pyz
+# The `build/` rule above would otherwise also hide the build tests
+!tests/build/
+# v3 manifest caches kept as corpus fixtures
+!tests/corpus/**/manifest.yaml

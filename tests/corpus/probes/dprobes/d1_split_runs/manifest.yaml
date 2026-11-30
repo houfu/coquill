@@ -1,0 +1,28 @@
+schema_version: 2
+template: d1_split_runs.docx
+template_path: dprobes/d1_split_runs/d1_split_runs.docx
+format: docx
+analyzed_at: '2026-11-29T05:23:04Z'
+variable_count: 4
+variables:
+- name: party_name
+  label: Party Name
+  type: text
+- name: counterparty_name
+  label: Counterparty Name
+  type: text
+- name: include_warranty
+  label: Include Warranty
+  type: boolean
+conditionals:
+- condition: include_warranty
+  gate_type: boolean
+  if_variables:
+  - name: warranty_terms
+    label: Warranty Terms
+    type: text
+  else_variables: []
+loops: []
+dependencies:
+  include_warranty:
+  - warranty_terms

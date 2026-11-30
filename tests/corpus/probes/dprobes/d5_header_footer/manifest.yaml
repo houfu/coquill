@@ -1,0 +1,19 @@
+schema_version: 2
+template: d5_header_footer.docx
+template_path: dprobes/d5_header_footer/d5_header_footer.docx
+format: docx
+analyzed_at: '2026-11-29T05:23:05Z'
+variable_count: 3
+variables:
+- name: client_name
+  label: Client Name
+  type: text
+- name: matter_ref
+  label: Matter Ref
+  type: text
+- name: firm_name
+  label: Firm Name
+  type: text
+conditionals: []
+loops: []
+dependencies: {}

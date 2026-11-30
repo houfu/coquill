@@ -1,0 +1,55 @@
+schema_version: 2
+template: template.docx
+template_path: spike2/out/edge_b/tr_if_all_rows/tpl/template.docx
+format: docx
+analyzed_at: '2026-11-29T05:56:26Z'
+variable_count: 15
+variables:
+- name: purpose
+  label: Purpose
+  type: text
+- name: effective_date
+  label: Effective Date
+  type: date
+- name: term_of_nda
+  label: Term Of Nda
+  type: text
+- name: confidentiality_period
+  label: Confidentiality Period
+  type: text
+- name: governing_law
+  label: Governing Law
+  type: text
+- name: courts
+  label: Courts
+  type: text
+- name: additional_terms
+  label: Additional Terms
+  type: text
+- name: party_1_name
+  label: Party 1 Name
+  type: text
+- name: party_1_signatory_name
+  label: Party 1 Signatory Name
+  type: text
+- name: party_1_signatory_title
+  label: Party 1 Signatory Title
+  type: text
+- name: party_1_signature_date
+  label: Party 1 Signature Date
+  type: date
+- name: party_2_name
+  label: Party 2 Name
+  type: text
+- name: party_2_signatory_name
+  label: Party 2 Signatory Name
+  type: text
+- name: party_2_signatory_title
+  label: Party 2 Signatory Title
+  type: text
+- name: party_2_signature_date
+  label: Party 2 Signature Date
+  type: date
+conditionals: []
+loops: []
+dependencies: {}

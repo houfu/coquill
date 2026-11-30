@@ -1,0 +1,205 @@
+schema_version: 2
+template: consulting_agreement.docx
+template_path: spike1/../template/consulting_agreement/consulting_agreement.docx
+format: docx
+analyzed_at: '2026-11-29T05:32:21Z'
+variable_count: 24
+meta:
+  display_name: Consulting Agreement
+  description: 'Consulting agreement between a client and an individual consultant:
+    parties, scope, milestones, compensation, optional bank-transfer details, optional
+    IP clause, governing law and arbitration.'
+variables:
+- name: agreement_date
+  label: Agreement Date
+  type: date
+  question: What date is the agreement entered into?
+  required: true
+  format_hint: Write it as it should appear, e.g. 12 January 2026
+- name: client_name
+  label: Client Name
+  type: text
+  question: What is the client's full legal name?
+  required: true
+  format_hint: e.g. Merlion Robotics Pte. Ltd.
+- name: client_address
+  label: Client Address
+  type: text
+  question: What is the client's address?
+  required: true
+  format_hint: Single line, comma separated
+- name: client_email
+  label: Client Email
+  type: email
+  question: What email address should notices to the client go to?
+  required: true
+- name: consultant_name
+  label: Consultant Name
+  type: text
+  question: What is the consultant's full name?
+  required: true
+- name: consultant_address
+  label: Consultant Address
+  type: text
+  question: What is the consultant's address?
+  required: true
+  format_hint: Single line, comma separated
+- name: consultant_email
+  label: Consultant Email
+  type: email
+  question: What is the consultant's email address?
+  required: true
+- name: services_description
+  label: Scope of Services
+  type: text
+  question: Describe the consulting services the consultant will provide.
+  required: true
+  format_hint: One sentence, no trailing full stop (the precedents have none)
+- name: compensation_amount
+  label: Total Compensation
+  type: number
+  question: What is the total compensation for the services?
+  required: true
+  format_hint: 'Figure only, with thousands separator, e.g. 48,000. AUTHOR-CHECK:
+    the form has no currency'
+- name: payment_terms
+  label: Payment Terms
+  type: text
+  question: How and when will payment be made?
+  required: true
+  format_hint: e.g. Payable in full within 30 days of invoice
+- name: governing_law
+  label: Governing Law
+  type: text
+  question: Which law governs the agreement?
+  required: true
+  format_hint: Completes 'the laws of ...', e.g. Singapore, or the State of Oregon
+- name: arbitration_institution
+  label: Arbitration Institution
+  type: text
+  question: Under which arbitration institution's rules will disputes be settled?
+  required: true
+  format_hint: Completes 'the rules of the ...', e.g. Singapore International Arbitration
+    Centre
+- name: client_signature_date
+  label: Client Signature Date
+  type: date
+  question: On what date does the client sign?
+  format_hint: Usually the agreement date
+- name: consultant_signature_date
+  label: Consultant Signature Date
+  type: date
+  question: On what date does the consultant sign?
+- name: include_bank_details
+  label: Bank Transfer Details
+  type: boolean
+  question: Should the agreement set out the consultant's bank transfer details (clause
+    4.1)?
+  default: false
+- name: include_ip_clause
+  label: Intellectual Property Clause
+  type: boolean
+  question: Should the client own all intellectual property in the deliverables (clause
+    5)?
+  default: true
+conditionals:
+- condition: include_bank_details
+  gate_type: boolean
+  if_variables:
+  - name: bank_name
+    label: Bank Name
+    type: text
+    question: Which bank should payments be sent to?
+  - name: bank_account_name
+    label: Account Name
+    type: text
+    question: What is the name on the bank account?
+  - name: bank_account_number
+    label: Account Number
+    type: text
+    question: What is the bank account number?
+  - name: bank_swift_code
+    label: SWIFT/BIC
+    type: text
+    question: What is the bank's SWIFT/BIC code?
+    format_hint: 8 or 11 characters, e.g. DBSSSGSG
+  else_variables: []
+- condition: include_ip_clause
+  gate_type: boolean
+  if_variables: []
+  else_variables: []
+loops:
+- loop_var: milestone
+  collection: milestones
+  variables:
+  - name: number
+    label: Milestone Number
+    type: text
+    question: What clause number should this milestone have?
+    format_hint: 3.1 for the first milestone, 3.2 for the second, and so on
+  - name: title
+    label: Milestone Title
+    type: text
+    question: What is the short title of this milestone?
+    format_hint: e.g. Site survey
+  - name: description
+    label: Milestone Description
+    type: text
+    question: Describe what is delivered at this milestone.
+  - name: due_date
+    label: Milestone Due Date
+    type: date
+    question: When is this milestone due?
+    format_hint: e.g. 30 January 2026
+  label: Milestone
+  min_items: 1
+dependencies:
+  include_bank_details:
+  - bank_name
+  - bank_account_name
+  - bank_account_number
+  - bank_swift_code
+groups:
+- name: Agreement & Parties
+  variables:
+  - agreement_date
+  - client_name
+  - client_address
+  - client_email
+  - consultant_name
+  - consultant_address
+  - consultant_email
+- name: Scope of Services
+  variables:
+  - services_description
+- name: Milestones
+  loop: milestones
+  variables:
+  - number
+  - title
+  - description
+  - due_date
+- name: Compensation
+  variables:
+  - compensation_amount
+  - payment_terms
+  - include_bank_details
+- name: Bank Transfer Details
+  condition: include_bank_details
+  variables:
+  - bank_name
+  - bank_account_name
+  - bank_account_number
+  - bank_swift_code
+- name: Intellectual Property, Law & Disputes
+  variables:
+  - include_ip_clause
+  - governing_law
+  - arbitration_institution
+- name: Signatures
+  variables:
+  - client_signature_date
+  - consultant_signature_date
+validation:
+- rule: len(milestones) >= 1
+  message: Add at least one milestone.

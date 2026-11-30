@@ -1,0 +1,46 @@
+[project]
+name = "coquill"
+version = "0.0.0"
+description = "Document assembly for Claude: the CoQuill engine, its vendored dependencies and the build that packs them."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+# Runtime dependencies are vendored, not installed: see vendor/VERSIONS.toml
+# and tools/vendor.py. lxml comes from the host (tier 2 in PRD section 5.6).
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "lxml>=5",
+    "black>=24",
+]
+
+[tool.uv]
+# Nothing here is an installable distribution; uv manages the dev venv only.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = [
+    "tests/unit",
+    "tests/golden",
+    "tests/replay",
+    "tests/authoring",
+    "tests/upgrade",
+    "tests/build",
+]
+markers = [
+    "req(*ids): requirement IDs from the v4 PRD that this test covers, e.g. req(\"PKG-11\")",
+]
+addopts = "--strict-markers"
+
+[tool.black]
+target-version = ["py311"]
+# Black's default `exclude` skips every directory named build, which would skip
+# tests/build/; this is that default minus `build`, which is re-added at the root.
+exclude = '''
+/(\.direnv|\.eggs|\.git|\.hg|\.ipynb_checkpoints|\.mypy_cache|\.nox|\.pytest_cache|\.ruff_cache|\.tox|\.svn|\.venv|\.vscode|__pypackages__|_build|buck-out|dist|venv)/
+'''
+extend-exclude = '''
+^/(build|vendor|scripts|plugin|templates|docs|tests/harness|tests/scenarios|tests/fixtures)/
+'''
