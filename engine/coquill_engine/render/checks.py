@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from coquill_engine.schema.common import FieldType, Severity
 from coquill_engine.schema.compiled import CompiledTemplate, ExprRef, TreeNode
 from coquill_engine.schema.job import JobFile, ValueEntry, ValueState
@@ -97,7 +99,8 @@ def completeness(
     adds them from :func:`evaluate_rules`."""
     from coquill_engine.render.context import resolve
 
-    res = resolve(job, compiled, mode="gate")
+    # optional fields with no entry count as skipped, as the render prints them
+    res = resolve(job, compiled, mode="gate", skip_optional=True)
     tested = tested_names(compiled)
     gaps: list[Gap] = []
     for name in compiled.order + [
@@ -136,9 +139,22 @@ def completeness(
                         )
                     )
             for i, item in enumerate(rows, start=1):
+                for attr in sorted(set(item.fields) - set(spec.item_fields)):
+                    gaps.append(
+                        Gap(
+                            f"{name}[{i}].{attr}",
+                            "missing",
+                            f"stored value not usable: {name} items have no "
+                            f"field {attr}; set the item again",
+                        )
+                    )
                 for attr, ispec in spec.item_fields.items():
                     path = f"{name}[{i}].{attr}"
                     if res.item_reach.get(path, "true") != "true":
+                        continue
+                    bad = invalid_value(ispec, item.fields.get(attr))
+                    if bad:
+                        gaps.append(_bad_gap(path, bad))
                         continue
                     gap = _gap_for(
                         path,
@@ -152,6 +168,10 @@ def completeness(
                     )
                     if gap:
                         gaps.append(gap)
+            continue
+        bad = invalid_value(spec, job.scalars.get(name))
+        if bad:
+            gaps.append(_bad_gap(name, bad))
             continue
         gap = _gap_for(
             name,
@@ -171,6 +191,61 @@ def completeness(
     return gaps
 
 
+def _bad_gap(path: str, why: str) -> Gap:
+    return Gap(path, "missing", f"stored value not usable: {why}; set it again")
+
+
+def invalid_value(spec: Any, entry: ValueEntry | None) -> str | None:
+    """Why a SET entry cannot be printed for ``spec`` (F15): an edited or
+    imported job file, or choices changed since the answer was given. None
+    when it is usable (or not a SET entry)."""
+    from coquill_engine.errors import RenderError
+    from coquill_engine.render.context import _wrap
+    from coquill_engine.values.normalise import normalise
+
+    if entry is None or entry.state is not ValueState.SET:
+        return None
+    value = entry.value
+    if value is None:
+        return "it is empty (null)"
+    if spec.type in (FieldType.TEXT, FieldType.TEXT_BLOCK, FieldType.EMAIL):
+        if not isinstance(value, str):
+            return f"it is not text ({type(value).__name__})"
+        try:
+            text = normalise(value, spec.type).text
+        except Exception:  # noqa: BLE001 - EncodingRefused
+            return "it has lost characters (NUL or U+FFFD)"
+        if spec.required and not text.strip():
+            return "it is empty"
+        return None
+    if spec.type is FieldType.CHOICE:
+        keys = [c.key for c in spec.choices]
+        if not isinstance(value, str) or (keys and value not in keys):
+            return f"{value!r} is not one of {', '.join(keys) or 'the choices'}"
+        return None
+    if spec.type is FieldType.LIST:
+        return None
+    try:
+        _wrap(spec, value, False)
+    except RenderError as exc:
+        return exc.message
+    return None
+
+
+def _not_evaluable(names: list[str], res: Any) -> bool:
+    """A rule reading a skipped, pending, unanswered or closed value is not
+    evaluated yet (it neither fails nor passes)."""
+    from coquill_engine.values.display import SkippedValue
+
+    for n in names:
+        root = n.split(".", 1)[0].split("[", 1)[0]
+        if root not in res.answered or root not in res.context:
+            return True
+        if isinstance(res.context[root], SkippedValue):
+            return True
+    return False
+
+
 def _acked(job: JobFile, rule_id: str) -> bool:
     return any(a.rule_id == rule_id for a in job.acks)
 
@@ -183,7 +258,8 @@ def evaluate_rules(
 
     A rule is evaluated only when its ``when`` is TRUE and its ``check`` is
     TRUE or FALSE over the gate context (DESIGN.md §5.3); a check that reads
-    an unanswered, closed or skipped-and-ordered value is not evaluated yet."""
+    an unanswered, pending, closed or skipped value is not evaluated yet:
+    that is decided from the names it reads, before evaluating."""
     from coquill_engine.expr.evaluate import Truth, truth
     from coquill_engine.lint.registry import make
     from coquill_engine.render.context import resolve
@@ -192,6 +268,9 @@ def evaluate_rules(
     res = _resolved or resolve(job, compiled, mode="gate")
     findings: list[Finding] = []
     for rule in compiled.rules:
+        names = list(rule.check.names) + (list(rule.when.names) if rule.when else [])
+        if _not_evaluable(names, res):
+            continue
         try:
             if rule.when is not None:
                 if truth(rule.when, res.context, answered=res.answered) is not (

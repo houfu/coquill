@@ -108,13 +108,29 @@ def output_stem(job: JobFile, compiled: CompiledTemplate) -> str:
 def _literal_values(context: dict[str, Any]) -> list[str]:
     """Display strings of answers containing tag-like text (ENG-3): they
     render literally and must not count as leftover tags (OUT001)."""
+    from coquill_engine.render.context import Item, item_fields
     from coquill_engine.values.display import TextValue, Value
+    from coquill_engine.values.filters import FILTERS
 
     found: list[str] = []
+
+    def forms(text: str) -> list[str]:
+        """The text as printed and as each text filter can print it."""
+        out = [text]
+        for name in ("upper", "lower", "title", "capitalize", "trim"):
+            try:
+                out.append(str(FILTERS[name](TextValue(text))))
+            except Exception:  # noqa: BLE001 - a filter that cannot apply
+                continue
+        return out
 
     def visit(v: Any) -> None:
         if isinstance(v, list):
             for x in v:
+                visit(x)
+            return
+        if isinstance(v, Item):
+            for x in item_fields(v).values():
                 visit(x)
             return
         if isinstance(v, dict):
@@ -130,12 +146,10 @@ def _literal_values(context: dict[str, Any]) -> list[str]:
         else:
             return
         if any(t in text for t in _TAGLIKE):
-            for variant in (text, text.upper(), text.lower(), text.title()):
-                if variant not in found:
-                    found.append(variant)
-            for line in text.split("\n"):
-                if line and line not in found:
-                    found.append(line)
+            for variant in forms(text):
+                for piece in [variant] + variant.split("\n"):
+                    if piece and piece not in found:
+                        found.append(piece)
 
     visit(context)
     return found

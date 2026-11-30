@@ -144,9 +144,11 @@ def test_item_when_is_evaluated_per_item(tmp_path):
     res = resolve(job, compiled, mode="final")
     assert "milestones[2].paid_on" in res.closed
     assert "milestones[1].paid_on" not in res.closed
+    from coquill_engine.render.context import item_fields
+
     rows = res.context["milestones"]
-    assert str(rows[0]["paid_on"]) == "5 January 2026"
-    assert "paid_on" not in rows[1]
+    assert str(rows[0].paid_on) == "5 January 2026"
+    assert "paid_on" not in item_fields(rows[1])
 
 
 # --- computed values (ENG-10) ---------------------------------------------------

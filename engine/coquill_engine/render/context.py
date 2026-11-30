@@ -83,6 +83,41 @@ class Num(Decimal):
         return self
 
 
+class Item:
+    """One list item in the context (DESIGN.md §5.2). Attribute access
+    resolves only to the item's own fields: ``item.items`` or ``item.copy``
+    is that field, never a dict method, and a name the item lacks is an
+    AttributeError, which Jinja turns into an undefined value (StrictUndefined
+    then refuses it). The fields themselves sit behind an underscore name,
+    which the sandbox never lets a template reach. An item cannot be printed
+    as a whole."""
+
+    __slots__ = ("_fields",)
+
+    def __init__(self, fields: dict[str, Any]) -> None:
+        object.__setattr__(self, "_fields", dict(fields))
+
+    def __getattr__(self, name: str) -> Any:
+        fields = object.__getattribute__(self, "_fields")
+        if name in fields:
+            return fields[name]
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("a list item is read-only")
+
+    def __repr__(self) -> str:
+        return f"Item({object.__getattribute__(self, '_fields')!r})"
+
+    def __str__(self) -> str:
+        raise TypeError("a list item cannot be printed; print one of its fields")
+
+
+def item_fields(item: Any) -> dict[str, Any]:
+    """The fields of an :class:`Item` (engine code only)."""
+    return object.__getattribute__(item, "_fields")
+
+
 def unwrap(value: Any) -> Any:
     """A context value as the canonical value computed expressions work on:
     numbers and money amounts as :class:`Num`, dates as ``date``, booleans as
@@ -101,6 +136,8 @@ def unwrap(value: Any) -> Any:
         return str.__str__(value)
     if isinstance(value, list):
         return [unwrap(v) for v in value]
+    if isinstance(value, Item):
+        return Item({k: unwrap(v) for k, v in item_fields(value).items()})
     if isinstance(value, dict):
         return {k: unwrap(v) for k, v in value.items()}
     return value
@@ -238,10 +275,21 @@ def _missing_reason(entry: ValueEntry | None) -> str:
 
 
 def resolve(
-    job: JobFile, compiled: CompiledTemplate, *, mode: str = "final", mark: bool = False
+    job: JobFile,
+    compiled: CompiledTemplate,
+    *,
+    mode: str = "final",
+    mark: bool = False,
+    skip_optional: bool | None = None,
 ) -> Resolved:
     """The single pass behind :func:`build_context`, :func:`answered`,
-    ``render.checks`` and the renderer (see :class:`Resolved`)."""
+    ``render.checks`` and the renderer (see :class:`Resolved`).
+
+    ``skip_optional`` (default: True for final and draft, False for gate)
+    treats an optional field with no entry and no default as skipped *before*
+    reachability is worked out, exactly as the document will print it, so a
+    branch such as ``{% if not optional_flag %}`` opens the same way for
+    ``completeness`` (which passes True) and for the render."""
     from coquill_engine.expr.evaluate import Truth, truth, truth_for_item
     from coquill_engine.values import display as d
 
@@ -249,6 +297,8 @@ def resolve(
         raise ValueError(f"unknown context mode {mode!r}")
     today = today_for(compiled)
     res = Resolved()
+    if skip_optional is None:
+        skip_optional = mode != "gate"
 
     # 1. answered values (gate form: wrappers, unanswered absent) -------------
     base: dict[str, Any] = {}
@@ -257,20 +307,29 @@ def resolve(
     for name, spec in compiled.fields.items():
         if spec.type is FieldType.LIST:
             if not _list_answered(job, name):
+                if skip_optional and not spec.required:
+                    base_answered.add(name)
+                    items[name] = []
                 continue
             base_answered.add(name)
             rows: list[dict[str, Any]] = []
             for i, item in enumerate(job.lists.get(name, []), start=1):
                 row: dict[str, Any] = {}
                 for attr, ispec in spec.item_fields.items():
-                    ok, val = _base_value(ispec, item.fields.get(attr), today, mark)
+                    ent = item.fields.get(attr)
+                    ok, val = _base_value(ispec, ent, today, mark)
+                    if not ok and _as_skipped(skip_optional, ispec, ent):
+                        ok, val = True, d.skipped(mark=mark)
                     if ok:
                         row[attr] = val
                         base_answered.add(f"{name}[{i}].{attr}")
                 rows.append(row)
             items[name] = rows
             continue
-        ok, val = _base_value(spec, job.scalars.get(name), today, mark)
+        ent = job.scalars.get(name)
+        ok, val = _base_value(spec, ent, today, mark)
+        if not ok and _as_skipped(skip_optional, spec, ent):
+            ok, val = True, d.skipped(mark=mark)
         if ok:
             base[name] = val
             base_answered.add(name)
@@ -282,7 +341,7 @@ def resolve(
             if n in closed:
                 continue
             ctx[n] = [
-                {a: v for a, v in row.items() if f"{n}[{i}].{a}" not in closed}
+                Item({a: v for a, v in row.items() if f"{n}[{i}].{a}" not in closed})
                 for i, row in enumerate(rows, start=1)
             ]
         return ctx
@@ -394,6 +453,12 @@ def resolve(
     return res
 
 
+def _as_skipped(skip_optional: bool, spec: FieldSpec, entry: Any) -> bool:
+    return (
+        skip_optional and entry is None and not spec.required and spec.default is None
+    )
+
+
 def _root(path: str) -> str:
     return path.split("[", 1)[0]
 
@@ -419,7 +484,7 @@ def _list_rows(
             for attr, ispec in spec.item_fields.items():
                 placeholder[attr] = d.pending(_item_label(spec, ispec, 1), mark=mark)
                 res.pending.add(f"{name}[1].{attr}")
-            return [placeholder]
+            return [Item(placeholder)]
         if draft or not spec.required:
             return []
         if t is Truth.TRUE:
@@ -455,7 +520,7 @@ def _list_rows(
                 new[attr] = d.skipped(mark=mark)
             elif res.item_reach.get(path, "true") == "true":
                 res.gaps.append(Gap(path, _missing_reason(entry), label))
-        out.append(new)
+        out.append(Item(new))
     return out
 
 
@@ -512,6 +577,8 @@ def _has_pending(value: Any) -> bool:
         return True
     if isinstance(value, list):
         return any(_has_pending(v) for v in value)
+    if isinstance(value, Item):
+        return any(_has_pending(v) for v in item_fields(value).values())
     if isinstance(value, dict):
         return any(_has_pending(v) for v in value.values())
     return False
@@ -538,6 +605,8 @@ def _money_inputs(values: list[Any]) -> list[Any]:
             found.append(v)
         elif isinstance(v, list):
             found.extend(_money_inputs(v))
+        elif isinstance(v, Item):
+            found.extend(_money_inputs(list(item_fields(v).values())))
         elif isinstance(v, dict):
             found.extend(_money_inputs(list(v.values())))
     return found

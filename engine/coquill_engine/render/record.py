@@ -96,11 +96,20 @@ def _values(job: JobFile, compiled: CompiledTemplate) -> list[dict[str, Any]]:
                 rows.append((f"{name}[{i}].{attr}", entry))
     order = {n: i for i, n in enumerate(compiled.order)}
     rows.sort(key=lambda r: (order.get(r[0].split("[", 1)[0], len(order)), r[0]))
+    try:
+        from coquill_engine.render.context import resolve
+
+        closed = resolve(job, compiled, mode="gate").closed
+    except Exception:  # noqa: BLE001 - the record never fails on a value
+        closed = set()
     out = []
     for path, entry in rows:
+        root = path.split("[", 1)[0]
+        used = path not in closed and root not in closed
         out.append(
             {
                 "path": path,
+                "used": used,
                 "value": entry.value,
                 "display": _display(compiled, path, entry),
                 "entered": entry.entered,
@@ -295,6 +304,8 @@ def render_markdown(rec: dict[str, Any]) -> str:
     ]
     for v in rec["values"]:
         state = v["state"] + (f" ({v['reason']})" if v["reason"] else "")
+        if not v["used"]:
+            state += "; not used in the document"
         source = v["source_text"] + (f'; quote "{v["quote"]}"' if v["quote"] else "")
         lines.append(
             f"| {_cell(v['path'])} | {_cell(v['display'])} | {_cell(v['entered'])} "

@@ -170,7 +170,13 @@ def test_escalate_rule_needs_a_recorded_acknowledgement(compiled):
 
 @pytest.mark.req("ENG-4")
 def test_rules_reading_unanswered_or_skipped_values_are_not_evaluated(compiled):
+    """A rule reading an unanswered, pending or skipped value neither fails
+    nor passes: it is not evaluated (decided from the names it reads)."""
     job = full(end_date=None)
     assert all(f.subject != "end_after_start" for f in evaluate_rules(job, compiled))
-    # notes is skipped: ordering it raises TypeError, so the rule waits
+    job = full(end_date=entry(None, state=ValueState.PENDING))
+    assert all(f.subject != "end_after_start" for f in evaluate_rules(job, compiled))
     assert all(f.subject != "notes_order" for f in evaluate_rules(full(), compiled))
+    # once notes has a value the same rule is evaluated (and here fails)
+    job = full(notes=entry("a", state=ValueState.SET))
+    assert [f.subject for f in evaluate_rules(job, compiled)] == ["notes_order"]
