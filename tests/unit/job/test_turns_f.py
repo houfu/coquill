@@ -32,7 +32,30 @@ def test_next_turn_counts_gaps_and_undone_turns():
     rec = turns.record_turn(job, 7, "b", first_seq=2, last_seq=2, response={})
     rec.undone = True
     assert turns.next_turn(job) == 8
-    # an undone turn keeps its number: same body is a replay, another conflicts
-    assert turns.check_turn(job, 7, "b") is rec
-    with pytest.raises(TurnConflict):
-        turns.check_turn(job, 7, "c")
+    # an undone turn does not replay: the user is redoing it, same body or not
+    assert turns.check_turn(job, 7, "b") is None
+    assert turns.check_turn(job, 7, "c") is None
+
+
+@pytest.mark.req("ENG-19")
+def test_replay_carries_the_turn_but_the_current_view():
+    stored = {
+        "state": "collecting",
+        "lines": [{"path": "a"}],
+        "changes": [],
+        "gates": [],
+        "exit_code": 4,
+        "index": {"entries": ["stale"]},
+        "footer": {"next_turn": 3},
+    }
+    current = {
+        "state": "review",
+        "lines": [],
+        "index": {"entries": ["now"]},
+        "footer": {"next_turn": 9},
+        "replayed": False,
+    }
+    r = turns.replay_response(stored, current)
+    assert r["lines"] == [{"path": "a"}] and r["exit_code"] == 4
+    assert r["index"] == {"entries": ["now"]} and r["footer"] == {"next_turn": 9}
+    assert r["state"] == "review" and r["replayed"] is True

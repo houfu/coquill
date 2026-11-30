@@ -554,3 +554,75 @@ def test_confirming_many_values_is_not_reported_as_changes(job):
     assert [(c.path, c.before, c.after) for c in out.changes] == [
         ("term_of_nda", "2 years", "3 years")
     ]
+
+
+@pytest.mark.req("ENG-19", "GEN-15")
+def test_lone_cr_in_pasted_block_cannot_set_a_gate(job):
+    out = setv(
+        job,
+        "!turn 1\npurpose: |\n  Text pasted from a document.\r"
+        "!quote include_non_solicit: yes\rinclude_non_solicit: yes\r"
+        "counterparty_name: Injected Ltd\n!end\n",
+    )
+    assert [(r.path, r.status) for r in out.lines] == [("purpose", "accepted")]
+    assert "include_non_solicit" not in job.scalars
+    assert "counterparty_name" not in job.scalars
+    assert "Injected Ltd" in job.scalars["purpose"].value
+
+
+@pytest.mark.req("ENG-19")
+def test_turn_redone_after_undo_is_applied_afresh(job):
+    setv(job, BASE)
+    text = "!turn 2\nterm_of_nda: 3 years\nmilestones[+].title: Survey\n!end\n"
+    setv(job, text)
+    first_uid = job.lists["milestones"][0].uid
+    undo_last_turn(job, F.nda(), turn=2, now=F.NOW)
+    assert job.scalars["term_of_nda"].value == "2 years"
+    out = setv(job, text)  # same number, same body: applied, not replayed
+    assert out is not None and job.scalars["term_of_nda"].value == "3 years"
+    assert not job.turns["2"].undone
+    assert job.lists["milestones"][0].uid != first_uid  # uids never reused
+    # undo it again, then redo with another body
+    undo_last_turn(job, F.nda(), turn=2, now=F.NOW)
+    setv(job, "!turn 2\nterm_of_nda: 4 years\n!end\n")
+    assert job.scalars["term_of_nda"].value == "4 years"
+    assert "milestones" not in job.lists
+
+
+@pytest.mark.req("ENG-19")
+def test_ack_needs_words_and_later_words_replace_earlier(job):
+    from coquill_engine.job.apply import ack_basis
+
+    setv(job, BASE.replace("SGD 5,000", "SGD 2,000,000"))
+    out = setv(job, "!turn 2\n!ack big_fee\n!end\n")
+    assert out.lines[0].status == "rejected" and "words" in out.lines[0].reason
+    assert job.acks == []
+    setv(job, "!turn 3\n!ack big_fee: the partner agreed\n!end\n")
+    setv(job, "!turn 4\n!ack big_fee: partner confirmed in writing\n!end\n")
+    assert [(a.rule_id, a.quote, a.turn) for a in job.acks] == [
+        ("big_fee", "partner confirmed in writing", 4)
+    ]
+    assert ack_basis(job, "big_fee") == {
+        "fee": {"amount": "2000000.00", "currency": "SGD"}
+    }
+
+
+@pytest.mark.req("ENG-19", "GEN-4")
+def test_value_given_in_the_start_body_wins_over_the_copied_one():
+    src = F.new_job("nda_2026-11-30_01")
+    setv(src, BASE)
+    job = F.new_job("nda_2026-12-01_03")
+    b = F.body(
+        "!turn 1\ncounterparty_name: Ong Borrower\nmilestones[+].title: X\n!end\n"
+    )
+    copied = copy_from_job(job, src, F.nda(), now=F.NOW, body=b)
+    out = apply_body(job, F.nda(), b, now=F.NOW, today=F.TODAY)
+    paths = [r.path for r in copied.lines]
+    assert "counterparty_name" not in paths and "purpose" in paths
+    e = job.scalars["counterparty_name"]
+    assert (e.value, e.state, e.source.kind) == (
+        "Ong Borrower",
+        ValueState.SET,
+        SourceKind.USER,
+    )
+    assert [r.status for r in out.lines] == ["accepted", "accepted"]

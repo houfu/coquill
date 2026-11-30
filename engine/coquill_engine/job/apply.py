@@ -159,7 +159,9 @@ def _suggest(word: str, candidates: list[str]) -> list[str]:
 
 
 def _item_uid(job: JobFile, turn: int | None, lineno: int, salt: str = "") -> str:
-    taken = {it.uid for rows in job.lists.values() for it in rows}
+    taken = {it.uid for rows in job.lists.values() for it in rows} | {
+        ev.data.get("uid") for ev in job.events if ev.kind == "item_added"
+    }
     seed = f"{job.job_uid}|{turn if turn is not None else 'none'}|{lineno}{salt}"
     k = 0
     while True:
@@ -612,12 +614,34 @@ class _Applier:
             )
         if rule.severity is not Severity.ESCALATE:
             raise _Rejected("only escalation rules take !ack; fix the values instead")
-        if not any(a.rule_id == rule_id for a in self.job.acks):
-            ack = RuleAck(rule_id, self.now, self.turn, line.value)
-            self.job.acks.append(ack)
-            self.event("rule_ack", rule_id=rule_id, quote=line.value, line=line.lineno)
-            self.changed(f"{rule_id} acknowledged")
+        words = (line.value or "").strip()
+        if not words:
+            raise _Rejected(
+                "an acknowledgement needs the user's words: "
+                f"!ack {rule_id}: <what the user said>"
+            )
+        against = self.rule_values(rule)
+        self.job.acks = [a for a in self.job.acks if a.rule_id != rule_id]
+        self.job.acks.append(RuleAck(rule_id, self.now, self.turn, words))
+        self.event(
+            "rule_ack", rule_id=rule_id, quote=words, against=against, line=line.lineno
+        )
+        self.changed(f"{rule_id} acknowledged")
         self.result(line, f"!ack {rule_id}", "accepted", display="acknowledged")
+
+    def rule_values(self, rule: Any) -> dict[str, Any]:
+        """The stored values a rule reads, at the moment of acknowledgement."""
+        names = list(rule.fields) or [
+            n.split(".", 1)[0].split("[", 1)[0]
+            for ref in (rule.check, rule.when)
+            if ref is not None
+            for n in ref.names
+        ]
+        out: dict[str, Any] = {}
+        for name in dict.fromkeys(names):
+            e = self.job.scalars.get(name)
+            out[name] = None if e is None else e.value
+        return out
 
     def quote_for(self, line: SetLine, t: _Target) -> str | None:
         return self.quotes.get(line.lineno)
@@ -1011,12 +1035,54 @@ def apply_body(
     return out
 
 
+def undone_events(job: JobFile) -> Any:
+    """Predicate: is this event part of an undone application of a turn?
+
+    Each ``undo`` event names the event range (``first_seq``..``last_seq``)
+    of the application it undid, so a turn number redone after an undo is
+    applied afresh while the undone application stays out. An undo event
+    without a range (none are written now) falls back to the turn number
+    while that turn's record is still marked undone."""
+    ranges: list[tuple[int, int]] = []
+    by_turn: set[int] = set()
+    still_undone = {r.n for r in job.turns.values() if r.undone}
+    for ev in job.events:
+        if ev.kind != "undo":
+            continue
+        d = ev.data
+        if "first_seq" in d and "last_seq" in d:
+            ranges.append((int(d["first_seq"]), int(d["last_seq"])))
+        elif d.get("undone_turn") in still_undone:
+            by_turn.add(d["undone_turn"])
+
+    def excluded(ev: Any) -> bool:
+        if ev.turn is not None and ev.turn in by_turn:
+            return True
+        return any(a <= ev.seq <= b for a, b in ranges)
+
+    return excluded
+
+
+def ack_basis(job: JobFile, rule_id: str) -> dict[str, Any] | None:
+    """The values (canonical, as stored) that the latest live acknowledgement
+    of ``rule_id`` was given against, or None when it has none. The render
+    package compares these with the current values to decide whether the
+    acknowledgement still holds."""
+    excluded = undone_events(job)
+    basis = None
+    for ev in job.events:
+        if ev.kind == "rule_ack" and ev.data.get("rule_id") == rule_id:
+            if not excluded(ev):
+                basis = ev.data.get("against")
+    return basis
+
+
 def rebuild(job: JobFile) -> None:
     """Recompute ``scalars``, ``lists`` and ``acks`` from the event log,
     leaving out the events of undone turns (DESIGN.md §9.5)."""
     from coquill_engine.schema._base import from_jsonable
 
-    undone = {rec.n for rec in job.turns.values() if rec.undone}
+    excluded = undone_events(job)
     scalars: dict[str, ValueEntry] = {}
     lists: dict[str, list[ListItem]] = {}
     acks: list[RuleAck] = []
@@ -1025,7 +1091,7 @@ def rebuild(job: JobFile) -> None:
         return next((it for it in lists.get(name, []) if it.uid == uid), None)
 
     for ev in job.events:
-        if ev.turn is not None and ev.turn in undone:
+        if excluded(ev):
             continue
         d = ev.data
         if ev.kind in VALUE_EVENTS:
@@ -1053,8 +1119,8 @@ def rebuild(job: JobFile) -> None:
             if not lists[d["list"]]:
                 del lists[d["list"]]
         elif ev.kind == "rule_ack":
-            if not any(a.rule_id == d["rule_id"] for a in acks):
-                acks.append(RuleAck(d["rule_id"], ev.at, ev.turn, d.get("quote")))
+            acks = [a for a in acks if a.rule_id != d["rule_id"]]
+            acks.append(RuleAck(d["rule_id"], ev.at, ev.turn, d.get("quote")))
     job.scalars = scalars
     job.lists = lists
     job.acks = acks
@@ -1100,8 +1166,16 @@ def undo_last_turn(
     tracker = _GateTracker(job, compiled, _resolve(job, compiled))
     first = _next_seq(job)
     rec.undone = True
+    events.append(
+        job,
+        "undo",
+        at=now,
+        turn=None,
+        undone_turn=rec.n,
+        first_seq=rec.first_seq,
+        last_seq=rec.last_seq,
+    )
     rebuild(job)
-    events.append(job, "undo", at=now, turn=None, undone_turn=rec.n)
     cause = f"undo of turn {rec.n}"
     tracker.update(_resolve(job, compiled), cause)
     settle(
@@ -1151,10 +1225,21 @@ def _compatible(spec: FieldSpec, src_spec_type: FieldType | None, value: Any) ->
 
 
 def copy_from_job(
-    job: JobFile, source: JobFile, compiled: CompiledTemplate, *, now: str
+    job: JobFile,
+    source: JobFile,
+    compiled: CompiledTemplate,
+    *,
+    now: str,
+    body: SetBody | None = None,
 ) -> ApplyOutcome:
     """``start --from-job``: matching names and compatible types, source
     ``job:<id>``, state NEEDS_CONFIRM.
+
+    A value the user gives in the same ``start`` body wins over the copied
+    one and needs no confirmation: pass that ``body`` and every field (or
+    whole list) it assigns, marks pending or skips is not copied. Fields
+    already in ``job`` are never overwritten either, so calling this after
+    ``apply_body`` has the same effect.
 
     Values that are SET or NEEDS_CONFIRM in ``source`` are copied when the
     new template has a field of that name whose type can hold the value;
@@ -1213,13 +1298,20 @@ def copy_from_job(
             )
         )
 
+    given = {
+        ln.path.field
+        for ln in (body.lines if body is not None else [])
+        if ln.path is not None and ln.kind in ("assign", "pending", "skip")
+    }
     for name in compiled.order + [
         n for n in compiled.fields if n not in compiled.order
     ]:
         spec = compiled.fields.get(name)
-        if spec is None:
+        if spec is None or name in given:
             continue
         if spec.type is FieldType.LIST:
+            if name in job.lists or name in job.scalars:
+                continue
             rows = source.lists.get(name) or []
             for i, srow in enumerate(rows, start=1):
                 vals = {

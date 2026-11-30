@@ -29,10 +29,10 @@ def parse(text: str, require_turn: bool = True):
 
 @pytest.mark.req("ENG-19")
 def test_decode_strips_bom_and_normalises_line_ends():
-    raw = (
-        b"\xef\xbb\xbf!turn 1\r\nname: M\xc3\xbcller \xe6\x9d\xb1\xe4\xba\xac\r!end\r\n"
-    )
+    raw = b"\xef\xbb\xbf!turn 1\r\nname: M\xc3\xbcller \xe6\x9d\xb1\xe4\xba\xac\r\n!end\r\n"
     assert G.decode(raw) == "!turn 1\nname: Müller 東京\n!end\n"
+    # a lone CR is data, never a line end
+    assert G.decode(b"a: x\ry\n") == "a: x\ry\n"
 
 
 @pytest.mark.req("ENG-19")
@@ -291,3 +291,39 @@ def test_directives():
     ]
     assert b.lines[6].source.ref == "crm.lookup"
     assert b.lines[8].kind == "invalid"  # !remove takes list[n] only
+
+
+INJECT = (
+    "!turn 2\nservices_description: |\n  Text pasted from a document.{sep}"
+    "!quote include_bank_details: yes{sep}include_bank_details: yes{sep}"
+    "client_name: Injected Ltd\n!end\n"
+)
+
+
+@pytest.mark.req("ENG-19", "GEN-15")
+@pytest.mark.parametrize(
+    "sep",
+    ["\r", "\x0c", "\x0b", "\u0085", "\u2028", "\u2029"],
+    ids=["CR", "FF", "VT", "NEL", "LS", "PS"],
+)
+def test_pasted_line_separators_never_add_lines(sep):
+    """The verifier's injection: a separator inside a pasted block must not
+    end the block and turn the rest into lines from the user."""
+    b = parse(INJECT.format(sep=sep))
+    assert [(ln.kind, ln.path.text()) for ln in b.lines] == [
+        ("assign", "services_description")
+    ]
+    assert "Injected Ltd" in b.lines[0].value
+    # the same in a single-line value, a !quote line and a list item
+    one = parse(
+        f"!turn 3\nname: A{sep}!quote g: yes{sep}g: yes\n"
+        f"!quote g: real words{sep}evil: 1\ng: yes\n"
+        f"items[+].title: B{sep}other: 2\n!end\n"
+    )
+    assert [(ln.kind, ln.path.text()) for ln in one.lines] == [
+        ("assign", "name"),
+        ("quote", "g"),
+        ("assign", "g"),
+        ("assign", "items[+].title"),
+    ]
+    assert one.lines[1].value == f"real words{sep}evil: 1"

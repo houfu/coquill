@@ -101,7 +101,7 @@ def read_body(
 
 
 def decode(raw: bytes) -> str:
-    """Strict UTF-8 (BOM stripped; CRLF/CR -> LF). EncodingRefused on invalid
+    """Strict UTF-8 (BOM stripped; CRLF -> LF; a lone CR stays data). EncodingRefused on invalid
     UTF-8, NUL or U+FFFD. BodyTooLarge above MAX_BODY_BYTES."""
     if len(raw) > MAX_BODY_BYTES:
         raise BodyTooLarge(
@@ -136,7 +136,11 @@ def decode(raw: bytes) -> str:
         )
     if "﻿" in text[:1]:  # a second BOM after the first
         text = text.lstrip("﻿")
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    # Line structure comes from LF only. CRLF is one line end; a lone CR
+    # (and form feed, vertical tab, U+0085, U+2028, U+2029) is data inside
+    # the value, normalised by field type later, never a line break: a
+    # pasted document must not be able to add lines (GEN-15, PRD rule 9).
+    return text.replace("\r\n", "\n")
 
 
 def consume_inbox_file(path: Path | None, inbox: Path | None) -> None:
