@@ -1,0 +1,8 @@
+{
+  "name": "cq-ctest",
+  "version": "0.0.1",
+  "description": "CoQuill design checks: probe skills for vendor/ survival, shared folders and call shapes.",
+  "author": {
+    "name": "CoQuill checks"
+  }
+}
