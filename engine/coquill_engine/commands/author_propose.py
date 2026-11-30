@@ -38,6 +38,7 @@ def stage_response(
         clauses = None
     cells, page, pages = prop.table_rows(shown, clauses, page=1, escape=False)
     summary = list(summary)
+    summary.append(prop.miss_rate_line(table))
     summary.append(
         f"{len(table.rows)} rows; {len(open_rows)} awaiting a decision; "
         f"showing page {page}/{pages} of "

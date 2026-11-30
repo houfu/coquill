@@ -6,7 +6,13 @@ As built: needs S0-S2 done. The body is ``by: <name>`` plus ``decisions:``
 mapping each row id to ``accept`` / ``reject`` / a mapping (``action``,
 ``name``, ``class``, ``type``, ``wording``, ``wording_origin``, ``answers``);
 a key that is not an existing row id (``all``, ``*``, a range) rejects that
-line (exit 4). ``--check`` runs Gate 1 after any body: on pass ``plan.json``
+line (exit 4). ``add:`` is a list of rows the author adds (the rows the
+model missed): ``where: {paragraph: <id>, span: [s, e]}`` (no span: the whole
+paragraph), ``text:`` the selected words (checked against the extract),
+``class``, ``name`` and what that class needs (``type``, ``wording``,
+``wording_origin``, ``answers``, ``linked_to``). Each is recorded
+``proposed_by: author``, decided as accepted, and counted in the summary's
+``author-added rows`` line (the miss rate). ``--check`` runs Gate 1 after any body: on pass ``plan.json``
 is written and S3 marked done; otherwise the response is ``state: error``,
 ``E_GATE1``, exit 13, with one ``gaps:`` line per failing row (decisions in
 the body are still recorded). A decision recorded after Gate 1 passed, or a

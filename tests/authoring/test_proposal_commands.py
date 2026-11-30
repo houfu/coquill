@@ -105,6 +105,14 @@ def test_propose_and_decide_through_the_cli(capsys, project):
             )
         else:
             lines.append(f"  {r.id}: reject")
+    lines += [
+        "add:",
+        "  - where: {paragraph: src1/body/0012, span: [4, 14]}",
+        "    text: Consultant",
+        "    class: variable",
+        "    name: consultant_role",
+        "    answers: {Q4: the word only, Q5: only here, Q6: always asked}",
+    ]
     code, out = _run(
         capsys,
         project,
@@ -116,6 +124,10 @@ def test_propose_and_decide_through_the_cli(capsys, project):
     )
     assert code == 0, out["error"]
     assert "plan.json" in out["payload"]["files"]
+    n_rows = len(prop.load_table(ws_dir).rows)
+    assert (
+        f"author-added rows: 1 of {n_rows} (4% miss rate)" in out["payload"]["summary"]
+    )
     plan = loads(TagPlan, (ws_dir / "plan.json").read_text(encoding="utf-8"))
     assert plan.entries and {e.op for e in plan.entries} == {"wrap_variable"}
     rec = loads(Workspace, (ws_dir / "workspace.json").read_text(encoding="utf-8"))

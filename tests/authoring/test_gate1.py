@@ -573,3 +573,104 @@ def test_bracketed_form_plan_goes_through_package_i(tmp_path):
     assert "throughout the term.\n{%p endif %}" in text
     assert "Drafting Note" not in text
     assert "{% if term_years == 'one' %}one{% elif term_years == 'two' %}two" in text
+
+
+ADDED = {
+    "where": {"paragraph": "src1/body/0012", "span": ["4", "14"]},
+    "text": "Consultant",
+    "class": "variable",
+    "name": "consultant_role",
+    "answers": ALL_Q,
+}
+
+
+@pytest.mark.req("AUT-4")
+def test_author_added_row_reaches_the_plan_and_tags(ws):
+    """A row the model never proposed, added by the author at S3: evidence is
+    the author's selection, it passes the same Gate 1 and package I tags it."""
+    from coquill_engine.authoring import invariant, tagger
+
+    table, lines = prop.record_decisions(
+        ws,
+        {"decisions": full_decisions(ws), "add": [ADDED]},
+        by="Jane Tan",
+        now=NOW,
+    )
+    assert all(ln.status == "accepted" for ln in lines)
+    row = prop.added_rows(table)[0]
+    assert (row.proposed_by, row.evidence[0].signal, row.evidence[0].text) == (
+        "author",
+        "author",
+        "Consultant",
+    )
+    assert row.decision.action == "accept" and row.decision.by == "Jane Tan"
+    assert prop.miss_rate_line(table).startswith("author-added rows: 1 of ")
+    assert prop.gate1(ws) == (True, [])
+    plan = loads(TagPlan, (ws.dir / "plan.json").read_text(encoding="utf-8"))
+    e = next(e for e in plan.entries if e.row_id == row.id)
+    assert (e.paragraph_id, e.span, e.literal, e.tag) == (
+        "src1/body/0012",
+        [4, 14],
+        "Consultant",
+        "{{ consultant_role }}",
+    )
+    out = ws.dir / "template.docx"
+    tagger.apply_plan(SPIKE1[0], plan, out)
+    assert invariant.check(SPIKE1[0], out, plan).result == "PASS"
+
+
+@pytest.mark.req("AUT-4")
+def test_author_added_rows_are_checked_like_any_other(ws):
+    """A span that does not match the extract is refused with its location;
+    an added name must still be valid and unique; options need every branch."""
+    wrong = {**ADDED, "text": "Client"}
+    _, lines = prop.record_decisions(ws, {"add": [wrong]}, by="J", now=NOW)
+    assert lines[0].status == "rejected"
+    assert (
+        "src1/body/0012 [4:14]" in lines[0].reason and "'Consultant'" in lines[0].reason
+    )
+    outside = {**ADDED, "where": {"paragraph": "src1/body/0012", "span": ["4", "999"]}}
+    bad_name = {**ADDED, "name": "<role>_name"}
+    _, lines = prop.record_decisions(ws, {"add": [outside, bad_name]}, by="J", now=NOW)
+    assert [ln.status for ln in lines] == ["rejected", "rejected"]
+    assert not prop.added_rows(prop.load_table(ws))  # nothing half-added
+    whole = {
+        "where": {"paragraph": "src1/body/0012"},
+        "class": "option",
+        "name": "has_services_intro",
+        "answers": ALL_Q,
+        "wording": {"true": ""},
+    }
+    twin = {
+        **ADDED,
+        "where": {"paragraph": "src1/body/0015", "span": ["4", "11"]},
+        "text": "project",
+        "name": "consultant_role",
+    }
+    prop.record_decisions(
+        ws, {"decisions": full_decisions(ws), "add": [whole, twin]}, by="J", now=NOW
+    )
+    added = prop.added_rows(prop.load_table(ws))
+    assert len(added) == 2 and added[0].where.span[0] == 0
+    prop.record_decisions(ws, {"add": [ADDED]}, by="J", now=NOW)
+    passed, gaps = prop.gate1(ws)
+    reasons = " ".join(g["reason"] for g in gaps)
+    assert not passed
+    assert "every branch: false" in reasons
+    assert "name `consultant_role` is used by" in reasons
+
+
+@pytest.mark.req("AUT-4")
+def test_the_model_cannot_add_a_row(ws):
+    """Only the author adds rows: the propose body has no add channel."""
+    with pytest.raises(GrammarError):
+        prop.record_proposals(ws, {"rows": [], "add": [ADDED]}, now=NOW)
+    body = {
+        "rows": [
+            {"where": ADDED["where"], "name": "x", "added_by": "author"},
+            {"where": ADDED["where"], "name": "x", "proposed_by": "author"},
+        ]
+    }
+    _, lines = prop.record_proposals(ws, body, now=NOW)
+    assert [ln.status for ln in lines] == ["rejected", "rejected"]
+    assert not prop.added_rows(prop.load_table(ws))

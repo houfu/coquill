@@ -27,8 +27,9 @@ Rules this module adds to the contract (WP-H; see the report):
   ``by``, ``wording``, ...) reject the line; the model may say an option
   exists but never draft its wording (hard rule 1); a ``where:`` row needs
   evidence (a signal or a difference at that span). The body is the model's
-  channel, so it cannot add a row "for the author" (an author-added-row
-  channel is a contract change; see the WP-H report).
+  channel, so it cannot add a row or mark one the author's. The author adds
+  rows at S3 through ``author decide``'s ``add:`` list (:func:`_author_row`),
+  recorded ``proposed_by: author`` and counted by :func:`miss_rate_line`.
 * Hard rule 2. A row from a difference between precedents is accepted as
   an option only when the author's own decision line says ``class: option``;
   the model's proposed class is not enough.
@@ -847,12 +848,15 @@ def record_decisions(ws, body: dict, *, by: str, now: str):
 
     if not isinstance(body, dict):
         raise GrammarError("the decision body must be a mapping")
-    extra = set(body) - {"decisions", "by", "turn"}
+    extra = set(body) - {"decisions", "by", "turn", "add"}
     if extra:
         raise GrammarError(
             f"unknown keys {sorted(extra)}: decisions go under `decisions:`, one per row id"
         )
-    decisions = body.get("decisions")
+    adds = body.get("add", [])
+    if not isinstance(adds, list):
+        raise GrammarError("`add:` is a list of rows the author adds")
+    decisions = body.get("decisions", {} if adds else None)
     if not isinstance(decisions, dict):
         raise GrammarError(
             "`decisions:` must map each row id to its decision (there is no accept-all)"
@@ -864,7 +868,18 @@ def record_decisions(ws, body: dict, *, by: str, now: str):
     by_id = {r.id: r for r in table.rows}
     types = {t.value for t in FieldType}
     lines = []
-    for n, (key, value) in enumerate(decisions.items(), 1):
+    items = list(decisions.items())
+    added: list[str] = []
+    for k, item in enumerate(adds, 1):
+        row, value = _author_row(item, models, table)
+        if row is None:
+            lines.append(_line(len(items) + k, f"add[{k}]", "rejected", value))
+            continue
+        table.rows.append(row)
+        by_id[row.id] = row
+        added.append(row.id)
+        items.append((row.id, value))
+    for n, (key, value) in enumerate(items, 1):
         if not isinstance(key, str) or not _ROW_ID.match(key):
             lines.append(
                 _line(
@@ -970,8 +985,135 @@ def record_decisions(ws, body: dict, *, by: str, now: str):
         )
         row.changed = False
         lines.append(_line(n, key, "accepted"))
+    # an added row whose decision line was rejected is not kept undecided
+    table.rows = [r for r in table.rows if not (r.id in added and r.decision is None)]
     save_table(ws, table, models)
     return table, lines
+
+
+#: keys of a row the author adds at S3 (``author decide`` body, ``add:``)
+_ADD_KEYS = {
+    "where",
+    "text",
+    "class",
+    "name",
+    "type",
+    "format",
+    "question",
+    "linked_to",
+    "wording",
+    "wording_origin",
+    "answers",
+}
+
+
+def _author_row(item, models, table):
+    """An author-added row -> ``(ProposalRow, decision value)``, or
+    ``(None, reason)``. The row's evidence is the author's own selection, the
+    text of the base at ``where``, checked against ``text`` when a span is
+    given; it is recorded ``proposed_by: author`` and decided at once."""
+    from coquill_engine.schema.authoring import Evidence, ProposalRow
+    from coquill_engine.schema.common import SourceLocation
+
+    if not isinstance(item, dict):
+        return None, "an added row is a mapping"
+    bad = set(item) - _ADD_KEYS
+    if bad:
+        return None, f"unknown keys {sorted(bad)}"
+    where = item.get("where")
+    if not isinstance(where, dict) or "paragraph" not in where:
+        return None, "an added row needs where: {paragraph: <id>, span: [start, end]}"
+    pid = where["paragraph"]
+    p = _para_index(models[:1]).get(pid)
+    if p is None:
+        return None, f"{pid} is not a paragraph of the base"
+    if where.get("span") is None:
+        span = list(_trim_span(p.text, 0, len(p.text)))
+        if "text" in item and item["text"] != p.text[span[0] : span[1]]:
+            return None, f"text does not match {pid}"
+    else:
+        try:
+            span = [int(where["span"][0]), int(where["span"][1])]
+        except (TypeError, ValueError, IndexError, KeyError):
+            return None, "span is [start, end]"
+        if not (0 <= span[0] < span[1] <= len(p.text)):
+            return None, f"span {span} is outside {pid} ({len(p.text)} characters)"
+        if "text" not in item:
+            return None, "an added span needs text: the words selected, to check it"
+        found = p.text[span[0] : span[1]]
+        if item["text"] != found:
+            return None, (
+                f"text does not match {pid} [{span[0]}:{span[1]}], "
+                f"which reads {found!r}"
+            )
+    if not p.text[span[0] : span[1]].strip():
+        return None, "the selection is empty"
+    for r in table.rows:
+        if r.evidence and r.evidence[0].paragraph_id == pid and r.where.span == span:
+            return None, f"{r.id} already covers this span; decide that row"
+    literal = p.text[span[0] : span[1]]
+    klass = item.get("class")
+    if klass is None or klass == "unknown":
+        return None, "an added row needs its class"
+    links = item.get("linked_to", [])
+    ids = {r.id for r in table.rows}
+    if not isinstance(links, list) or any(x not in ids for x in links):
+        return None, "linked_to names rows by id"
+    loc = p.location
+    row = ProposalRow(
+        id=_next_row_id(table),
+        where=SourceLocation(
+            part=loc.part,
+            story=loc.story,
+            paragraph=loc.paragraph,
+            path=loc.path,
+            span=span,
+            excerpt=_context(p.text, span, quote_words(literal, 4)),
+            source_id=models[0].source_id,
+        ),
+        quote=quote_words(literal),
+        klass=str(klass),
+        proposed_name=item.get("name"),
+        format=item.get("format"),
+        evidence=[Evidence(models[0].source_id, pid, literal, "author")],
+        occurrences=[
+            q.id
+            for q in models[0].paragraphs
+            if len(literal.strip()) >= 3 and literal in q.text
+        ]
+        or [pid],
+        linked_to=list(links),
+        question=item.get("question"),
+        proposed_by="author",
+        single_source=len(models) == 1,
+    )
+    if len(row.occurrences) > 1:
+        row.questions = ["Q5"]
+    value = {"action": "accept", "class": klass}
+    for key in ("name", "type", "wording", "wording_origin", "answers"):
+        if key in item:
+            value[key] = item[key]
+    return row, value
+
+
+def _trim_span(text: str, s: int, e: int) -> tuple[int, int]:
+    while s < e and text[s].isspace():
+        s += 1
+    while e > s and text[e - 1].isspace():
+        e -= 1
+    return s, e
+
+
+def added_rows(table) -> list:
+    """Rows the author added at S3 (the miss rate's numerator)."""
+    return [r for r in table.rows if r.proposed_by == "author"]
+
+
+def miss_rate_line(table) -> str:
+    n = len(table.rows)
+    a = len(added_rows(table))
+    rate = f"{a / n:.0%}" if n else "0%"
+    return f"author-added rows: {a} of {n} ({rate} miss rate)"
 
 
 # --- Gate 1 -------------------------------------------------------------------
