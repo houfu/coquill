@@ -514,3 +514,108 @@ def test_choice_key_with_an_ampersand_is_read_unescaped(tmp_path):
     compiled = compile_source(source, None, pack_name="t", overlay_sha256=None)
     keys = [c.key for c in compiled.fields["dept"].choices]
     assert "R&D" in keys and not any("&amp;" in k for k in keys)
+
+
+# -------------------------- F7 leftover: tags in parts the renderer never fills
+
+RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+HYPER = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+
+
+@pytest.mark.req("ENG-15", "ENG-17")
+@pytest.mark.parametrize(
+    "target", ["mailto:{{ email }}", "mailto:%7B%7B%20email%20%7D%7D"]
+)
+def test_tag_in_a_hyperlink_target_is_surfaced(tmp_path, target):
+    src = WE / "file_types" / "p10.docx"
+    with zipfile.ZipFile(src) as z:
+        rels = z.read("word/_rels/document.xml.rels").decode()
+    rels = rels.replace(
+        "</Relationships>",
+        f'<Relationship Id="rH" Type="{HYPER}" Target="{target}" '
+        'TargetMode="External"/></Relationships>',
+    )
+    path = rebuild(
+        src, tmp_path / "h.docx", {"word/_rels/document.xml.rels": rels.encode()}
+    )
+    source = adapter.read_template(path)
+    (part,) = [p for p in source.parts if p.part == "word/_rels/document.xml.rels"]
+    assert part.story is Story.OTHER and part.rendered is False
+    assert [f.raw_text for f in part.paragraphs] == ["mailto:{{ email }}"]
+    assert part.paragraphs[0].path.endswith("#Relationship@Target")
+
+
+@pytest.mark.req("ENG-15", "ENG-17")
+@pytest.mark.parametrize(
+    "member,xml",
+    [
+        (
+            "word/numbering.xml",
+            '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+            '2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">'
+            '<w:lvlText w:val="{{ n }}."/></w:lvl></w:abstractNum></w:numbering>',
+        ),
+        (
+            "word/settings.xml",
+            '<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+            '2006/main"><w:docVars><w:docVar w:name="Client" w:val="{{ client }}"/>'
+            "</w:docVars></w:settings>",
+        ),
+        (
+            "word/styles.xml",
+            '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+            '2006/main"><w:style w:styleId="S"><w:name w:val="{% if x %}A{% endif %}"/>'
+            "</w:style></w:styles>",
+        ),
+    ],
+)
+def test_tags_in_other_xml_parts_are_surfaced(tmp_path, member, xml):
+    src = WE / "file_types" / "p10.docx"
+    path = rebuild(src, tmp_path / "o.docx", {member: xml.encode()})
+    source = adapter.read_template(path)
+    (part,) = [p for p in source.parts if p.part == member]
+    assert part.story is Story.OTHER and part.rendered is False
+    assert len(part.paragraphs) == 1 and "{" in part.paragraphs[0].raw_text
+
+
+@pytest.mark.req("ENG-15")
+def test_clean_parts_are_not_surfaced():
+    source = adapter.read_template(CORPUS / "spike2/template/template.docx")
+    assert [p.part for p in source.parts if p.story is Story.OTHER] == []
+
+
+@pytest.mark.req("ENG-15", "ENG-17")
+def test_tag_in_a_numbering_part_is_doc020(tmp_path):
+    from coquill_engine.template.compiler import compile_source
+
+    xml = (
+        '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+        '2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">'
+        '<w:lvlText w:val="{{ n }}."/></w:lvl></w:abstractNum></w:numbering>'
+    )
+    path = rebuild(
+        WE / "file_types" / "p10.docx",
+        tmp_path / "n.docx",
+        {"word/numbering.xml": xml.encode()},
+    )
+    compiled = compile_source(
+        adapter.read_template(path), None, pack_name="t", overlay_sha256=None
+    )
+    hits = [f for f in compiled.findings if f.code == "DOC020"]
+    assert hits and hits[0].location.part == "word/numbering.xml"
+    assert "n" not in compiled.fields
+
+
+@pytest.mark.req("ENG-3", "ENG-15")
+def test_numeric_character_reference_in_a_footnote_tag(tmp_path):
+    """Footnotes are patched from their raw bytes, so `&#38;` reaches the
+    tag as written; it is unescaped like `&amp;`."""
+    src = WE / "code_execution" / "p1_src_1.docx"
+    with zipfile.ZipFile(src) as z:
+        foot = z.read("word/footnotes.xml").decode()
+    foot = foot.replace("{{ party }}", "{% if party == 'R&#38;D' %}LAB{% endif %}")
+    path = rebuild(src, tmp_path / "f.docx", {"word/footnotes.xml": foot.encode()})
+    part = [p for p in adapter.read_template(path).parts if p.story is Story.FOOTNOTES][
+        0
+    ]
+    assert "'R&D'" in part.text

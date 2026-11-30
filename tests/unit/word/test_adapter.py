@@ -400,3 +400,53 @@ def test_ampersand_from_a_literal_is_escaped_exactly_once(tmp_path):
         raw = z.read("word/document.xml").decode()
     assert "X &amp; Y and cats &amp; dogs" in raw
     assert "&amp;amp;" not in raw
+
+
+@pytest.mark.req("ENG-3")
+def test_numeric_reference_in_a_footnote_tag_renders_the_right_branch(tmp_path):
+    src = CE / "p1_src_1.docx"
+    with zipfile.ZipFile(src) as z:
+        foot = z.read("word/footnotes.xml").decode()
+    foot = foot.replace("{{ party }}", "{% if party == 'R&#38;D' %}LAB{% endif %}")
+    tpl = rebuild(src, tmp_path / "f.docx", {"word/footnotes.xml": foot.encode()})
+    out = tmp_path / "out.docx"
+    adapter.render(tpl, {"party": "R&D"}, env(), out)
+    assert text_of(out, "word/footnotes.xml") == "Signed for LAB"
+
+
+@pytest.mark.req("ENG-20")
+def test_each_dependency_reports_its_own_state(tmp_path):
+    """Without lxml, python-docx and docxtpl are present but cannot import:
+    only lxml is missing; reading is still impossible."""
+    import json
+    import subprocess
+    import sys
+
+    repo = Path(__file__).resolve().parents[3]
+    code = (
+        "import sys, json; sys.modules['lxml'] = None; "
+        "from coquill_engine.word import adapter; a = adapter.available(); "
+        "print(json.dumps([a.missing, a.versions, a.can_read]))"
+    )
+    env_ = {"PYTHONPATH": f"{repo / 'engine'}:{repo / 'vendor'}", "PATH": "/usr/bin"}
+    out = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            code.replace(
+                "import sys, json;",
+                "import sys, json; sys.path[:0] = %r;"
+                % [str(repo / "engine"), str(repo / "vendor")],
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        env=env_,
+        cwd=tmp_path,
+    )
+    missing, versions, can_read = json.loads(out.stdout)
+    assert missing == ["lxml"]
+    assert versions["docx"] == "present (needs lxml)"
+    assert versions["docxtpl"] == "present (needs lxml)"
+    assert can_read is False

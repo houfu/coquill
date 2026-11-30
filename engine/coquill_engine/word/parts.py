@@ -713,3 +713,58 @@ def app_properties(xml: bytes) -> list[ParagraphFacts]:
         text = "".join(t.text or "" for t in el.iter())
         out.append(ParagraphFacts(index=len(out), path=f"app:{local}", raw_text=text))
     return out
+
+
+# ------------------------------------------------- tags outside rendered parts
+
+_TAGLIKE = re.compile(r"\{[{%#]|%7B(?:%7B|%25|%23)", re.I)
+
+
+def _unquote(value: str) -> str:
+    from urllib.parse import unquote
+
+    return unquote(value) if "%" in value else value
+
+
+def stray_tags(
+    z: zipfile.ZipFile, covered: set[str]
+) -> list[tuple[str, list[ParagraphFacts]]]:
+    """Every XML part and relationships file not in ``covered`` that holds
+    tag-like text (element text, attribute values, relationship targets,
+    percent-encoded braces included): ``(part, facts)``, one ParagraphFacts
+    per value (``path`` = ``<part>#<element>`` or ``#<element>@<attr>``,
+    ``raw_text`` the decoded value). Nothing renders these parts; the reader
+    surfaces them so lint refuses the tag (verifier F7)."""
+    out = []
+    for name in sorted(z.namelist()):
+        if name in covered or not name.lower().endswith((".xml", ".rels")):
+            continue
+        data = z.read(name)
+        if not (_TAGLIKE.search(data.decode("utf-8", "replace"))):
+            continue
+        try:
+            root = ET.fromstring(data)
+        except ET.ParseError:
+            continue
+        facts: list[ParagraphFacts] = []
+        for el in root.iter():
+            local = el.tag.split("}", 1)[-1] if isinstance(el.tag, str) else "?"
+            if el.text and _TAGLIKE.search(el.text):
+                facts.append(
+                    ParagraphFacts(
+                        index=len(facts), path=f"{name}#{local}", raw_text=el.text
+                    )
+                )
+            for attr, value in el.attrib.items():
+                if _TAGLIKE.search(value):
+                    a = attr.split("}", 1)[-1]
+                    facts.append(
+                        ParagraphFacts(
+                            index=len(facts),
+                            path=f"{name}#{local}@{a}",
+                            raw_text=_unquote(value),
+                        )
+                    )
+        if facts:
+            out.append((name, facts))
+    return out

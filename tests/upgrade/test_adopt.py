@@ -75,7 +75,10 @@ def test_adopt_enters_at_s5_with_provenance_and_lint(project):
     assert src["licence"] == "CC BY 4.0"
     assert "CC BY 4.0" in src["attribution"]
     assert src["share_scope"] == "public"
-    assert src["reuse"]["basis"] == "public_licence" and src["reuse"]["by"] == "A. Reviewer"
+    assert (
+        src["reuse"]["basis"] == "public_licence"
+        and src["reuse"]["by"] == "A. Reviewer"
+    )
     folder = project.root / "authoring" / PACK
     assert (folder / "sources" / "src1.docx").read_bytes() == (
         V3 / PACK / "Bonterms-Mutual-NDA.docx"
@@ -289,3 +292,57 @@ def test_adopting_an_unmigrated_v3_pack_points_to_migrate(project):
     r = project.json("adopt", "consulting_agreement")
     assert r.code == 0, r.out
     assert any("migrate" in q for q in r.data["payload"]["open_questions"])
+
+
+def _pack_bytes(folder):
+    """Every byte in a pack folder, zip members included."""
+    import zipfile
+
+    out = b""
+    for p in sorted(folder.rglob("*")):
+        if not p.is_file():
+            continue
+        data = p.read_bytes()
+        out += data
+        if p.suffix.lower() == ".docx":
+            with zipfile.ZipFile(p) as z:
+                out += b"".join(z.read(n) for n in z.namelist())
+    return out
+
+
+@pytest.mark.req("AUT-2", "AUT-8", "ENG-18")
+def test_adopt_then_freeze_leaves_no_unscrubbed_original_in_the_pack(project):
+    """Authoring verifier finding 7: the never-frozen original (client
+    metadata: Jane Partner, Helios Grid Pte Ltd, DocID) must live only in the
+    workspace (``sources/src1.docx``), never under ``templates/``."""
+    from k_helpers import CORPUS
+
+    import shutil
+
+    d = project.root / "templates" / "probe"
+    d.mkdir(parents=True)
+    shutil.copy(CORPUS / "word_engineering/metadata/p7_src.docx", d / "probe.docx")
+    body = BONTERMS_PROVENANCE.replace("Bonterms-Mutual-NDA.docx", "probe.docx")
+    assert project.json("adopt", "probe", stdin=body).code == 0
+    ws = "author/probe"
+    src = project.root / "authoring/probe/sources/src1.docx"
+    assert (
+        src.read_bytes()
+        == (CORPUS / "word_engineering/metadata/p7_src.docx").read_bytes()
+    )
+    draft = (project.root / "authoring/probe/overlay.draft.yaml").read_text()
+    assert project.json("author", "enrich", ws, stdin=draft + "!end\n").code == 0
+    p = project.json(
+        "author", "prove", ws, stdin="src1:\n  party: Acme Pte. Ltd.\n!end\n"
+    )
+    assert p.code == 0, p.out
+    f = project.json(
+        "author", "freeze", ws, "--version", "1.0.0", stdin="by: H. Ang\n!end\n"
+    )
+    assert f.code == 0, f.out
+    pack = _pack_bytes(d)
+    for secret in (b"Jane Partner", b"Helios Grid Pte Ltd", b"ACTIVE/123456.1"):
+        assert secret not in pack, secret
+    assert not list((d / "versions").glob("unfrozen-*"))
+    # the original is still kept, in the workspace
+    assert b"Jane Partner" in _pack_bytes(project.root / "authoring/probe/sources")

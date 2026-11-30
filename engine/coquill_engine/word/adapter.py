@@ -86,26 +86,53 @@ class Availability:
 
 @functools.lru_cache(maxsize=1)
 def available() -> Availability:
-    """Try to import lxml, docx, docxtpl (cached). Never raises."""
+    """Try to import lxml, docx, docxtpl (cached). Never raises.
+
+    Each dependency reports its own state: ``missing`` lists only modules
+    that are not there. A module that is present but cannot import because
+    another one is missing (python-docx and docxtpl need lxml) is not listed;
+    its ``versions`` entry says ``present (needs lxml)``. ``can_read`` and
+    ``can_render`` are True only when all three import."""
+    import importlib.util
+
     missing: list[str] = []
     versions: dict[str, str] = {}
+    ok = True
     for mod in ("lxml", "docx", "docxtpl"):
         try:
             m = __import__(mod)
             versions[mod] = str(getattr(m, "__version__", "?"))
-        except Exception:  # noqa: BLE001 - any import failure means "missing"
-            missing.append(mod)
-    ok = not missing
+            continue
+        except ModuleNotFoundError as exc:
+            ok = False
+            needs = exc.name.split(".")[0] if exc.name else None
+            if needs and needs != mod:
+                try:
+                    found = importlib.util.find_spec(mod) is not None
+                except Exception:  # noqa: BLE001
+                    found = False
+                if found:
+                    versions[mod] = f"present (needs {needs})"
+                    continue
+        except Exception:  # noqa: BLE001 - any other import failure
+            ok = False
+        missing.append(mod)
     return Availability(can_read=ok, can_render=ok, missing=missing, versions=versions)
 
 
 def _require(needed_for: str) -> None:
     av = available()
-    if av.missing:
+    if av.missing or not av.can_read:
+        what = av.missing or [
+            f"{m} {v}" for m, v in av.versions.items() if v.startswith("present")
+        ]
         raise DependencyMissing(
-            f"{', '.join(av.missing)} not available, so CoQuill cannot do "
-            f"{needed_for}",
-            details={"missing": av.missing, "needed_for": needed_for},
+            f"{', '.join(what)} not available, so CoQuill cannot do {needed_for}",
+            details={
+                "missing": av.missing,
+                "versions": av.versions,
+                "needed_for": needed_for,
+            },
         )
 
 
@@ -178,19 +205,29 @@ def _open(path: Path):
 
 
 _IN_TAG = re.compile(r"(?<=\{[\{%#])(.*?)(?=[\}%#]\})", re.S)
-_ENTITY = re.compile(r"&(amp|quot|apos);")
+_ENTITY = re.compile(r"&(amp|quot|apos|#\d+|#[xX][0-9a-fA-F]+);")
 _ENTITIES = {"amp": "&", "quot": '"', "apos": "'"}
+
+
+def _entity(m: re.Match) -> str:
+    name = m.group(1)
+    if name.startswith("#"):
+        code = int(name[2:], 16) if name[1] in "xX" else int(name[1:])
+        try:
+            return chr(code)
+        except (ValueError, OverflowError):
+            return m.group(0)
+    return _ENTITIES[name]
 
 
 def unescape_tags(xml: str) -> str:
     """After docxtpl's pre-processing, the XML entities left inside tag
-    delimiters (``&amp;``, ``&quot;``, ``&apos;``; docxtpl itself unescapes
+    delimiters (``&amp;``, ``&quot;``, ``&apos;`` and numeric references such
+    as ``&#38;``; docxtpl itself unescapes
     only ``&lt;``/``&gt;``) are unescaped exactly once, so ``'R&D'`` in a tag
     is the Jinja string R&D (verifier F3). Used by the reader and the render
     path alike (``_CoquillTemplate.patch_xml``)."""
-    return _IN_TAG.sub(
-        lambda m: _ENTITY.sub(lambda e: _ENTITIES[e.group(1)], m.group(1)), xml
-    )
+    return _IN_TAG.sub(lambda m: _ENTITY.sub(_entity, m.group(1)), xml)
 
 
 def patch_xml(xml: str) -> str:
@@ -324,6 +361,21 @@ def read_template(path: Path) -> TemplateSource:
                     part=name,
                     story=Story.DOCPROPS,
                     text=text,
+                    rendered=False,
+                    paragraphs=props,
+                )
+            )
+        covered = {p.part for p in source.parts} | {
+            n for n in (facts.core, facts.custom, facts.app) if n
+        }
+        for name, props in _parts.stray_tags(z, covered):
+            source.parts.append(
+                PartSource(
+                    part=name,
+                    story=Story.OTHER,
+                    text="\n".join(
+                        f.raw_text.replace("\r", " ").replace("\n", " ") for f in props
+                    ),
                     rendered=False,
                     paragraphs=props,
                 )
