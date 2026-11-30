@@ -160,13 +160,42 @@ class FileLock:
         return (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
 
     def _try_create(self) -> bool:
+        """Publish a complete lock record atomically: write it to a private
+        temp file, then hard-link that file to ``<path>.lock`` (``link`` fails
+        if the lock exists, like O_EXCL). A process killed at any point leaves
+        either no lock or a whole record whose pid the next command can check;
+        never an empty or half-written one, which could only be aged out after
+        10 minutes. Where hard links are not supported, falls back to O_EXCL
+        followed by a write."""
+        content = self._payload()
+        tmp = Path(f"{self.lock_path}{TMP_INFIX}{os.getpid()}-{secrets.token_hex(4)}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o644)
+        try:
+            try:
+                _write_all(fd, content)
+            finally:
+                os.close(fd)
+            try:
+                os.link(tmp, self.lock_path)
+            except FileExistsError:
+                return False
+            except OSError:
+                return self._try_create_exclusive(content)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        self._content = content
+        return True
+
+    def _try_create_exclusive(self, content: bytes) -> bool:
         try:
             fd = os.open(
                 self.lock_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_BINARY, 0o644
             )
         except FileExistsError:
             return False
-        content = self._payload()
         try:
             _write_all(fd, content)
         finally:

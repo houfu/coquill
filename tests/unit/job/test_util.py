@@ -164,3 +164,35 @@ def test_exit_leaves_a_lock_that_is_not_ours(tmp_path):
     with util.FileLock(job, command="purge"):
         lock_path.unlink()  # purge deleted the whole folder
     assert not lock_path.exists()
+
+
+KILL_IN_LOCK = r"""
+import os, signal, sys
+from pathlib import Path
+from coquill_engine import util
+
+real = util._write_all
+def write_then_die(fd, data):
+    real(fd, data[: len(data) // 2])  # part of the lock record, then killed
+    os.kill(os.getpid(), signal.SIGKILL)
+util._write_all = write_then_die
+with util.FileLock(Path(sys.argv[1]), command="set"):
+    pass
+"""
+
+
+@pytest.mark.req("ENG-19", "ENG-5")
+@pytest.mark.skipif(os.name != "posix", reason="needs SIGKILL")
+def test_a_kill_while_taking_the_lock_does_not_lock_the_job_out(tmp_path):
+    """A session killed while writing its lock record must not leave a lock
+    the next command cannot judge (an empty or half-written record has no
+    pid to check, so it would block the job for 10 minutes)."""
+    from pathlib import Path as _P
+
+    job = tmp_path / "a.job.json"
+    engine = _P(__file__).resolve().parents[3] / "engine"
+    env = dict(os.environ, PYTHONPATH=str(engine))
+    proc = subprocess.run([sys.executable, "-B", "-c", KILL_IN_LOCK, str(job)], env=env)
+    assert proc.returncode == -9
+    with util.FileLock(job, command="set") as lock:  # at once: no LockedError
+        assert lock.broken is None
