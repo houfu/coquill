@@ -6,24 +6,63 @@ of ``<pack>/.coquill/compiled.json``, then the caller's fallbacks (the job
 folder when a job is in context, else ``<root>/.coquill/cache/<key>.json``).
 A cache whose ``cache_key`` field differs from the computed key is ignored.
 Writes are atomic (``util.atomic_write``).
+
+``locations`` are file paths, tried in order. A corrupt file, a file of
+another schema, or one whose ``cache_key`` differs is a miss, never an error.
 """
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
-from coquill_engine.errors import not_implemented
 from coquill_engine.schema.compiled import CompiledTemplate
 
 
 def cache_key(template_sha256: str, overlay_sha256: str | None) -> str:
-    raise not_implemented("cache_key")
+    # Read at call time: a changed engine version or schema invalidates.
+    import coquill_engine
+
+    parts = [
+        coquill_engine.COMPILED_SCHEMA,
+        coquill_engine.ENGINE_VERSION,
+        template_sha256,
+        overlay_sha256 or "-",
+    ]
+    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
 
 
 def read_cache(key: str, locations: list[Path]) -> CompiledTemplate | None:
-    raise not_implemented("read_cache")
+    from coquill_engine.schema._base import loads
+
+    for loc in locations:
+        try:
+            text = Path(loc).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        try:
+            compiled = loads(CompiledTemplate, text)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if getattr(compiled, "cache_key", None) == key and isinstance(
+            compiled, CompiledTemplate
+        ):
+            return compiled
+    return None
 
 
 def write_cache(compiled: CompiledTemplate, locations: list[Path]) -> Path | None:
     """Write to the first writable location; None if none is writable (not an error)."""
-    raise not_implemented("write_cache")
+    from coquill_engine import util
+    from coquill_engine.schema._base import dumps
+
+    data = dumps(compiled).encode("utf-8")
+    for loc in locations:
+        loc = Path(loc)
+        try:
+            loc.parent.mkdir(parents=True, exist_ok=True)
+            util.atomic_write(loc, data)
+        except OSError:
+            continue
+        return loc
+    return None
