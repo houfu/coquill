@@ -1,0 +1,43 @@
+CONSULTING AGREEMENT
+1. PARTIES
+This Consulting Agreement ("Agreement") is entered into on 3 August 2026 by and between:
+1.1 Client
+Name: Northwind Hospitality Group LLC
+Address: 400 Harbor Street, Suite 210, Portland, OR 97204, United States
+Email: ops@northwindhospitality.example
+1.2 Consultant
+Name: Daniel Okafor
+Address: 18 Alder Lane, Seattle, WA 98101, United States
+Email: daniel@okaforconsulting.example
+2. SCOPE OF SERVICES
+The Consultant shall provide the following consulting services:
+Review of guest loyalty programme terms and preparation of a revised pricing model
+3. PROJECT MILESTONES
+The project shall be completed in the following milestones:
+Milestone	Description
+
+3.1 Pricing model
+   Description: Delivery of the revised pricing model spreadsheet and summary memo
+   Due Date: 15 September 2026
+
+4. COMPENSATION
+The total compensation for the Services shall be: 12,500
+Payment shall be made as follows:
+Payable in full within 30 days of invoice
+
+
+
+
+6. GOVERNING LAW AND DISPUTE RESOLUTION
+This Agreement shall be governed by and construed in accordance with the laws of the State of Oregon.
+Any disputes arising out of or in connection with this Agreement shall be settled by arbitration in accordance with the rules of the American Arbitration Association.
+
+
+7. SIGNATURES
+IN WITNESS WHEREOF, the parties have executed this Agreement as of the date first above written.
+
+Client Signature: __________________________
+Date: 3 August 2026
+
+Consultant Signature: __________________________
+Date: 4 August 2026

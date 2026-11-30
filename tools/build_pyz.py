@@ -30,6 +30,9 @@ REPO = Path(__file__).resolve().parent.parent
 DEFAULT_ENGINE = REPO / "engine"
 DEFAULT_VENDOR = REPO / "vendor"
 DEFAULT_OUT = REPO / "coquill" / "skills" / "coquill" / "scripts"
+#: Every file of the engine package, one per line (PKG-5): the build refuses to
+#: pack an engine that lacks one, or has one the manifest does not list.
+DEFAULT_MANIFEST = Path(__file__).resolve().parent / "engine_manifest.txt"
 
 ARCHIVE_NAME = "coquill.pyz"
 LICENCE_DIR = "LICENSES"
@@ -74,6 +77,45 @@ def collect(engine: Path, vendor: Path) -> dict[str, Path]:
             if source.is_file() and wanted(source.relative_to(vendor)):
                 add(vendor, source)
     return entries
+
+
+def engine_files(engine: Path) -> list[str]:
+    """The engine package's files, as archive names, sorted."""
+    package = engine / ENGINE_PACKAGE
+    return sorted(
+        p.relative_to(engine).as_posix()
+        for p in package.rglob("*")
+        if p.is_file() and wanted(p.relative_to(engine))
+    )
+
+
+def read_manifest(manifest: Path) -> list[str]:
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    return sorted(ln.strip() for ln in lines if ln.strip() and not ln.startswith("#"))
+
+
+def check_manifest(engine: Path, manifest: Path) -> None:
+    """SystemExit naming every missing or unlisted engine file."""
+    expected, found = set(read_manifest(manifest)), set(engine_files(engine))
+    problems = [f"missing engine file: {n}" for n in sorted(expected - found)]
+    problems += [
+        f"engine file not in the manifest: {n}" for n in sorted(found - expected)
+    ]
+    if problems:
+        raise SystemExit(
+            "\n".join(problems)
+            + f"\n(manifest: {manifest}; after adding or removing a module on purpose, "
+            "run `uv run python tools/build_pyz.py --write-manifest`)"
+        )
+
+
+def write_manifest(engine: Path, manifest: Path) -> None:
+    header = (
+        "# Every file of engine/coquill_engine/, checked by tools/build_pyz.py.\n"
+        "# Regenerate after adding or removing a module on purpose:\n"
+        "#     uv run python tools/build_pyz.py --write-manifest\n"
+    )
+    manifest.write_text(header + "\n".join(engine_files(engine)) + "\n", "utf-8")
 
 
 def write_archive(entries: dict[str, Path], target: Path) -> None:
@@ -129,8 +171,12 @@ def build(
     engine: Path = DEFAULT_ENGINE,
     vendor: Path = DEFAULT_VENDOR,
     out: Path = DEFAULT_OUT,
+    manifest: Path | None = DEFAULT_MANIFEST,
 ) -> Path:
-    """Build the archive and licence file into out; return the archive path."""
+    """Build the archive and licence file into out; return the archive path.
+    With a manifest (the default), refuse an engine that does not match it."""
+    if manifest is not None:
+        check_manifest(engine, manifest)
     out.mkdir(parents=True, exist_ok=True)
     archive = out / ARCHIVE_NAME
     write_archive(collect(engine, vendor), archive)
@@ -148,8 +194,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--engine", type=Path, default=DEFAULT_ENGINE)
     parser.add_argument("--vendor", type=Path, default=DEFAULT_VENDOR)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument(
+        "--write-manifest",
+        action="store_true",
+        help="record the engine's current files as the expected set, then build",
+    )
     args = parser.parse_args(argv)
-    archive = build(args.engine, args.vendor, args.out)
+    if args.write_manifest:
+        write_manifest(args.engine, args.manifest)
+    archive = build(args.engine, args.vendor, args.out, args.manifest)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     print(f"{archive}  {archive.stat().st_size} bytes  sha256 {digest}")
     return 0

@@ -1,0 +1,177 @@
+coquill: "3"
+meta:
+  display_name: Consulting Agreement
+  description: 'Consulting agreement between a client and an individual consultant:
+    parties, scope, milestones, compensation, optional bank-transfer details, optional
+    IP clause, governing law and arbitration.'
+  version: "1.0.0"
+  status: ready
+  approved:
+    by: A. Reviewer
+    "on": "2026-12-01"
+    template_sha256: b6a2744d3a99555628920f478f08c638ddfd902d8751ad5ef21c6c682ee496ad
+  provenance:
+    source: 'CoQuill development example: a consulting agreement template made in
+      research spike 1 from two fictitious executed drafts'
+    licence: MIT
+    attribution: CoQuill example pack. All parties, names and values are fictitious.
+    share_scope: public
+review: required
+fields:
+  agreement_date:
+    label: Agreement Date
+    ask: What date is the agreement entered into?
+    help: Write it as it should appear, e.g. 12 January 2026
+    type: text
+    required: "true"
+  client_name:
+    label: Client Name
+    ask: What is the client's full legal name?
+    help: e.g. Merlion Robotics Pte. Ltd.
+    required: "true"
+  client_address:
+    label: Client Address
+    ask: What is the client's address?
+    help: Single line, comma separated
+    required: "true"
+  client_email:
+    label: Client Email
+    ask: What email address should notices to the client go to?
+    type: text
+    required: "true"
+  consultant_name:
+    label: Consultant Name
+    ask: What is the consultant's full name?
+    required: "true"
+  consultant_address:
+    label: Consultant Address
+    ask: What is the consultant's address?
+    help: Single line, comma separated
+    required: "true"
+  consultant_email:
+    label: Consultant Email
+    ask: What is the consultant's email address?
+    type: text
+    required: "true"
+  services_description:
+    label: Scope of Services
+    ask: Describe the consulting services the consultant will provide.
+    help: One sentence, no trailing full stop (the precedents have none)
+    required: "true"
+  milestones:
+    min_items: "1"
+    fields:
+      number:
+        label: Milestone Number
+        ask: What clause number should this milestone have?
+        help: 3.1 for the first milestone, 3.2 for the second, and so on
+      title:
+        label: Milestone Title
+        ask: What is the short title of this milestone?
+        help: e.g. Site survey
+      description:
+        label: Milestone Description
+        ask: Describe what is delivered at this milestone.
+      due_date:
+        label: Milestone Due Date
+        ask: When is this milestone due?
+        help: e.g. 30 January 2026
+        type: text
+  compensation_amount:
+    label: Total Compensation
+    ask: What is the total compensation for the services?
+    help: 'Figure only, with thousands separator, e.g. 48,000. AUTHOR-CHECK: the form
+      has no currency'
+    type: text
+    required: "true"
+  payment_terms:
+    label: Payment Terms
+    ask: How and when will payment be made?
+    help: e.g. Payable in full within 30 days of invoice
+    required: "true"
+  include_bank_details:
+    label: Bank Transfer Details
+    ask: Should the agreement set out the consultant's bank transfer details (clause
+      4.1)?
+    default: "false"
+  bank_name:
+    label: Bank Name
+    ask: Which bank should payments be sent to?
+  bank_account_name:
+    label: Account Name
+    ask: What is the name on the bank account?
+  bank_account_number:
+    label: Account Number
+    ask: What is the bank account number?
+  bank_swift_code:
+    label: SWIFT/BIC
+    ask: What is the bank's SWIFT/BIC code?
+    help: 8 or 11 characters, e.g. DBSSSGSG
+  include_ip_clause:
+    label: Intellectual Property Clause
+    ask: Should the client own all intellectual property in the deliverables (clause
+      5)?
+    default: "true"
+  governing_law:
+    label: Governing Law
+    ask: Which law governs the agreement?
+    help: Completes 'the laws of ...', e.g. Singapore, or the State of Oregon
+    required: "true"
+  arbitration_institution:
+    label: Arbitration Institution
+    ask: Under which arbitration institution's rules will disputes be settled?
+    help: Completes 'the rules of the ...', e.g. Singapore International Arbitration
+      Centre
+    required: "true"
+  client_signature_date:
+    label: Client Signature Date
+    ask: On what date does the client sign?
+    help: Usually the agreement date
+    type: text
+  consultant_signature_date:
+    label: Consultant Signature Date
+    ask: On what date does the consultant sign?
+    type: text
+groups:
+- id: agreement_parties
+  title: Agreement & Parties
+  fields:
+  - agreement_date
+  - client_name
+  - client_address
+  - client_email
+  - consultant_name
+  - consultant_address
+  - consultant_email
+- id: scope_of_services
+  title: Scope of Services
+  fields:
+  - services_description
+- id: milestones
+  title: Milestones
+  fields:
+  - milestones
+- id: compensation
+  title: Compensation
+  fields:
+  - compensation_amount
+  - payment_terms
+  - include_bank_details
+- id: bank_transfer_details
+  title: Bank Transfer Details
+  fields:
+  - bank_name
+  - bank_account_name
+  - bank_account_number
+  - bank_swift_code
+- id: intellectual_property_law_disputes
+  title: Intellectual Property, Law & Disputes
+  fields:
+  - include_ip_clause
+  - governing_law
+  - arbitration_institution
+- id: signatures
+  title: Signatures
+  fields:
+  - client_signature_date
+  - consultant_signature_date

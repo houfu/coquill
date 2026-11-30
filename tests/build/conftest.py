@@ -27,9 +27,6 @@ BUILD_OUTPUTS = {"coquill.pyz", "LICENSES"}
 EXAMPLE_CANDIDATES = [
     os.environ.get("COQUILL_DEV_EXAMPLE", ""),
     str(REPO / "tests" / "corpus" / "spike1" / "pack"),
-    str(
-        REPO.parents[2] / "v4-research" / "spike1" / "template" / "consulting_agreement"
-    ),
 ]
 
 
@@ -41,16 +38,8 @@ def _ignore_build_output(directory: str, names: list[str]) -> set[str]:
 
 
 @pytest.fixture(scope="session")
-def engine_root(tmp_path_factory) -> Path:
-    """engine/ if the coquill_engine package exists, else a minimal stand-in."""
-    real = REPO / "engine"
-    if (real / "coquill_engine" / "__init__.py").is_file():
-        return real
-    stub = tmp_path_factory.mktemp("engine-stub")
-    pkg = stub / "coquill_engine"
-    pkg.mkdir()
-    (pkg / "__init__.py").write_text('"""Stand-in until engine/ exists."""\n')
-    return stub
+def engine_root() -> Path:
+    return REPO / "engine"
 
 
 def build_skill(dest: Path, engine: Path) -> Path:
@@ -80,7 +69,7 @@ def example_dir() -> Path:
     for candidate in EXAMPLE_CANDIDATES:
         if candidate and (Path(candidate) / "consulting_agreement.docx").is_file():
             return Path(candidate)
-    pytest.skip("consulting agreement example not found; set COQUILL_DEV_EXAMPLE")
+    raise AssertionError("consulting agreement example missing from tests/corpus")
 
 
 def _run_clean(code: str, *args: str, cwd: Path | None = None) -> dict:
