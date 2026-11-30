@@ -234,3 +234,27 @@ def test_batch_map_renames_columns(project):
     )
     assert r.code == 0, r.out
     assert r.data["payload"]["rendered"] == 1
+
+
+@pytest.mark.req("GEN-5", "GEN-8", "GEN-11")
+def test_unattended_runs_warn_pck007_on_a_non_ready_pack_and_record_it(project):
+    project.consulting()  # no meta.status: effective status draft
+    full = write_answers(project, merlion())
+    r = project.json("fill", "consulting_agreement", "--answers", str(full), "--no-pdf")
+    assert r.code == 0
+    pck = [f for f in r.data["findings"] if f["code"] == "PCK007"]
+    assert len(pck) == 1 and pck[0]["severity"] == "warning"
+    assert "consulting_agreement is draft, not ready" in pck[0]["message"]
+    assert not any(c["name"] == "template_status" for c in r.data["checks"])
+    jid = r.data["job"]
+    assert [w.code for w in project.load(jid).warnings].count("PCK007") == 1
+    rec = json.loads((project.job_dir(jid) / "record.json").read_text())
+    assert "PCK007" in [w["code"] for w in rec["warnings"]]
+    assert "PCK007" in (project.job_dir(jid) / "record.md").read_text()
+    gappy = write_answers(project, merlion(client_email=None), name="gappy.json")
+    r = project.json("fill", "consulting_agreement", "--answers", str(gappy))
+    assert r.code == 3 and [f["code"] for f in r.data["findings"]] == ["PCK007"]
+    rows = project.root / "rows.csv"
+    rows.write_text("client_name\nAcme\nBeta\n", encoding="utf-8")
+    r = project.json("batch", "consulting_agreement", "--rows", str(rows), "--no-pdf")
+    assert [f["code"] for f in r.data["findings"]] == ["PCK007"]

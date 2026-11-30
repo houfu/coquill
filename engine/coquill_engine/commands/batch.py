@@ -105,6 +105,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     gaps: list[Gap] = []
     outputs: list[OutputInfo] = []
     checks: list[CheckResult] = []
+    findings: list = []
     for number, cells in enumerate(rows, start=2):
         if not any((c or "").strip() for c in cells):
             continue  # a blank line in the spreadsheet
@@ -128,6 +129,9 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             continue
         if resp.job:
             summary.jobs.append(resp.job)
+        for f in resp.findings:
+            if f.code == "PCK007" and not any(x.code == "PCK007" for x in findings):
+                findings.append(f)
         if resp.exit_code == 0:
             summary.rendered += 1
             outputs.extend(resp.outputs)
@@ -148,5 +152,6 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         gaps=gaps,
         outputs=outputs,
         checks=checks,
+        findings=findings,
         payload=summary,
     )

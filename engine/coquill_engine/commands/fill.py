@@ -195,6 +195,14 @@ def new_unattended_job(paths: Any, pack: Any, compiled: Any) -> Any:
     for f in compiled.findings:
         if f.code == "OVL005":
             job.warnings.append(f)
+    status = compiled.overlay.status.value
+    if status != "ready":
+        from coquill_engine.lint.registry import make
+
+        # GEN-5: an unattended run cannot ask, so it warns and the record keeps it
+        job.warnings.append(
+            make("PCK007", subject=pack.name, pack=pack.name, status=status)
+        )
     return job
 
 
@@ -247,6 +255,7 @@ def fill_job(
                     exit_code=3,
                     job=job.job_id,
                     gaps=gaps,
+                    findings=list(job.warnings),
                     deliver=deliver(paths, job),
                 )
             else:
