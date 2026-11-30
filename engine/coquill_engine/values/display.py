@@ -260,7 +260,7 @@ def finalize(obj: Any) -> Any:
 
     A skipped value prints ``""`` (never sentinels around nothing). Raw
     Python values that reach output (computed values) print in the default
-    format: bool ``Yes``/``No``, numbers with thousands separators, dates as
+    format: bool ``Yes``/``No``, plain numbers (only a NumberValue gets separators), dates as
     ``d MMMM yyyy``. A list, tuple, dict or set is never printed (TypeError).
     Anything else (a Jinja ``Undefined``) is returned for Jinja to deal with."""
     if obj is None:
@@ -276,8 +276,12 @@ def finalize(obj: Any) -> Any:
         return obj
     if isinstance(obj, bool):
         return "Yes" if obj else "No"
-    if isinstance(obj, (int, float, Decimal)):
-        return fmt.format_number(fmt.to_decimal(obj))
+    if isinstance(obj, int):
+        return str(obj)  # Jinja built-ins (length, loop.index): plain digits
+    if isinstance(obj, Decimal):
+        return format(obj, "f")  # never an exponent; no separators
+    if isinstance(obj, float):
+        return str(obj)
     if isinstance(obj, dt.datetime):
         raise TypeError("a date-time cannot be printed; use a date")
     if isinstance(obj, dt.date):

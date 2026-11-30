@@ -265,8 +265,8 @@ def test_none_reaching_finalize_raises_never_blank():
 @pytest.mark.req("D5", "ENG-6")
 def test_finalize_prints_raw_computed_values_in_default_formats():
     assert finalize(True) == "Yes" and finalize(False) == "No"
-    assert finalize(48000) == "48,000"
-    assert finalize(Decimal("1234.50")) == "1,234.50"
+    assert finalize(48000) == "48000"
+    assert finalize(Decimal("1234.50")) == "1234.50"
     assert finalize(12.5) == "12.5"
     assert finalize(D(2026, 12, 5)) == "5 December 2026"
     for bad in ([1], (1,), {"a": 1}, {1}):

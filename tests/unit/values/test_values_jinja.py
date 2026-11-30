@@ -178,3 +178,16 @@ def test_filters_work_on_loop_items():
 def test_a_marked_text_value_is_a_str_for_jinja_tests():
     assert render("{{ 'cm' in t }}{{ t|length }}", t=TextValue("Acme", True)) == "Yes4"
     assert dt.date  # keep the import used
+
+
+@pytest.mark.req("ENG-6", "ENG-10")
+def test_raw_integers_print_plain_but_number_fields_get_separators():
+    xs = list(range(1000))
+    n = w("number", "1000")
+    out = render(
+        "{{ xs|length }}|{% for x in xs %}{% if loop.last %}{{ loop.index }}"
+        "{% endif %}{% endfor %}|{{ n }}|{{ n|length }}",
+        xs=xs,
+        n=n,
+    )
+    assert out == "1000|1000|1,000|5"
