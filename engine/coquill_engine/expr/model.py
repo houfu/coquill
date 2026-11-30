@@ -102,6 +102,38 @@ def _private_access(node: Any) -> str | None:
     return None
 
 
+def reserved_names() -> frozenset[str]:
+    """Names Jinja reserves inside a template (``self``, ``loop``,
+    ``super``, macro internals) plus the globals a default (sandboxed)
+    environment defines (``range``, ``cycler``...). They are never fields
+    (TPL023), even though ``make_environment`` empties the globals."""
+    from jinja2.defaults import DEFAULT_NAMESPACE
+
+    return frozenset(DEFAULT_NAMESPACE) | {
+        "self",
+        "loop",
+        "super",
+        "caller",
+        "varargs",
+        "kwargs",
+    }
+
+
+def _private_item_attr(node: Any, loop_vars: frozenset[str]) -> str | None:
+    """``item._x`` on a loop variable: a reserved item attribute (TPL023)."""
+    from jinja2 import nodes
+
+    for sub in [node, *node.find_all(nodes.Getattr)]:
+        if (
+            isinstance(sub, nodes.Getattr)
+            and isinstance(sub.node, nodes.Name)
+            and sub.node.name in loop_vars
+            and sub.attr.startswith("_")
+        ):
+            return f"{sub.node.name}.{sub.attr}"
+    return None
+
+
 def _first_call(node: Any) -> Any:
     from jinja2 import nodes
 
@@ -119,6 +151,14 @@ def from_jinja(
     are checked over the whole expression first, so ``f(x.y)`` is reported as
     a call and ``a.__class__`` as a sandbox refusal, whatever else it holds."""
     src = _src_hint(node)
+    item_private = _private_item_attr(node, loop_vars)
+    if item_private is not None:
+        raise UnsupportedExpression(
+            "a reserved item attribute",
+            src,
+            code="TPL023",
+            data={"name": item_private, "expr": item_private},
+        )
     private = _private_access(node)
     if private is not None:
         raise UnsupportedExpression(
@@ -203,6 +243,8 @@ def _conv(node: Any, loop_vars: frozenset[str], allow_arith: bool, src: str) -> 
             raise unsupported(
                 f"the loop variable `{node.name}` on its own (use `{node.name}.<attribute>`)"
             )
+        if node.name in reserved_names():
+            raise unsupported("a reserved name", "TPL023", name=node.name)
         return Expr("name", node.name)
     if isinstance(node, nodes.Getattr):
         base = node.node

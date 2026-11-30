@@ -99,10 +99,10 @@ def test_word_probe(name):
     assert summary(c) == fields
     assert sorted(f.code for f in c.findings if f.code.startswith("TPL")) == codes
     assert [(n.kind, n.block) for n in c.tree if n.kind != "out"] == tree
-    # errors of every family: d3's loop is read, but the pack is refused by
-    # C2's DOC008 ({%tr %} wraps every row: the table could end up rowless)
+    # errors of every family: none. d3's {%tr for %} wraps every row, but the
+    # list is required, so min_items defaults to 1 and DOC008 is dropped (F10)
     errors = sorted(f.code for f in c.findings if f.severity.value == "error")
-    assert errors == (["DOC008"] if name == "d3_tr_tags" else [])
+    assert errors == []
 
 
 @pytest.mark.req("ENG-1")

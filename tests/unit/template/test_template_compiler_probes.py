@@ -99,8 +99,8 @@ TEXT_EXPECTED: dict[str, tuple[dict[str, str], list[str]]] = {
     ),
     # filters outside the fixed set are errors; the fields are still read
     "07_filters": ({"name": "text", "party_name": "text"}, ["TPL006", "TPL006"]),
-    # arithmetic, ~ and subscripts are errors; |length is a fixed filter
-    "08_expressions": ({"items": "text"}, ["TPL009", "TPL015", "TPL015"]),
+    # arithmetic, ~ and subscripts are errors; |length implies a list (F11)
+    "08_expressions": ({"items": "list"}, ["TPL009", "TPL015", "TPL015"]),
     # loop.index is a built-in, never a field
     "09_loop_index": ({"items": "list", "items.text": "text"}, []),
     # smart quotes, after docxtpl's clean_tags (the Word path; see below)

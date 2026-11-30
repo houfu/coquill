@@ -102,3 +102,36 @@ def source(*parts: PartSource, path: str = "template.docx") -> TemplateSource:
 
 def body(*paragraphs: str, **kw) -> TemplateSource:
     return source(part(list(paragraphs), **kw))
+
+
+def make_docx(path, paragraphs, *, table=None, cell_paragraphs=None):
+    """A real .docx for reader-level tests (vendored python-docx; tests only).
+
+    ``paragraphs``: body paragraphs (before the table). ``table``: rows of cell
+    texts, one paragraph per cell. ``cell_paragraphs``: one extra table of one
+    cell holding these paragraphs."""
+    import docx  # vendored; the engine never imports it outside word/
+
+    doc = docx.Document()
+    for p in paragraphs:
+        doc.add_paragraph(p)
+    if table:
+        t = doc.add_table(rows=len(table), cols=len(table[0]))
+        for r, row in enumerate(table):
+            for c, text in enumerate(row):
+                t.cell(r, c).paragraphs[0].text = text
+    if cell_paragraphs:
+        t = doc.add_table(rows=1, cols=1)
+        cell = t.cell(0, 0)
+        cell.paragraphs[0].text = cell_paragraphs[0]
+        for p in cell_paragraphs[1:]:
+            cell.add_paragraph(p)
+    doc.add_paragraph("End")
+    doc.save(str(path))
+    return path
+
+
+def read_docx(path):
+    from coquill_engine import word
+
+    return word.reader_for()(path)

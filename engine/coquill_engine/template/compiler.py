@@ -53,6 +53,15 @@ _STORY_RANK = {
 _RAW_TAG = re.compile(r"\{%-?(?:(p|tr|tc|r)(?=\s))?")
 _ANY_TAG = re.compile(r"\{%.*?%\}|\{\{.*?\}\}|\{#.*?#\}", re.S)
 _XML_TAG = re.compile(r"<[^>]*>")
+#: docxtpl tag forms outside DESIGN §5.1 (TPL024): {{p/{{tr/{{tc/{{r,
+#: {%r, {#p/{#tr/{#tc and the table helpers cellbg, colspan, hm, vm.
+_DOCXTPL_ONLY = re.compile(
+    r"\{\{-?(?:p|tr|tc|r)\s.*?\}\}"
+    r"|\{%-?r\s.*?%\}"
+    r"|\{#(?:p|tr|tc)\s.*?#\}"
+    r"|\{%-?\s*(?:cellbg|colspan|hm|vm)\b.*?%\}",
+    re.S,
+)
 _HEADING = re.compile(r"^(Heading|Title)", re.I)
 MAX_DEPTH = 3
 
@@ -151,7 +160,9 @@ class _Usage:
     name: str
     printed: bool = False
     truth: bool = False
-    filtered: bool = False  # used through a filter (|length, |join...)
+    filtered: bool = False  # used through a filter (|upper, |date...)
+    list_filter: bool = False  # |join or |length on the bare name: a list
+    ordered: bool = False  # in an ordered comparison (<, <=, >, >=)
     bool_lit: bool = False
     number: bool = False
     iterated: bool = False
@@ -261,6 +272,11 @@ class _Compiler:
                     self.tagged_properties.append(path)
                 self.compile_text(pc, "\n" * i + line)
             return
+        for i, f in sorted(facts.items()):
+            for m in _DOCXTPL_ONLY.finditer(f.raw_text):
+                self.find(
+                    "TPL024", self.loc(pc, i + 1), subject=m.group(0), tag=m.group(0)
+                )
         if part.story is Story.BODY:
             for i, f in sorted(facts.items()):
                 if f.style and _HEADING.match(f.style) and f.raw_text.strip():
@@ -531,6 +547,12 @@ class _Compiler:
             self.find("TPL017", loc, expr="loop")
             return None
         var = node.target.name
+        from coquill_engine.expr.model import reserved_names
+
+        for reserved in (var, iter_name):
+            if reserved in reserved_names():
+                self.find("TPL023", loc, subject=reserved, name=reserved)
+                return None
         self.loop_vars.setdefault(var, loc)
         u = self.usage(iter_name, loc, pc)
         u.iterated = True
@@ -647,6 +669,16 @@ class _Compiler:
             u = occ(b, okind, filters)
             if u is None:
                 return None
+            if b.op == "name" and any(f in ("join", "length") for f in filters):
+                u.list_filter = True
+                attr = _join_attribute(n)
+                if attr is not None:
+                    item = self.item_usage(b.value, attr, loc)
+                    item.printed = True
+                    item.occurrences.append(
+                        Occurrence(kind="output", location=loc, filters=["join"])
+                    )
+                    item.whens.append(None)
             for f in filters:
                 if f in TYPE_FILTERS:
                     u.filter_types.append(TYPE_FILTERS[f])
@@ -675,6 +707,10 @@ class _Compiler:
                         u.str_lits.setdefault(v, []).append(loc)
                 elif isinstance(v, (int, float)):
                     u.number = True
+            if op in ("<", "<=", ">", ">="):
+                for u in (lu, ru):
+                    if u is not None:
+                        u.ordered = True
             if lu is not None and ru is not None and op in ("<", "<=", ">", ">="):
                 lu.ordered_with.append(ru.name)
                 ru.ordered_with.append(lu.name)
@@ -728,6 +764,20 @@ class _Compiler:
                     lu = self.fields.get(loop.list_name)
                     if lu and attr in lu.items:
                         lu.items[attr].open_choice = True
+
+
+def _join_attribute(n: Any) -> str | None:
+    """The ``attribute`` argument of a ``join`` in a filter chain (third
+    positional argument or ``attribute=``), when it is a string literal."""
+    while n.op == "filter":
+        if n.value == "join":
+            pos = [a for a in n.fargs if a.op != "kwarg"]
+            kws = {a.value: a.args[0] for a in n.fargs if a.op == "kwarg"}
+            cand = kws.get("attribute", pos[2] if len(pos) > 2 else None)
+            if cand is not None and cand.op == "const" and isinstance(cand.value, str):
+                return cand.value
+        n = n.args[0]
+    return None
 
 
 def _subexprs(e: Any):
@@ -788,7 +838,7 @@ def _resolve(u: _Usage) -> tuple[FieldType, str, tuple[str, str] | None]:
             strong.append(t)
     if u.bool_lit:
         strong.append("boolean")
-    if u.iterated:
+    if u.iterated or u.list_filter:
         others = strong + (["printed"] if u.printed else [])
         if others:
             return FieldType.LIST, "template", ("list", others[0])
@@ -801,11 +851,12 @@ def _resolve(u: _Usage) -> tuple[FieldType, str, tuple[str, str] | None]:
         return FieldType(strong[0]), "template", None
     if u.truth and not (u.printed or u.filtered):
         return FieldType.BOOLEAN, "template", None
+    # a boolean prefix wins even when the field is also printed (Yes/No)
+    if u.name.startswith(BOOLEAN_PREFIXES):
+        return FieldType.BOOLEAN, ("template" if u.truth else "name_suffix"), None
     for suffix, ftype in SUFFIX_TYPES:
         if u.name.endswith(suffix):
             return ftype, "name_suffix", None
-    if not (u.printed or u.filtered) and u.name.startswith(BOOLEAN_PREFIXES):
-        return FieldType.BOOLEAN, "name_suffix", None
     return FieldType.TEXT, "default", None
 
 
@@ -822,6 +873,8 @@ def _spec(u: _Usage, comp: _Compiler, *, item: bool) -> FieldSpec:
             a=_EVIDENCE_WORDS[conflict[0]],
             b=_EVIDENCE_WORDS[conflict[1]],
         )
+    if ftype in (FieldType.TEXT, FieldType.TEXT_BLOCK) and u.truth and u.printed:
+        comp.find("TPL025", u.first, subject=u.name, name=u.name)
     label = _label(u.name)
     when = model.disj(u.whens) if u.whens else None
     spec = FieldSpec(
@@ -850,9 +903,20 @@ def _spec(u: _Usage, comp: _Compiler, *, item: bool) -> FieldSpec:
 
 
 def _unify_ordered(
-    specs: dict[str, FieldSpec], usages: dict[str, _Usage], comp
+    specs: dict[str, FieldSpec],
+    usages: dict[str, _Usage],
+    comp,
+    overlay: Overlay | None = None,
 ) -> None:
-    """Ordered comparison between two fields: both share a type."""
+    """Ordered comparison between two fields: both share a type. The type
+    either side has from the template, else from the overlay, else from its
+    name (date, money); number only when neither is typed (DESIGN §4.3)."""
+
+    def declared(name: str) -> FieldType | None:
+        if overlay is None or name not in overlay.fields:
+            return None
+        return overlay.fields[name].type
+
     done: set[frozenset[str]] = set()
     for name, u in usages.items():
         for other in u.ordered_with:
@@ -874,8 +938,11 @@ def _unify_ordered(
                         b=f"something compared with `{other}` ({b.type.value})",
                     )
                 continue
+            od = declared(name) or declared(other)
             if strong_a or strong_b:
                 t = a.type if strong_a else b.type
+            elif od is not None:
+                t = od
             elif FieldType.DATE in (a.type, b.type):
                 t = FieldType.DATE
             elif FieldType.MONEY in (a.type, b.type):
@@ -883,6 +950,8 @@ def _unify_ordered(
             else:
                 t = FieldType.NUMBER
             for s in (a, b):
+                if s.type_source == "template" and s.type is not t:
+                    continue  # a real conflict: merge reports OVL004
                 s.type_source = "template"
                 if s.type is not t:
                     s.type = t
@@ -1061,7 +1130,7 @@ def compile_source(
     fields: dict[str, FieldSpec] = {}
     for name in comp.order:
         fields[name] = _spec(comp.fields[name], comp, item=False)
-    _unify_ordered(fields, comp.fields, comp)
+    _unify_ordered(fields, comp.fields, comp, overlay)
     for var, loc in comp.loop_vars.items():
         if var in fields:
             comp.find("TPL019", loc, subject=var, name=var)
@@ -1117,8 +1186,74 @@ def compile_source(
         _choice_findings(compiled.fields, overlay, comp)
         findings.extend(comp.findings)
     _add_other(compiled.fields, overlay)
+    comp.findings = []
+    findings = _after_merge(compiled, comp, findings)
+    findings.extend(comp.findings)
     compiled.findings = findings
     return compiled
+
+
+def _iter_tree(nodes_: list[TreeNode]):
+    for n in nodes_:
+        yield n
+        for b in n.branches:
+            yield from _iter_tree(b.body)
+        yield from _iter_tree(n.body)
+
+
+def _after_merge(
+    compiled: CompiledTemplate, comp: _Compiler, findings: list[Finding]
+) -> list[Finding]:
+    """Steps that need the overlay's settings (required, min_items).
+
+    * A list's ``min_items`` defaults to 1 when the list is required (every
+      reachable field is, unless the overlay says ``required: false``), else 0.
+    * DOC007/DOC008 (a block may empty a cell / every row of a table) are
+      dropped for a ``for`` over a list whose ``min_items`` is at least 1: a
+      loop that runs at least once cannot empty it. ``if`` blocks keep them.
+    * TPL026: an optional field in an ordered comparison.
+    """
+    fields = compiled.fields
+    for spec in fields.values():
+        if spec.type is FieldType.LIST and spec.min_items is None:
+            spec.min_items = 1 if spec.required else 0
+
+    loops: dict[tuple[str, int | None], str] = {}
+    for node in _iter_tree(compiled.tree):
+        if node.kind == "for" and node.iter:
+            loops[(node.location.part, node.location.paragraph)] = node.iter
+
+    def nonempty_loop(f: Finding) -> bool:
+        data = f.data or {}
+        kind = data.get("kind") or data.get("tag_kind")
+        if kind is not None and kind != "for":
+            return False
+        name = data.get("list") or data.get("list_name") or data.get("iter")
+        if name is None and f.location is not None:
+            name = loops.get((f.location.part, f.location.paragraph))
+        spec = fields.get(name) if name else None
+        return bool(
+            spec is not None
+            and spec.type is FieldType.LIST
+            and (spec.min_items or 0) >= 1
+        )
+
+    kept = [
+        f for f in findings if not (f.code in ("DOC007", "DOC008") and nonempty_loop(f))
+    ]
+
+    for name, spec in fields.items():
+        u = comp.fields.get(name)
+        if u is None:
+            continue
+        if u.ordered and not spec.required:
+            comp.find("TPL026", u.first, subject=name, name=name)
+        for attr, item in spec.item_fields.items():
+            iu = u.items.get(attr)
+            if iu is not None and iu.ordered and not item.required:
+                path = f"{name}.{attr}"
+                comp.find("TPL026", iu.first, subject=path, name=path)
+    return kept
 
 
 def _natural(s: str) -> list[Any]:
