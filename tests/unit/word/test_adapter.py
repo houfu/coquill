@@ -359,3 +359,44 @@ def test_document_is_only_ever_opened_with_a_path(tmp_path, monkeypatch):
     monkeypatch.setattr(dt, "Document", spy)
     adapter.render(CE / "p1_src_2.docx", {"party": "A"}, env(), tmp_path / "o.docx")
     assert calls and all(c is not None for c in calls)
+
+
+# ------------------------------------------------- F3: & inside a tag literal
+
+
+def _with_body_text(tmp_path, text: str):
+    from xml.sax.saxutils import escape
+
+    src = WE / "file_types" / "p10.docx"
+    with zipfile.ZipFile(src) as z:
+        doc = z.read("word/document.xml").decode()
+    doc = doc.replace("Hi {{ x }}", escape(text))
+    return rebuild(src, tmp_path / "amp.docx", {"word/document.xml": doc.encode()})
+
+
+@pytest.mark.req("ENG-3", "ENG-15")
+def test_ampersand_in_a_tag_literal_takes_the_right_branch(tmp_path):
+    """Verifier F3: `{% if t|upper == 'R&D' %}` with t=R&D printed the else
+    branch, because the tag compared against 'R&amp;D'."""
+    tpl = _with_body_text(
+        tmp_path,
+        "{% if t|upper == 'R&D' %}RD-CLAUSE{% else %}GENERAL-CLAUSE{% endif %} {{ t }}",
+    )
+    out = tmp_path / "out.docx"
+    adapter.render(tpl, {"t": "R&D"}, env(), out)
+    assert text_of(out, "word/document.xml") == "RD-CLAUSE R&D"
+    # the reader sees the same literal the renderer compares against
+    body = adapter.read_template(tpl).parts[0].text
+    assert "'R&D'" in body and "&amp;" not in body
+
+
+@pytest.mark.req("ENG-3")
+def test_ampersand_from_a_literal_is_escaped_exactly_once(tmp_path):
+    tpl = _with_body_text(tmp_path, "{{ a ~ ' & ' ~ b }} and {{ 'cats & dogs' }}")
+    out = tmp_path / "out.docx"
+    adapter.render(tpl, {"a": "X", "b": "Y"}, env(), out)
+    assert text_of(out, "word/document.xml") == "X & Y and cats & dogs"
+    with zipfile.ZipFile(out) as z:
+        raw = z.read("word/document.xml").decode()
+    assert "X &amp; Y and cats &amp; dogs" in raw
+    assert "&amp;amp;" not in raw

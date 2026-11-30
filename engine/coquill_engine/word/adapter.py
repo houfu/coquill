@@ -26,6 +26,10 @@ What we rely on from docxtpl 0.20.2 (and nothing else):
 
 Overrides (subclass ``_CoquillTemplate``; docxtpl is vendored unmodified,
 LGPL, we subclass and never copy its code):
+  * ``patch_xml``: upstream's, then :func:`unescape_tags`. Upstream turns
+    ``&lt;``/``&gt;`` inside tags back into ``<``/``>`` but leaves ``&amp;``,
+    ``&quot;`` and ``&apos;``, so ``{% if x == 'R&D' %}`` compared against the
+    string ``R&amp;D`` (verifier F3). Reader and renderer share this one patch.
   * ``render_footnotes``: upstream loops over sections and re-renders every
     footnotes part once per section, so in a two-section document an answer
     is evaluated as a template (report 13 item 1). Ours renders each
@@ -111,6 +115,9 @@ def _template_class() -> type:
     from docxtpl import DocxTemplate
 
     class _CoquillTemplate(DocxTemplate):
+        def patch_xml(self, src_xml):
+            return unescape_tags(DocxTemplate.patch_xml(self, src_xml))
+
         def render_footnotes(self, context, jinja_env=None):  # noqa: D401
             if jinja_env is None:
                 raise InternalError("render_footnotes needs the engine environment")
@@ -170,8 +177,25 @@ def _open(path: Path):
         ) from None
 
 
+_IN_TAG = re.compile(r"(?<=\{[\{%#])(.*?)(?=[\}%#]\})", re.S)
+_ENTITY = re.compile(r"&(amp|quot|apos);")
+_ENTITIES = {"amp": "&", "quot": '"', "apos": "'"}
+
+
+def unescape_tags(xml: str) -> str:
+    """After docxtpl's pre-processing, the XML entities left inside tag
+    delimiters (``&amp;``, ``&quot;``, ``&apos;``; docxtpl itself unescapes
+    only ``&lt;``/``&gt;``) are unescaped exactly once, so ``'R&D'`` in a tag
+    is the Jinja string R&D (verifier F3). Used by the reader and the render
+    path alike (``_CoquillTemplate.patch_xml``)."""
+    return _IN_TAG.sub(
+        lambda m: _ENTITY.sub(lambda e: _ENTITIES[e.group(1)], m.group(1)), xml
+    )
+
+
 def patch_xml(xml: str) -> str:
-    """docxtpl's pre-processing of one part's XML (sole call site)."""
+    """docxtpl's pre-processing of one part's XML plus :func:`unescape_tags`
+    (the one patch both reading and rendering use)."""
     _require("reading a Word template")
     cls = _template_class()
     return cls.patch_xml(cls.__new__(cls), xml)
@@ -282,6 +306,25 @@ def read_template(path: Path) -> TemplateSource:
                     story=Story.DOCPROPS,
                     text=text,
                     rendered=True,
+                    paragraphs=props,
+                )
+            )
+        for name, fn in (
+            (facts.custom, _parts.custom_properties),
+            (facts.app, _parts.app_properties),
+        ):
+            if name is None:
+                continue
+            props = fn(z.read(name))
+            text = "\n".join(
+                p.raw_text.replace("\r", " ").replace("\n", " ") for p in props
+            )
+            source.parts.append(
+                PartSource(
+                    part=name,
+                    story=Story.DOCPROPS,
+                    text=text,
+                    rendered=False,
                     paragraphs=props,
                 )
             )

@@ -430,3 +430,87 @@ def test_known_limit_owner_text_after_a_text_box(tmp_path):
     (y,) = [x for x in ast.find_all(n.Name) if x.name == "y"]
     assert y.lineno == 2 and part.paragraphs[1].in_textbox
     assert "{{ y }}" in part.paragraphs[0].raw_text
+
+
+# ------------------------------------- F7: custom and app properties are read
+
+
+CUSTOM = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/'
+    'custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/'
+    '2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" '
+    'pid="2" name="Matter"><vt:lpwstr>{{ y }}</vt:lpwstr></property></Properties>'
+)
+
+
+def with_custom(tmp_path: Path) -> Path:
+    src = WE / "code_execution" / "p1_src_1.docx"
+    with zipfile.ZipFile(src) as z:
+        rels = z.read("_rels/.rels").decode()
+        ct = z.read("[Content_Types].xml").decode()
+    rels = rels.replace(
+        "</Relationships>",
+        '<Relationship Id="rCu" Type="http://schemas.openxmlformats.org/'
+        'officeDocument/2006/relationships/custom-properties" '
+        'Target="docProps/custom.xml"/></Relationships>',
+    )
+    ct = ct.replace(
+        "</Types>",
+        '<Override PartName="/docProps/custom.xml" ContentType="application/'
+        'vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>',
+    )
+    return rebuild(
+        src,
+        tmp_path / "custom.docx",
+        {
+            "_rels/.rels": rels.encode(),
+            "[Content_Types].xml": ct.encode(),
+            "docProps/custom.xml": CUSTOM.encode(),
+        },
+    )
+
+
+@pytest.mark.req("ENG-15", "ENG-18")
+def test_custom_and_app_properties_are_read_not_rendered(tmp_path):
+    """Verifier F7: a tag in a custom property was neither filled nor linted.
+    The reader now surfaces custom.xml (and app.xml) as unrendered parts."""
+    source = adapter.read_template(with_custom(tmp_path))
+    by_part = {p.part: p for p in source.parts}
+    custom = by_part["docProps/custom.xml"]
+    assert custom.story is Story.DOCPROPS and custom.rendered is False
+    assert [(f.path, f.raw_text) for f in custom.paragraphs] == [
+        ("custom:Matter", "{{ y }}")
+    ]
+    app = by_part["docProps/app.xml"]
+    assert app.rendered is False and all(
+        f.path.startswith("app:") for f in app.paragraphs
+    )
+
+
+@pytest.mark.req("ENG-15", "ENG-17")
+def test_a_tag_in_a_custom_property_is_doc020(tmp_path):
+    """The existing DOC020 path (word.structure, via the compiler) fires on
+    a real file; the custom property is not a field."""
+    from coquill_engine.template.compiler import compile_source
+
+    path = with_custom(tmp_path)
+    compiled = compile_source(
+        adapter.read_template(path), None, pack_name="t", overlay_sha256=None
+    )
+    doc020 = [f for f in compiled.findings if f.code == "DOC020"]
+    assert doc020 and doc020[0].location.part == "docProps/custom.xml"
+    assert "y" not in compiled.fields
+
+
+@pytest.mark.req("ENG-15", "ENG-1")
+def test_choice_key_with_an_ampersand_is_read_unescaped(tmp_path):
+    """Verifier F3, reader side: `{% if dept == 'R&D' %}` derived the
+    choice key `R&amp;D`."""
+    from coquill_engine.template.compiler import compile_source
+
+    body = "<w:p><w:r><w:t>{% if dept == 'R&amp;D' %}lab{% endif %}</w:t></w:r></w:p>"
+    source = adapter.read_template(with_body(tmp_path, body))
+    compiled = compile_source(source, None, pack_name="t", overlay_sha256=None)
+    keys = [c.key for c in compiled.fields["dept"].choices]
+    assert "R&D" in keys and not any("&amp;" in k for k in keys)

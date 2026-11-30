@@ -138,6 +138,14 @@ def _convert(docx: Path, out_dir: Path, timeout: int) -> PdfResult:
                     + (f": {detail}" if detail else "")
                 ),
             )
+        with open(produced, "rb") as fh:
+            head = fh.read(5)
+        if head != b"%PDF-":
+            return PdfResult(
+                ok=False,
+                reason="LibreOffice reported success but the PDF is empty or not "
+                "a PDF",
+            )
         os.replace(produced, target)
         return PdfResult(ok=True, path=target)
     finally:

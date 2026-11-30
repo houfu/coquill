@@ -122,7 +122,7 @@ def test_the_surface_the_adapter_names_exists():
     overridden = {
         n for n in vars(cls) if callable(getattr(cls, n)) and not n.startswith("__")
     }
-    assert overridden == {"render_footnotes", "render_properties"}
+    assert overridden == {"patch_xml", "render_footnotes", "render_properties"}
 
 
 # ------------------------------------------------- relied on: pre-processing
@@ -476,3 +476,21 @@ def test_quirk_tag_join_deletes_anchors_inside_a_split_tag():
     inside = [a for a in facts.anchors if tag[0] < a["pos"] < tag[1]]
     assert {a["kind"] for a in inside} == {"comment", "bookmark"}
     assert any(a.get("name") == "ClauseA" for a in inside)
+
+
+@pytest.mark.req("ENG-20", "ENG-3")
+def test_quirk_patch_xml_leaves_amp_entities_inside_tags():
+    """Upstream unescapes &lt;/&gt; inside tags but not &amp;/&quot;/&apos;
+    (verifier F3); the adapter's patch unescapes them exactly once."""
+    from docxtpl import DocxTemplate
+
+    xml = (
+        "<w:p><w:r><w:t>{% if t == 'R&amp;D' %}x{% endif %} {{ a &lt; b }}"
+        " {{ '&amp;quot;' }} A&amp;B</w:t></w:r></w:p>"
+    )
+    upstream = DocxTemplate.patch_xml(DocxTemplate.__new__(DocxTemplate), xml)
+    assert "'R&amp;D'" in upstream and "a < b" in upstream
+    ours = adapter.patch_xml(xml)
+    assert "'R&D'" in ours
+    assert "{{ '&quot;' }}" in ours  # once, not twice
+    assert "A&amp;B" in ours  # text outside tags stays XML

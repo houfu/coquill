@@ -43,6 +43,9 @@ os.makedirs(os.path.join(profile.split("file://", 1)[1], "user"), exist_ok=True)
 if mode == "ok":
     with open(os.path.join(outdir, stem + ".pdf"), "wb") as fh:
         fh.write(b"%PDF-1.4 fake")
+if mode in ("empty", "html"):
+    with open(os.path.join(outdir, stem + ".pdf"), "wb") as fh:
+        fh.write(b"" if mode == "empty" else b"<html>not a pdf</html>")
 sys.exit(0)
 """
 
@@ -155,3 +158,17 @@ def test_real_libreoffice_conversion(tmp_path):
     assert result.ok, result.reason
     assert result.path.read_bytes().startswith(b"%PDF")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["p10.docx", "p10.pdf"]
+
+
+@pytest.mark.req("ENG-14", "D11")
+@pytest.mark.parametrize("mode", ["empty", "html"])
+def test_exit_zero_with_an_empty_or_non_pdf_file_is_soft(
+    tmp_path, monkeypatch, docx, mode
+):
+    """Verifier: a 0-byte PDF with exit 0 was taken as success."""
+    d, out_dir = docx
+    install_fake(tmp_path, monkeypatch, mode)
+    result = pdf.convert(d, out_dir)
+    assert result.ok is False and result.path is None
+    assert "empty or not a PDF" in result.reason
+    assert sorted(p.name for p in out_dir.iterdir()) == ["agreement.docx"]

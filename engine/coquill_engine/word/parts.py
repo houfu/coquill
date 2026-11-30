@@ -32,6 +32,8 @@ RT_CORE = (
     "http://schemas.openxmlformats.org/package/2006/relationships/metadata/"
     "core-properties"
 )
+RT_CUSTOM = _RT + "custom-properties"
+RT_APP = _RT + "extended-properties"
 RT_STORY = {
     _RT + "header": Story.HEADER,
     _RT + "footer": Story.FOOTER,
@@ -172,6 +174,8 @@ class PackageFacts:
     main: str
     stories: list[StoryPart] = field(default_factory=list)  # excludes body
     core: str | None = None
+    custom: str | None = None  # docProps/custom.xml (never rendered)
+    app: str | None = None  # docProps/app.xml (never rendered)
     tracked_changes: list[str] = field(default_factory=list)
     comments: bool = False
     external_template: str | None = None
@@ -254,12 +258,16 @@ def package_facts(z: zipfile.ZipFile) -> PackageFacts:
     for revision elements and comments; resolve an external attachedTemplate.
     Raises :class:`PackageRefused` for a package that is not a .docx."""
     main = None
-    core = None
+    core = custom = app = None
     for _rid, rtype, target, external in _read_rels(z, ""):
         if rtype == RT_OFFICE_DOCUMENT and not external:
             main = target
         elif rtype == RT_CORE and not external:
             core = target
+        elif rtype == RT_CUSTOM and not external:
+            custom = target
+        elif rtype == RT_APP and not external:
+            app = target
     names = set(z.namelist())
     if main is None or main not in names:
         raise PackageRefused(
@@ -278,7 +286,12 @@ def package_facts(z: zipfile.ZipFile) -> PackageFacts:
         )
     if ctype is not None and ctype != CT_DOCUMENT:
         raise PackageRefused(f"unexpected main part type {ctype}", "content_type")
-    facts = PackageFacts(main=main, core=core if core in names else None)
+    facts = PackageFacts(
+        main=main,
+        core=core if core in names else None,
+        custom=custom if custom in names else None,
+        app=app if app in names else None,
+    )
     settings = None
     for _rid, rtype, target, external in _read_rels(z, main):
         story = RT_STORY.get(rtype)
@@ -676,3 +689,27 @@ def core_properties(xml: bytes) -> list[ParagraphFacts]:
         ParagraphFacts(index=i, path=f"core:{name}", raw_text=value)
         for i, (name, value) in enumerate(names)
     ]
+
+
+def custom_properties(xml: bytes) -> list[ParagraphFacts]:
+    """One ParagraphFacts per custom property (``custom:<name>``), in file
+    order. Never rendered: a tag here is DOC020."""
+    root = ET.fromstring(xml)
+    out = []
+    for prop in root:
+        name = prop.get("name") or "?"
+        text = "".join(t for el in prop.iter() for t in [el.text or ""])
+        out.append(ParagraphFacts(index=len(out), path=f"custom:{name}", raw_text=text))
+    return out
+
+
+def app_properties(xml: bytes) -> list[ParagraphFacts]:
+    """One ParagraphFacts per extended (app.xml) property that holds text
+    (``app:<Element>``), in file order. Never rendered."""
+    root = ET.fromstring(xml)
+    out = []
+    for el in root:
+        local = el.tag.split("}", 1)[-1]
+        text = "".join(t.text or "" for t in el.iter())
+        out.append(ParagraphFacts(index=len(out), path=f"app:{local}", raw_text=text))
+    return out
