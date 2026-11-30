@@ -268,6 +268,43 @@ def repeat_runs(texts: list[str]) -> list[tuple[int, int, int]]:
     return sorted(runs)
 
 
+def _unit_numbers(base, paras: list, size: int) -> list[dict]:
+    """A typed number or letter leading a unit's paragraph that differs
+    between the base's units ("3.1", "3.2", "3.3") is a varying span of its
+    own, not fixed text of the loop body: one candidate on the first unit,
+    with every unit's value as evidence."""
+    from coquill_engine.schema.authoring import Evidence
+
+    out = []
+    units = [paras[k : k + size] for k in range(0, len(paras), size)]
+    for pos in range(size):
+        found = []
+        for unit in units:
+            m = _NUMBERING.match(unit[pos].text)
+            found.append((unit[pos], m))
+        if any(m is None for _, m in found):
+            continue
+        values = [m.group(0).strip() for _, m in found]
+        if len(set(values)) < 2:
+            continue
+        first, m = found[0]
+        start = len(m.group(0)) - len(m.group(0).lstrip())
+        span = [start, start + len(values[0])]
+        out.append(
+            {
+                "paragraph_id": first.id,
+                "span": span,
+                "text": values[0],
+                "basis": "diff",
+                "evidence": [
+                    Evidence(base.source_id, q.id, v, "numbering")
+                    for (q, _), v in zip(found, values)
+                ],
+            }
+        )
+    return out
+
+
 def _count_unit(sk: list[str], unit: tuple) -> tuple[int, int] | None:
     """First occurrence of ``unit`` in ``sk`` and how often it repeats there."""
     size = len(unit)
@@ -380,6 +417,7 @@ def align(models: list):
                         "unit_size": size,
                     }
                 )
+                raw.extend(_unit_numbers(base, pa[ha[0] : ha[0] + size * ha[1]], size))
 
             # varying spans inside paired paragraphs
             for i, j in pairs:

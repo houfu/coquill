@@ -1330,14 +1330,107 @@ def gate1(ws):
         gaps += _literal_gaps(entries, paras)
     if gaps:
         return False, gaps
-    rec = ws_record(ws)
-    base_sha = base.source_sha256
-    for s in rec.sources:
-        if s.source_id == base.source_id and s.sha256:
-            base_sha = s.sha256
-    plan = TagPlan(base_source_id=base.source_id, base_sha256=base_sha, entries=entries)
+    plan = TagPlan(
+        base_source_id=base.source_id,
+        base_sha256=_base_sha(ws, base),
+        entries=entries,
+    )
     _write(ws_dir(ws) / "plan.json", dumps(plan))
     return True, []
+
+
+def _base_sha(ws, base) -> str:
+    for s in ws_record(ws).sources:
+        if s.source_id == base.source_id and s.sha256:
+            return s.sha256
+    return base.source_sha256
+
+
+def file_sha256(path: Path) -> str:
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def record_plan_hash(ws, *, now: str) -> str:
+    """Called when Gate 1 passes: S3 done with ``inputs_sha256`` = sha256 of
+    the plan.json bytes as written, and a ``stage`` event carrying
+    ``plan_sha256`` and ``proposal_sha256`` (the decisions it came from)."""
+    from coquill_engine.authoring import workspace as wsmod
+
+    plan_sha = file_sha256(ws_dir(ws) / "plan.json")
+    table_sha = file_sha256(ws_dir(ws) / "proposal.json")
+    wsmod.mark_stage(ws, "S3", "done", now=now, inputs_sha256=plan_sha)
+    wsmod.append_event(
+        ws_record(ws),
+        "stage",
+        at=now,
+        stage="S3",
+        status="done",
+        plan_sha256=plan_sha,
+        proposal_sha256=table_sha,
+    )
+    return plan_sha
+
+
+def verify_plan(ws) -> None:
+    """Refuse (``Gate1Blocked``, exit 13) unless ``plan.json`` is exactly the
+    plan Gate 1 wrote: S3 done, the file's sha256 equal to
+    ``stages["S3"].inputs_sha256``, ``proposal.json`` equal to the decisions
+    Gate 1 read (``proposal_sha256`` of the last S3 stage event), and the plan
+    equal to the one recomputed from those decisions. Later stages (tag,
+    redline, accept, enrich, prove, freeze) call this before using the plan.
+    """
+    from coquill_engine.errors import Gate1Blocked
+    from coquill_engine.schema._base import loads, to_jsonable
+    from coquill_engine.schema.authoring import TagPlan
+
+    def refuse(reason: str, **details) -> None:
+        raise Gate1Blocked(
+            f"plan.json is not the plan Gate 1 wrote: {reason}",
+            hint="run `author decide --check` again; never edit plan.json by hand",
+            details={"gaps": [{"field": "plan.json", "reason": reason}], **details},
+        )
+
+    rec = ws_record(ws)
+    st = rec.stages.get("S3")
+    path = ws_dir(ws) / "plan.json"
+    if st is None or st.status != "done" or not st.inputs_sha256:
+        refuse("Gate 1 has not passed")
+    if not path.is_file():
+        refuse("plan.json is missing")
+    if file_sha256(path) != st.inputs_sha256:
+        refuse("its hash differs from the one recorded when Gate 1 passed")
+    events = [
+        e
+        for e in rec.events
+        if e.kind == "stage"
+        and e.data.get("stage") == "S3"
+        and e.data.get("proposal_sha256")
+    ]
+    if not events or events[-1].data.get("plan_sha256") != st.inputs_sha256:
+        refuse("no record of the decisions it came from")
+    if file_sha256(ws_dir(ws) / "proposal.json") != events[-1].data["proposal_sha256"]:
+        refuse("proposal.json changed after Gate 1")
+    disk = loads(TagPlan, path.read_text(encoding="utf-8"))
+    models = load_models(ws)
+    want = plan_entries(load_table(ws), models, load_candidates(ws))
+    if disk.base_source_id != models[0].source_id or disk.base_sha256 != _base_sha(
+        ws, models[0]
+    ):
+        refuse("its base differs from the workspace's base")
+    for k in range(max(len(want), len(disk.entries))):
+        a = to_jsonable(want[k]) if k < len(want) else None
+        b = to_jsonable(disk.entries[k]) if k < len(disk.entries) else None
+        if a != b:
+            row = (b or a)["row_id"]
+            refuse(
+                f"entry {k + 1} (row {row}) differs from the decisions",
+                expected=a,
+                found=b,
+            )
+    if disk.scrub or disk.metadata_decisions:
+        refuse("it declares scrub or metadata decisions Gate 1 did not make")
 
 
 def _q_text(q: str) -> str:
@@ -1509,6 +1602,15 @@ def plan_entries(table, models, cs=None) -> list:
         whole = bool(lit.strip()) and lit.strip() == p.text.strip()
         brackets, extras = scaffolding(p, [s0, e0])
         inner = _inner(lit, s0, brackets)
+        # scaffolding right after the row (a footnote marker) goes with it
+        # when the whole span is removed or replaced
+        e1 = e0
+        rest = []
+        for x in extras:
+            if x[0] == e1:
+                e1 = x[1]
+            else:
+                rest.append(x)
 
         def remove(span, rid=row.id, q=p):
             entries.append(
@@ -1529,7 +1631,7 @@ def plan_entries(table, models, cs=None) -> list:
                 remove(span)
             continue
         if klass == "artefact":
-            for span in extras:
+            for span in extras if whole else rest:
                 remove(span)
             if whole:
                 entries.append(
@@ -1546,14 +1648,18 @@ def plan_entries(table, models, cs=None) -> list:
                     )
                 )
             else:
-                remove([s0, e0])
+                main, more, _ = _placement(p, s0, e0, e1, True)
+                for span in [main] + more:
+                    remove(span)
             continue
         if klass == "option":
             choice = row.type is not None and row.type.value == "choice"
             false = d.wording.get("false", "")
             plain = p.text[inner[0] : inner[1]]
             true = d.wording.get("true") or plain
-            if not choice and not false and true in (lit, plain):
+            simple = not choice and not false and true in (lit, plain)
+            cond, more, _ = _placement(p, s0, e0, e1, True)
+            if simple and (whole or (not brackets and not more)):
                 for span in brackets + extras:
                     remove(span)
                 if whole:
@@ -1571,30 +1677,49 @@ def plan_entries(table, models, cs=None) -> list:
                         )
                     )
                 else:
+                    # the condition takes one adjoining space, so the empty
+                    # branch leaves no doubled space or space before punctuation
+                    a, b = cond
                     entries.append(
                         PlanEntry(
                             row_id=row.id,
                             op="wrap_condition",
                             paragraph_id=first_pid,
-                            span=list(inner),
-                            literal=plain,
+                            span=[a, b],
+                            literal=p.text[a:b],
                             tag=f"{{% if {name} %}}",
                             expected_paragraph_text=p.text,
                         )
                     )
                 continue
+            if simple:
+                true, false = plain, ""
+            branches = (
+                list(d.wording.items())
+                if choice
+                else [("true", true), ("false", false)]
+            )
+            (a, b), more, side = _placement(
+                p, s0, e0, e1, any(not text for _, text in branches)
+            )
+
+            def pad(text: str) -> str:
+                if not text or side is None:
+                    return text
+                return " " + text if side == "before" else text + " "
+
             if choice:
                 parts = []
-                for k, (key, text) in enumerate(d.wording.items()):
+                for k, (key, text) in enumerate(branches):
                     kw = "if" if k == 0 else "elif"
-                    parts.append(f"{{% {kw} {name} == {_jinja_str(key)} %}}{text}")
+                    parts.append(f"{{% {kw} {name} == {_jinja_str(key)} %}}{pad(text)}")
                 tag = "".join(parts) + "{% endif %}"
             else:
-                tag = f"{{% if {name} %}}{true}"
+                tag = f"{{% if {name} %}}{pad(true)}"
                 if false:
-                    tag += "{% else %}" + false
+                    tag += "{% else %}" + pad(false)
                 tag += "{% endif %}"
-            for span in extras:
+            for span in rest + more:
                 remove(span)
             # the whole literal (brackets included) is replaced by the tag
             entries.append(
@@ -1602,8 +1727,8 @@ def plan_entries(table, models, cs=None) -> list:
                     row_id=row.id,
                     op="wrap_variable",
                     paragraph_id=first_pid,
-                    span=[s0, e0],
-                    literal=lit,
+                    span=[a, b],
+                    literal=p.text[a:b],
                     tag=tag,
                     expected_paragraph_text=p.text,
                     wording_origin=origin or "author",
@@ -1668,13 +1793,75 @@ def scaffolding(p, span: list[int]) -> tuple[list[list[int]], list[list[int]]]:
         marker = (sig.detail or {}).get("footnote_marker")
         if marker and p.text[b : b + len(marker)] == marker:
             extras.append([b, b + len(marker)])
+        after = b + (len(marker) if extras and extras[-1][0] == b else 0)
         dela = (sig.detail or {}).get("delete_as_appropriate")
         if dela:
             s, e = int(dela[0]), int(dela[1])
-            while s > b and p.text[s - 1].isspace():
+            if (
+                s > 0
+                and e < len(p.text)
+                and p.text[s - 1] in "(["
+                and p.text[e] in ")]"
+            ):
+                s, e = s - 1, e + 1
+            while s > after and p.text[s - 1].isspace():
                 s -= 1
             extras.append([s, e])
+        else:
+            m = _INSTRUCTION.match(p.text, after)
+            if m:
+                extras.append([m.start(), m.end()])
     return sorted(brackets), sorted(extras)
+
+
+#: a drafting instruction right after a bracket: "(delete as appropriate)",
+#: "[delete as applicable]", "*delete whichever is not applicable", with the
+#: space before it
+_INSTRUCTION = re.compile(
+    r"\s*(?:\(\s*(?P<p>{v})\s*\)|\[\s*(?P<s>{v})\s*\]|\*\s*(?P<a>{v}))".format(
+        v=r"delete\s+(?:as\s+(?:appropriate|applicable)|whichever\s+is\s+"
+        r"(?:not\s+)?(?:applicable|appropriate)|if\s+not\s+(?:applicable|appropriate))"
+    ),
+    re.IGNORECASE,
+)
+
+
+def _crosses(p, a: int, b: int) -> bool:
+    """A range boundary (comment, bookmark, field) strictly inside [a, b)."""
+    for bar in p.barriers:
+        x, y = bar.get("span", [None, None])
+        if any(k is not None and a < k < b for k in (x, y)):
+            return True
+    return False
+
+
+def _placement(p, s0: int, e0: int, e1: int, space: bool):
+    """Where a removal or a whole-literal replacement goes, -> (span, extra
+    removals, side). ``e1`` > ``e0`` when a footnote marker follows the row;
+    with ``space`` one adjoining space goes too (``side`` says which, so an
+    inserted branch can carry it back). A span that would cross a range
+    boundary stays at ``[s0, e0]`` and the marker and space are removed as
+    separate entries."""
+    a, b, side = _with_space(p.text, s0, e1) if space else (s0, e1, None)
+    if not _crosses(p, a, b):
+        return [a, b], [], side
+    more = [[e0, e1]] if e1 > e0 else []
+    if side == "before":
+        more.append([a, s0])
+    elif side == "after":
+        more.append([e1, b])
+    return [s0, e0], sorted(more), side
+
+
+def _with_space(text: str, s: int, e: int) -> tuple[int, int, str | None]:
+    """``[s, e)`` with one adjoining space, so removing it (or rendering an
+    empty branch there) leaves no doubled space and no space before
+    punctuation. -> (start, end, "before" | "after" | None)."""
+    if s > 0 and text[s - 1] == " " and (e == len(text) or text[e] in " .,;:)!?"):
+        return s - 1, e, "before"
+    if e < len(text) and text[e] == " " and (s == 0 or text[s - 1] in " (\t"):
+        return s, e + 1, "after"
+    return s, e, None
 
 
 def _inner(lit: str, s0: int, brackets: list[list[int]]) -> list[int]:

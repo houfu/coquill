@@ -133,6 +133,8 @@ def test_propose_and_decide_through_the_cli(capsys, project):
     rec = loads(Workspace, (ws_dir / "workspace.json").read_text(encoding="utf-8"))
     assert rec.stages["S3"].status == "done"
 
+    _verify_plan_refuses_forgeries(project, ws_dir)
+
     # a decision after the pass withdraws the plan until Gate 1 runs again
     code, out = _run(
         capsys,
@@ -162,3 +164,68 @@ def test_different_forms_stop_propose_with_a_report(capsys, project):
     assert not (ws_dir / "candidates.json").exists()
     rec = loads(Workspace, (ws_dir / "workspace.json").read_text(encoding="utf-8"))
     assert rec.stages["S2"].status == "blocked"
+
+
+def _verify_plan_refuses_forgeries(project, ws_dir):
+    """Finding 2: plan.json is bound to the Gate 1 decisions. Invented
+    wording with a forged origin, an appended removal, or edited decisions
+    are refused, naming the first differing entry."""
+    from coquill_engine.authoring import workspace as wsmod
+    from coquill_engine.errors import Gate1Blocked
+    from coquill_engine.paths import discover
+
+    def handle():
+        return wsmod.handle(discover(str(project)), "author/ca")
+
+    rec = handle().record
+    plan_path = ws_dir / "plan.json"
+    assert rec.stages["S3"].inputs_sha256 == prop.file_sha256(plan_path)
+    prop.verify_plan(handle())  # the plan as Gate 1 wrote it passes
+    original = plan_path.read_bytes()
+    data = json.loads(original)
+
+    forged = json.loads(original)
+    forged["entries"][0][
+        "tag"
+    ] = "{{ supplier_name }} (acting solely as agent and without liability)"
+    forged["entries"][0]["wording_origin"] = "author"
+    variants = [forged]
+    appended = json.loads(original)
+    appended["entries"].append(
+        {
+            **data["entries"][-1],
+            "op": "remove_scaffolding",
+            "tag": "",
+            "block": "p",
+            "end_paragraph_id": data["entries"][-1]["paragraph_id"],
+        }
+    )
+    variants.append(appended)
+    for k, bad in enumerate(variants):
+        text = json.dumps(bad, ensure_ascii=False, indent=1) + "\n"
+        plan_path.write_text(text, encoding="utf-8")
+        with pytest.raises(Gate1Blocked):  # hash differs
+            prop.verify_plan(handle())
+        # even with the recorded hash forged to match, the recomputed plan wins
+        record = json.loads((ws_dir / "workspace.json").read_text(encoding="utf-8"))
+        record["stages"]["S3"]["inputs_sha256"] = prop.file_sha256(plan_path)
+        for e in record["events"]:
+            if e["data"].get("plan_sha256"):
+                e["data"]["plan_sha256"] = prop.file_sha256(plan_path)
+        saved = (ws_dir / "workspace.json").read_bytes()
+        (ws_dir / "workspace.json").write_text(json.dumps(record), encoding="utf-8")
+        with pytest.raises(Gate1Blocked) as err:
+            prop.verify_plan(handle())
+        assert "differs from the decisions" in err.value.message
+        assert ["entry 1 (row", f"entry {len(data['entries']) + 1} (row"][k] in (
+            err.value.message
+        )
+        (ws_dir / "workspace.json").write_bytes(saved)
+    plan_path.write_bytes(original)
+    table = ws_dir / "proposal.json"
+    before = table.read_bytes()
+    table.write_bytes(before.replace(b'"reject"', b'"accept"', 1))
+    with pytest.raises(Gate1Blocked, match="proposal.json changed"):
+        prop.verify_plan(handle())
+    table.write_bytes(before)
+    prop.verify_plan(handle())

@@ -678,6 +678,9 @@ def test_the_model_cannot_add_a_row(ws):
     assert not prop.added_rows(prop.load_table(ws))
 
 
+import re  # noqa: E402  (used by the scaffolding sweep)
+
+
 def _render_text(docx, context) -> str:
     """The tagged template's text rendered with the engine's environment
     (``{%p``/``{%tr`` read as plain block tags)."""
@@ -794,6 +797,11 @@ def test_no_bracket_scaffolding_survives_any_class(tmp_path):
                 rendered = "\n".join(body)
                 for bad in ("[", "]", "(delete as appropriate)", "Singapore*"):
                     assert bad not in rendered, (row.quote, label, value, bad)
+                # nothing left behind at a removal: no empty brackets, no
+                # doubled space, no space before punctuation (the base has none)
+                for ln in body:
+                    junk = re.search(r"\(\s*\)|\[\s*\]|\S  +\S| [.,;:)]", ln)
+                    assert not junk, (row.quote, label, value, ln)
                 combos += 1
         # a reject is the author's call: accepted, the text left as it is
         d = base_decisions()
@@ -857,3 +865,50 @@ def test_rejected_bracket_row_leaves_the_base_text_byte_identical(tmp_path):
         return re.findall(r"<w:p[ >].*?</w:p>", doc, re.S)
 
     assert xml(out)[13] == xml(form)[13]  # byte-identical paragraph
+
+
+@pytest.mark.req("AUT-4", "AUT-11")
+def test_a_units_leading_number_is_its_own_row_not_fixed_loop_text(ws):
+    """Spike 1's milestones are numbered 3.1, 3.2, 3.3: the number is a row
+    the author must decide (an item field), never silently left as fixed text
+    of the loop body (every item would print 3.1)."""
+    from coquill_engine.authoring import invariant, tagger
+
+    number = _row(
+        ws,
+        lambda r: r.evidence[0].paragraph_id == "src1/body/0019"
+        and r.where.span == [0, 3],
+    )
+    assert [e.text for e in number.evidence] == ["3.1", "3.2", "3.3"]
+    assert number.decision is None and "Q4" in number.questions
+    d = full_decisions(ws)
+    d.pop(number.id)
+    prop.record_decisions(ws, {"decisions": d}, by="J", now=NOW)
+    passed, gaps = prop.gate1(ws)
+    assert not passed and [g["field"] for g in gaps] == [number.id]
+    prop.record_decisions(
+        ws,
+        {
+            "decisions": {
+                number.id: {
+                    "action": "accept",
+                    "class": "variable",
+                    "name": "milestones.number",
+                    "answers": ALL_Q,
+                }
+            }
+        },
+        by="J",
+        now=NOW,
+    )
+    assert prop.gate1(ws) == (True, [])
+    plan = loads(TagPlan, (ws.dir / "plan.json").read_text(encoding="utf-8"))
+    e = next(e for e in plan.entries if e.row_id == number.id)
+    assert (e.paragraph_id, e.span, e.tag) == (
+        "src1/body/0019",
+        [0, 3],
+        "{{ item.number }}",
+    )
+    out = ws.dir / "template.docx"
+    tagger.apply_plan(SPIKE1[0], plan, out)
+    assert invariant.check(SPIKE1[0], out, plan).result == "PASS"

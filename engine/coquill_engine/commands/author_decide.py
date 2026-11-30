@@ -97,13 +97,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         if getattr(args, "check", False):
             passed, gaps = prop.gate1(ws)
             if passed:
-                wsmod.mark_stage(
-                    ws,
-                    "S3",
-                    "done",
-                    now=now,
-                    inputs_sha256=wsmod.sha256_json(to_jsonable(table)),
-                )
+                prop.record_plan_hash(ws, now=now)
                 files.append("plan.json")
                 summary.append("Gate 1 passed: plan.json written")
                 for f in prop.name_findings(table):
