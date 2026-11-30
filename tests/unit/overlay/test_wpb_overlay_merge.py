@@ -30,7 +30,7 @@ APPROVED_READY = """\
 coquill: 3
 meta:
   status: ready
-  approved: {{by: H. Ang, on: 2026-12-10, template_sha256: {sha}}}
+  approved: {{by: A. Reviewer, on: 2026-12-10, template_sha256: {sha}}}
 """
 
 
@@ -72,7 +72,7 @@ def test_unchanged_approved_template_stays_ready(make_consulting):
     assert "OVL005" not in codes(findings)
     assert c.overlay.status is TemplateStatus.READY
     assert c.overlay.approved_match is True
-    assert c.overlay.approved_by == "H. Ang"
+    assert c.overlay.approved_by == "A. Reviewer"
     assert c.overlay.approved_on == "2026-12-10"
 
 

@@ -100,8 +100,8 @@ def test_every_l_command_json_validates_against_the_snapshot(project, tmp_path):
     jid = project.job("consulting_agreement", answers_body(merlion()))
     run("finish", jid, "--no-pdf", "--review-copy")  # done
     run("finish", jid)  # error: already done
-    run("signoff", jid, stdin="by: H. Ang\n!end\n")
-    run("signoff", jid, stdin="by: H. Ang\n")  # error: truncated
+    run("signoff", jid, stdin="by: A. Reviewer\n!end\n")
+    run("signoff", jid, stdin="by: A. Reviewer\n")  # error: truncated
     run(
         "fill",
         "consulting_agreement",

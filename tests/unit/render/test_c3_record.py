@@ -29,7 +29,7 @@ def finished(tmp_path):
     template, compiled, job = spike1(tmp_path)
     compiled.overlay.status = TemplateStatus.NEEDS_REVIEW
     compiled.overlay.declared_status = TemplateStatus.READY
-    compiled.overlay.approved_by = "H. Ang"
+    compiled.overlay.approved_by = "A. Reviewer"
     compiled.overlay.approved_on = "2026-11-02"
     compiled.overlay.approved_match = False
     job.overlay_sha256 = "0" * 64
@@ -67,7 +67,7 @@ def test_record_holds_versions_hashes_approval_values_events_outputs(tmp_path):
     assert rec["pack"]["template_sha256"] == compiled.template.sha256
     assert rec["pack"]["overlay_sha256"] == "0" * 64
     assert rec["pack"]["effective_status"] == "needs_review"
-    assert rec["pack"]["approved_by"] == "H. Ang"
+    assert rec["pack"]["approved_by"] == "A. Reviewer"
     assert rec["pack"]["approved_template_matches"] is False
     assert [w["code"] for w in rec["needs_review_warnings"]] == ["OVL005"]
     values = {v["path"]: v for v in rec["values"]}
@@ -100,10 +100,10 @@ def test_record_is_deterministic_and_shows_signoff(tmp_path):
     write_record(job, compiled, d)
     assert ((d / "record.json").read_bytes(), (d / "record.md").read_bytes()) == first
     job.signoff = Signoff(
-        by="H. Ang", at=NOW, output_sha256="ab" * 32, output_path="x.docx"
+        by="A. Reviewer", at=NOW, output_sha256="ab" * 32, output_path="x.docx"
     )
     write_record(job, compiled, d)
-    assert "Signed off by H. Ang" in (d / "record.md").read_text(encoding="utf-8")
+    assert "Signed off by A. Reviewer" in (d / "record.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.req("GEN-6")

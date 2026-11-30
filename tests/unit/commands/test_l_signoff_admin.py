@@ -42,26 +42,26 @@ def test_signoff_records_reviewer_time_hash_and_renames_to_final(project):
         f"{jid}_DRAFT.txt",
         f"{jid}_DRAFT.review.docx",
     }
-    r = project.json("signoff", jid, stdin="by: H. Ang & Partners\n!end\n")
+    r = project.json("signoff", jid, stdin="by: A. Reviewer & Partners\n!end\n")
     assert r.code == 0, r.out
     assert r.data["state"] == "done"
     final = {p.name: sha(p) for p in d.iterdir() if p.suffix in (".docx", ".txt")}
     assert final == {name.replace("_DRAFT", ""): h for name, h in draft.items()}
     job = project.load(jid)
-    assert job.signoff.by == "H. Ang & Partners"
+    assert job.signoff.by == "A. Reviewer & Partners"
     assert job.signoff.at == NOW
     assert job.signoff.output_path == f"{jid}.docx"
     assert job.signoff.output_sha256 == draft[f"{jid}_DRAFT.docx"]  # bytes unchanged
     assert job.events[-1].kind == "signoff"
     assert all(not o.draft and "_DRAFT" not in o.path for o in job.outputs)
     md = (d / "record.md").read_text()
-    assert f"Signed off by H. Ang & Partners at {NOW}: {jid}.docx" in md
+    assert f"Signed off by A. Reviewer & Partners at {NOW}: {jid}.docx" in md
     # nothing is marked inside the document: same bytes, no reviewer name
     import zipfile
 
     with zipfile.ZipFile(d / f"{jid}.docx") as z:
-        assert not any(b"H. Ang" in z.read(n) for n in z.namelist())
-    again = project.json("signoff", jid, stdin="by: H. Ang & Partners\n!end\n")
+        assert not any(b"A. Reviewer" in z.read(n) for n in z.namelist())
+    again = project.json("signoff", jid, stdin="by: A. Reviewer & Partners\n!end\n")
     assert again.code == 0 and again.data["replayed"] is True
     other = project.cli("signoff", jid, stdin="by: Someone Else\n!end\n")
     assert other.code == 12

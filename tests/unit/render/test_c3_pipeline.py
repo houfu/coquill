@@ -197,7 +197,7 @@ def test_output_stem_naming_version_and_draft(tmp_path):
     job.review_required = True
     assert output_stem(job, compiled) == "nda_smith-sons_2026-12-05_v2_DRAFT"
     job.signoff = Signoff(
-        by="H. Ang", at="2026-12-02T00:00:00Z", output_sha256="x", output_path="y"
+        by="A. Reviewer", at="2026-12-02T00:00:00Z", output_sha256="x", output_path="y"
     )
     assert output_stem(job, compiled) == "nda_smith-sons_2026-12-05_v2"
 

@@ -109,7 +109,7 @@ def test_edited_approved_template_drops_to_needs_review(tmp_path):
     sha = compile_(d).template.sha256
     (d / "coquill.yaml").write_text(
         "coquill: 3\nmeta:\n  status: ready\n"
-        f"  approved: {{by: H. Ang, on: 2026-12-10, template_sha256: {sha}}}\n",
+        f"  approved: {{by: A. Reviewer, on: 2026-12-10, template_sha256: {sha}}}\n",
         encoding="utf-8",
     )
     assert compile_(d).overlay.status is TemplateStatus.READY

@@ -75,7 +75,7 @@ def test_adopt_enters_at_s5_with_provenance_and_lint(project):
     assert src["licence"] == "CC BY 4.0"
     assert "CC BY 4.0" in src["attribution"]
     assert src["share_scope"] == "public"
-    assert src["reuse"]["basis"] == "public_licence" and src["reuse"]["by"] == "H. Ang"
+    assert src["reuse"]["basis"] == "public_licence" and src["reuse"]["by"] == "A. Reviewer"
     folder = project.root / "authoring" / PACK
     assert (folder / "sources" / "src1.docx").read_bytes() == (
         V3 / PACK / "Bonterms-Mutual-NDA.docx"
@@ -200,7 +200,7 @@ def _effective_status(project) -> str:
 def test_bonterms_reaches_ready_through_the_real_commands(project):
     _enrich_and_prove(project)
     r = project.json(
-        "author", "freeze", WS, "--version", "1.0.0", stdin="by: H. Ang\n!end\n"
+        "author", "freeze", WS, "--version", "1.0.0", stdin="by: A. Reviewer\n!end\n"
     )
     assert r.code == 0, r.out
     assert _effective_status(project) == "ready"
@@ -211,7 +211,7 @@ def test_bonterms_reaches_ready_through_the_real_commands(project):
     frozen = yamlio.load((pack / "coquill.yaml").read_text())["meta"]
     assert frozen["provenance"]["licence"] == "CC BY 4.0"
     assert "CC BY 4.0" in frozen["provenance"]["attribution"]
-    assert frozen["approved"]["by"] == "H. Ang"
+    assert frozen["approved"]["by"] == "A. Reviewer"
     lint = project.json("lint", PACK)
     assert lint.code == 0, lint.out
     # the regression tests freeze wrote pass under `test` (AUT-8)
@@ -277,7 +277,7 @@ def test_a_migrated_v3_pack_is_adopted_with_its_wording_and_tests(project):
     assert p.code == 0, p.out
     assert "pack tests: 1 passed" in p.data["payload"]["summary"]
     f = project.json(
-        "author", "freeze", ws, "--version", "1.0.0", stdin="by: H. Ang\n!end\n"
+        "author", "freeze", ws, "--version", "1.0.0", stdin="by: A. Reviewer\n!end\n"
     )
     assert f.code == 0, f.out
     assert project.json("test", "consulting_agreement").code == 0

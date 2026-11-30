@@ -97,7 +97,7 @@ def test_start_set_finish_signoff_through_the_real_commands(tmp_path):
     code, f2 = cli(root, "finish", jid, "--no-pdf")
     assert code == 0 and f2["state"] == "done"
     assert any(o["path"].endswith("_DRAFT.docx") for o in f2["outputs"])
-    code, so = cli(root, "signoff", jid, stdin="by: H. Ang\n!end\n")
+    code, so = cli(root, "signoff", jid, stdin="by: A. Reviewer\n!end\n")
     assert code == 0 and not any("_DRAFT" in o["path"] for o in so["outputs"])
 
 

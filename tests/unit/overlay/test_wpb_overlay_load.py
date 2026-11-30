@@ -17,7 +17,7 @@ meta:
   locale: en-SG
   version: 1.0.0
   status: ready
-  approved: {by: "H. Ang", on: 2026-12-10, template_sha256: "9f2c"}
+  approved: {by: "A. Reviewer", on: 2026-12-10, template_sha256: "9f2c"}
   provenance: {source: "firm form", licence: null, attribution: null, share_scope: firm}
 naming: "consulting_{{ client_name|slug }}_{{ effective_date|iso }}"
 review: required
@@ -116,7 +116,7 @@ def test_yaml_trap_choice_keys_yes_no_stay_strings():
 def test_yaml_trap_approved_on_stays_a_string():
     ov, findings = parse_overlay(
         "coquill: 3\nmeta:\n  status: ready\n"
-        "  approved: {by: H. Ang, on: 2026-12-10, template_sha256: abc}\n"
+        "  approved: {by: A. Reviewer, on: 2026-12-10, template_sha256: abc}\n"
     )
     assert findings == []
     assert ov.meta.approved.on == "2026-12-10"

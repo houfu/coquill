@@ -152,7 +152,7 @@ def test_unattended_runs_record_no_human_review_and_cannot_sign_off(project):
     md = (project.job_dir(jid) / "record.md").read_text()
     assert "Unattended (fill/batch): no human review" in md
     assert "Not signed off" in md
-    s = project.cli("signoff", jid, stdin="by: H. Ang\n!end\n")
+    s = project.cli("signoff", jid, stdin="by: A. Reviewer\n!end\n")
     assert s.code == 12
     assert "no human review" in s.out
 

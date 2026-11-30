@@ -409,7 +409,7 @@ meta:
   timezone: Asia/Singapore         # for "today"; default by locale
   version: 1.0.0
   status: ready                    # draft | needs_review | ready
-  approved: {by: "H. Ang", on: 2026-12-10, template_sha256: "9f2c…"}
+  approved: {by: "A. Reviewer", on: 2026-12-10, template_sha256: "9f2c…"}
   provenance: {source: "firm form", licence: null, attribution: null, share_scope: firm}
 naming: "consulting_{{ client_name|slug }}_{{ effective_date|iso }}"
 review: required                   # required | none (default none; authoring sets required)

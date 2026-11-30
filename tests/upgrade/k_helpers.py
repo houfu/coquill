@@ -22,7 +22,7 @@ SPIKE1 = CORPUS / "spike1"
 V3 = CORPUS / "v3_packs"
 NOW = "2026-12-01T09:30:00Z"
 
-BONTERMS_PROVENANCE = """confirmed_by: H. Ang
+BONTERMS_PROVENANCE = """confirmed_by: A. Reviewer
 sources:
   Bonterms-Mutual-NDA.docx:
     origin: Bonterms Mutual NDA (Version 1.0), https://bonterms.com/
