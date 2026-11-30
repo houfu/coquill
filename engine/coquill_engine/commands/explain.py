@@ -1,16 +1,200 @@
 """``explain`` (interview mode). Owner: WP-D.
 
 ``explain <job> <field>``. Payload ExplainResult. Exit 0 / 6.
+
+What it says, and only that (interviewer rule 10: explain, never advise):
+the author's help text; the clause the field appears in, read from the
+template with every tag shown as ``[label]``; when the field is asked (its
+``when`` in plain words); and the choices' labels. For a field that only
+switches a clause (a gate), the clause is the text the switch controls.
+Nothing here ranks or recommends an option.
+
+The clause is read with zipfile + ElementTree from the pack's template
+(stdlib; DESIGN.md §1 R3): the paragraph of the field's first printed
+occurrence, or, for a gate, the paragraphs after its test up to the next
+tag paragraph. Read-only: no lock, nothing saved.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 
 from coquill_engine.context import RunContext
-from coquill_engine.errors import not_implemented
 from coquill_engine.schema.response import Response
+
+CLAUSE_MAX = 400
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_TAG = re.compile(r"\{\{-?\s*(.*?)\s*-?\}\}", re.S)
+_BLOCK = re.compile(r"\{%.*?%\}", re.S)
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
+
+
+def _paragraphs(template, part: str) -> list[str]:
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(template) as z:
+            root = ET.fromstring(z.read(part))
+    except (OSError, KeyError, zipfile.BadZipFile, ET.ParseError):
+        return []
+    out = []
+    for p in root.iter(f"{_W}p"):
+        out.append("".join(t.text or "" for t in p.iter(f"{_W}t")))
+    return out
+
+
+def _labels(compiled) -> dict[str, str]:
+    labels: dict[str, str] = {}
+    for name, spec in compiled.fields.items():
+        labels[name] = spec.label or name
+        if spec.loop_var:
+            for attr, ispec in spec.item_fields.items():
+                labels[f"{spec.loop_var}.{attr}"] = ispec.label or attr
+                labels[f"{name}.{attr}"] = ispec.label or attr
+    return labels
+
+
+def _show_tags(text: str, labels: dict[str, str]) -> str:
+    def repl(m: re.Match) -> str:
+        n = _NAME.match(m.group(1))
+        name = n.group(0) if n else m.group(1)
+        return f"[{labels.get(name, name)}]"
+
+    text = _TAG.sub(repl, text)
+    text = _BLOCK.sub("", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _clause(pack, spec, labels: dict[str, str]) -> str | None:
+    outputs = [o for o in spec.occurrences if o.kind == "output"]
+    tests = [o for o in spec.occurrences if o.kind == "test"]
+    if outputs:
+        loc = outputs[0].location
+        paras = _paragraphs(pack.template, loc.part)
+        text = (
+            paras[loc.paragraph]
+            if loc.paragraph is not None and loc.paragraph < len(paras)
+            else loc.excerpt or ""
+        )
+        out = _show_tags(text, labels)
+    elif tests:
+        loc = tests[0].location
+        paras = _paragraphs(pack.template, loc.part)
+        i = loc.paragraph
+        taken: list[str] = []
+        if i is not None and i < len(paras):
+            own = _BLOCK.sub("", paras[i]).strip()
+            if own:  # an inline {% if %}: the paragraph itself is the clause
+                taken.append(paras[i])
+            else:
+                for text in paras[i + 1 :]:
+                    if "{%" in text:
+                        break
+                    if text.strip():
+                        taken.append(text)
+        out = " / ".join(_show_tags(t, labels) for t in taken if _show_tags(t, labels))
+        if out:
+            out = "controls: " + out
+    else:
+        return None
+    if not out:
+        return None
+    if len(out) > CLAUSE_MAX:
+        out = out[: CLAUSE_MAX - 1] + "…"
+    return out
+
+
+def _find_spec(compiled, field: str):
+    """``name``, ``list.attr`` or ``list[n].attr`` -> (path shown, spec, list spec)."""
+    m = re.fullmatch(
+        r"([A-Za-z_][A-Za-z0-9_]*)(?:\[(?:\+|-1|[0-9]+)\])?(?:\.([A-Za-z_][A-Za-z0-9_]*))?",
+        field.strip(),
+    )
+    if m is None:
+        return None
+    name, attr = m.group(1), m.group(2)
+    spec = compiled.fields.get(name)
+    if spec is None:
+        return None
+    if attr is None:
+        return name, spec, None
+    ispec = spec.item_fields.get(attr)
+    if ispec is None:
+        return None
+    return f"{name}.{attr}", ispec, spec
+
+
+def _suggest(compiled, field: str) -> list[str]:
+    import difflib
+
+    names = list(compiled.fields)
+    for name, spec in compiled.fields.items():
+        names += [f"{name}.{a}" for a in spec.item_fields]
+    return difflib.get_close_matches(field, names, n=3)
 
 
 def run(args: argparse.Namespace, ctx: RunContext) -> Response:
-    raise not_implemented("explain")
+    from coquill_engine.commands.setvals import (
+        compile_for_job,
+        job_response,
+        require_paths,
+        today_str,
+    )
+    from coquill_engine.errors import FieldNotFound
+    from coquill_engine.job import state, store
+    from coquill_engine.schema.common import FieldType
+    from coquill_engine.schema.response import ExplainResult
+
+    paths = require_paths(ctx)
+    job = store.load(paths, args.job)
+    pack, compiled, changed = compile_for_job(paths, job)
+    found = _find_spec(compiled, args.field)
+    if found is None:
+        sugg = _suggest(compiled, args.field)
+        raise FieldNotFound(
+            f"{job.job_id} has no field {args.field}",
+            hint=("did you mean " + ", ".join(sugg) + "?") if sugg else None,
+            details={"suggestions": sugg},
+        )
+    path, spec, lspec = found
+    labels = _labels(compiled)
+    shown_when = None
+    whens = [w for w in ((lspec.when if lspec else None), spec.when) if w is not None]
+    if whens:
+        from coquill_engine.expr.model import describe, parse
+
+        parts = []
+        for w in whens:
+            try:
+                loops = (
+                    frozenset([lspec.loop_var])
+                    if lspec and lspec.loop_var
+                    else frozenset()
+                )
+                parts.append(describe(parse(w.src, loop_vars=loops), labels))
+            except Exception:  # noqa: BLE001 - fall back to the canonical source
+                parts.append(w.src)
+        shown_when = " and ".join(parts)
+    choices: list[str] = []
+    if spec.type is FieldType.CHOICE:
+        choices = [
+            f"{c.key} ({c.label})" if c.label and c.label != c.key else c.key
+            for c in spec.choices
+        ]
+    payload = ExplainResult(
+        field=path,
+        label=spec.label or spec.name,
+        help=spec.help,
+        clause=_clause(pack, spec, labels),
+        shown_when=shown_when,
+        choices=choices,
+    )
+    view = state.view(job, compiled, today=today_str(compiled))
+    resp = job_response("explain", paths, job, view, asks=False, review=False)
+    resp.hidden = []
+    resp.payload = payload
+    if changed is not None:
+        resp.findings.append(changed)
+    return resp
