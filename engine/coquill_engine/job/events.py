@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from coquill_engine.errors import not_implemented
+from coquill_engine.schema._base import to_jsonable
 from coquill_engine.schema.job import Event, JobFile
 
 EVENT_KINDS = frozenset(
@@ -41,5 +41,14 @@ EVENT_KINDS = frozenset(
 def append(
     job: JobFile, kind: str, *, at: str, turn: int | None = None, **data: Any
 ) -> Event:
-    """Append with ``seq = last + 1``. ValueError for an unknown kind."""
-    raise not_implemented("events.append")
+    """Append with ``seq = last + 1``. ValueError for an unknown kind.
+
+    ``data`` is stored as plain JSON (``to_jsonable``), so a ``ValueEntry`` or
+    an enum passed in reads back from disk exactly as it is held in memory,
+    which the append-only check in ``store.save`` relies on."""
+    if kind not in EVENT_KINDS:
+        raise ValueError(f"unknown event kind {kind!r}")
+    seq = job.events[-1].seq + 1 if job.events else 1
+    event = Event(seq=seq, at=at, kind=kind, turn=turn, data=to_jsonable(data))
+    job.events.append(event)
+    return event

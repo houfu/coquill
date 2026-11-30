@@ -12,10 +12,10 @@ scratch root writes the marker, so the decision survives ``start`` creating
 
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-
-from coquill_engine.errors import not_implemented
 
 JOB_ID_RE = r"^[a-z0-9][a-z0-9_]*_\d{4}-\d{2}-\d{2}_\d{2,}$"  # slug is lower-case
 WORKSPACE_ID_RE = r"^author/[A-Za-z0-9][A-Za-z0-9_.-]*$"  # folder name as is
@@ -35,8 +35,55 @@ class ProjectPaths:
     )  # templates/, then bundled examples
 
 
+SCRATCH_MARKER = "scratch"  # <root>/.coquill/scratch
+_MARKS = ("templates", "output", "authoring")
+
+
+def _find_root(project: str | None, cwd: Path | None) -> Path:
+    if project:
+        return Path(project).expanduser().resolve()
+    env = os.environ.get("COQUILL_PROJECT")
+    if env:
+        return Path(env).expanduser().resolve()
+    start = (cwd or Path.cwd()).resolve()
+    for candidate in (start, *start.parents):
+        if any((candidate / mark).is_dir() for mark in _MARKS):
+            return candidate
+    return start
+
+
 def discover(project: str | None, *, cwd: Path | None = None) -> ProjectPaths:
-    raise not_implemented("paths.discover")
+    """Find the root and decide connected vs scratch (module docstring).
+
+    Writing the scratch marker is best effort: an unwritable root still gets
+    ``connected=False`` for this call, it just is not remembered. A root that
+    does not exist (a mistyped ``--project``) is never created."""
+    root = _find_root(project, cwd)
+    state = root / ".coquill"
+    templates = root / "templates"
+    output = root / "output"
+    marker = state / SCRATCH_MARKER
+    connected = (templates.is_dir() or output.is_dir()) and not marker.exists()
+    if not connected and root.is_dir() and not marker.exists():
+        try:
+            from coquill_engine import util
+
+            util.atomic_write(
+                marker,
+                b"No connected folder: CoQuill delivers the job file at each stage.\n",
+            )
+        except OSError:
+            pass
+    return ProjectPaths(
+        root=root,
+        connected=connected,
+        templates=templates,
+        output=output,
+        authoring=root / "authoring",
+        state=state,
+        inbox=state / "inbox",
+        template_search=[templates],
+    )
 
 
 def job_dir(paths: ProjectPaths, job_id: str) -> Path:
@@ -54,11 +101,19 @@ def workspace_dir(paths: ProjectPaths, workspace_id: str) -> Path:
 def pack_slug(pack_name: str) -> str:
     """Job-id prefix for a pack folder name: lower-case, every run of
     characters outside ``[a-z0-9]`` becomes one ``_``, stripped of ``_`` at
-    the ends (``Bonterms_Mutual_NDA`` -> ``bonterms_mutual_nda``)."""
-    raise not_implemented("pack_slug")
+    the ends (``Bonterms_Mutual_NDA`` -> ``bonterms_mutual_nda``). A name
+    with no such character at all gives ``job``."""
+    slug = re.sub(r"[^a-z0-9]+", "_", pack_name.lower()).strip("_")
+    return slug or "job"
 
 
 def classify_id(identifier: str) -> str:
     """``job`` | ``workspace`` | ``invalid``. Commands of one mode given the
     other kind raise ModeError naming the right command family."""
-    raise not_implemented("classify_id")
+    if not isinstance(identifier, str):
+        return "invalid"
+    if re.fullmatch(JOB_ID_RE.strip("^$"), identifier):
+        return "job"
+    if re.fullmatch(WORKSPACE_ID_RE.strip("^$"), identifier):
+        return "workspace"
+    return "invalid"
