@@ -322,3 +322,17 @@ def test_probes_through_the_docxtpl_reader(rel, expected):
     findings = lint_structure(read_template(WE / rel), [])
     assert codes(f for f in findings if f.code != "DOC021") == expected
     assert all(f.data["item"] != "core:title" for f in findings if f.code == "DOC021")
+
+
+@pytest.mark.req("ENG-17")
+def test_dash_inside_a_string_literal_is_not_a_lookalike():
+    body = (
+        p("{% if kind == 'fixed — term' %}Fixed{% endif %}")
+        + p("{{ x|default('–') }}")
+        + p("{{ y|default(“a – b”) }}")
+    )
+    assert lint_structure(body_source(body), []) == []
+    # A dash outside the quotes still fires.
+    assert codes(lint_structure(body_source(p("{{ a—b|default('–') }}")), [])) == [
+        "DOC005"
+    ]

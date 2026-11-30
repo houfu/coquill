@@ -205,3 +205,38 @@ def test_cell_ending_in_table_is_caught(tmp_path):
     body = "<w:tbl><w:tr><w:tc>%s%s</w:tc></w:tr></w:tbl>" % (para("x"), inner)
     findings = check_output(make_docx(tmp_path / "e.docx", body))
     assert codes(findings) == ["OUT003"]
+
+
+CE = CORPUS / "word_engineering" / "code_execution"
+ANSWER = "Acme {{ 7*7 }} Ltd"
+
+
+@pytest.mark.req("ENG-3", "ENG-4")
+@pytest.mark.parametrize("name", ["p1_out_1.docx", "p11_out.docx"])
+def test_literal_answer_with_tag_syntax_is_not_a_leftover(name):
+    # Without the answer the literal reads as a leftover tag ...
+    assert codes(check_output(CE / name)) == ["OUT001"]
+    # ... with it, the render is correct (ENG-3: rendered literally).
+    assert check_output(CE / name, literal_values=[ANSWER]) == []
+
+
+@pytest.mark.req("ENG-3", "ENG-4")
+def test_literal_answer_beside_a_real_leftover(tmp_path):
+    # The answer is split across runs; matching is on visible text.
+    body = (
+        '<w:p><w:r><w:t xml:space="preserve">Party: Acme {{ 7</w:t></w:r>'
+        '<w:r><w:t xml:space="preserve">*7 }} Ltd; seat {{ seat }}</w:t></w:r></w:p>'
+    )
+    findings = check_output(
+        make_docx(tmp_path / "m.docx", body), literal_values=[ANSWER]
+    )
+    assert codes(findings) == ["OUT001"]
+    assert [f.data["text"] for f in findings] == ["{{ seat }}"]
+
+
+@pytest.mark.req("ENG-3", "ENG-4")
+def test_escaped_answer_is_matched_unescaped(tmp_path):
+    body = para("Smith &amp; Sons {%  raw %}")
+    p = make_docx(tmp_path / "e.docx", body)
+    assert codes(check_output(p)) == ["OUT001"]
+    assert check_output(p, literal_values=["Smith & Sons {%  raw %}"]) == []

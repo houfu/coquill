@@ -56,7 +56,7 @@ Each `controls/nc*.docx` is a copy of `redline/template_redline.docx` with one p
 
 | path | source (relative to `v4-research/` unless marked) | sha256 | what it is | named by |
 |---|---|---|---|---|
-| `word_engineering/code_execution/p11_out.docx` | `probes/word_engineering/out/p11_out.docx` | `4eeded349f2f3d8e4f216cfe753488f48a39219a2e9fc54fae462f725ac4709d` | render of p11_src: footer rendered twice (second pass evaluates the answer) | ENG-3 (report 13 item 1) |
+| `word_engineering/code_execution/p11_out.docx` | `probes/word_engineering/out/p11_out.docx` | `4eeded349f2f3d8e4f216cfe753488f48a39219a2e9fc54fae462f725ac4709d` | render of p11_src: the shared footer is rendered once, so the payload answer stays literal (`Ref Acme {{ 7*7 }} Ltd`, per probe11_log.txt); contrast the footnote probes p1/p1b | ENG-3 (report 13 item 1) |
 | `word_engineering/code_execution/p11_src.docx` | `probes/word_engineering/out/p11_src.docx` | `7a4acb852f2e12e604a9ceb52006299cc76dcf5ea155d62487381fe5e1c20467` | footer shared by two sections, payload answer | ENG-3 (report 13 item 1) |
 | `word_engineering/code_execution/p11b_src.docx` | `probes/word_engineering/out/p11b_src.docx` | `3e2257816b573d88b4573ba10d555d49ec249d0b6a71f7e271faa3723dabda79` | endnote with its own variable, to test whether undeclared-variable discovery sees endnotes | ENG-3 (report 13 item 1) |
 | `word_engineering/code_execution/p1_out_1.docx` | `probes/word_engineering/out/p1_out_1.docx` | `1d3e30035e46955dacdf626f9fd5c6307f17e5279dc71e76d81b112248de8f5f` | render of p1_src_1: footnote stays literal (1 section) | ENG-3 (report 13 item 1) |

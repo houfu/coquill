@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 import zipfile
 from pathlib import Path
+from typing import Iterable
 from xml.etree import ElementTree as ET
 
 from coquill_engine.schema.common import SourceLocation, Story
@@ -56,7 +57,8 @@ _FULLWIDTH = re.compile(r"｛\s*[｛%][^\n]{0,80}?[｝%]\s*｝|｛\s*[｛%]|[%�
 _BLOCK_TAG = re.compile(
     r"\{%-?\s*(?:(p|tr|tc|r)\s+)?(if|elif|else|endif|for|endfor)\b", re.S
 )
-_DASH_IN_TAG = re.compile(r"\{[{%][^}]*?[–—][^{]*?[}%]\}|\{%[–—]|[–—]%\}")
+#: String literals inside a tag (straight or curly quotes); a dash in one is data.
+_STRING_LIT = re.compile(r"'[^']*'|\"[^\"]*\"|“[^”]*”|‘[^’]*’")
 _SCAFFOLD = re.compile(
     r"\[\s*(?:insert|enter|specify|name of|details of|●|•|\*+|…|\.{3,}|_{2,})[^\]\n]{0,80}\]"
     r"|\bdelete as (?:appropriate|applicable)\b"
@@ -208,7 +210,12 @@ def _is_residue(p: ET.Element) -> bool:
     return not any(local(el.tag) in _RESIDUE_BLOCKERS for el in p.iter())
 
 
-def check_output(docx: Path, *, expected_sections: int | None = None) -> list[Finding]:
+def check_output(
+    docx: Path,
+    *,
+    expected_sections: int | None = None,
+    literal_values: Iterable[str] = (),
+) -> list[Finding]:
     """OUT003 empty cell, OUT004 rowless table, OUT005 duplicate bookmark /
     comment / revision / footnote-reference / w14:paraId ids and bookmark
     names, OUT006 orphan range ends, OUT007 section count, OUT009 text-box
@@ -223,7 +230,18 @@ def check_output(docx: Path, *, expected_sections: int | None = None) -> list[Fi
     (what a tag rendering to nothing leaves). OUT008 looks for bracketed
     placeholders (``[insert ...]``, ``[●]``), "delete as appropriate" and
     drafting notes; plain underscores are not flagged (signature lines).
+
+    ``literal_values``: display strings of the job's answers that contain
+    tag-like text (ENG-3: tag syntax in an answer renders literally). A
+    leftover-tag match is ignored only when it lies wholly inside an
+    occurrence of one of these strings in the same paragraph's visible text
+    (or the same core property's value); anything else still fires OUT001.
+    Matching is on visible text: runs are concatenated first (so run
+    boundaries do not matter), XML escaping is already undone by the parser
+    (pass the answer unescaped, as normalised and displayed), ``w:br`` reads
+    as ``\n`` and ``w:tab`` as ``\t``. An answer cannot span paragraphs.
     """
+    literals = [v for v in literal_values if v]
     findings: list[Finding] = []
     with zipfile.ZipFile(docx) as z:
         names = z.namelist()
@@ -367,13 +385,18 @@ def check_output(docx: Path, *, expected_sections: int | None = None) -> list[Fi
             seen: set[str] = set()
             for idx, p in enumerate(all_paragraphs(root)):
                 text = paragraph_text(p)
+                covered = _literal_spans(text, literals)
                 for m in _LEFTOVER.finditer(text):
                     key = m.group(0)
+                    if _inside(m.span(), covered):
+                        continue
                     if key not in seen:
                         seen.add(key)
                         leftovers.append((key, _loc(part, idx, excerpt=text[:80])))
                 for m in _FULLWIDTH.finditer(text):
                     key = m.group(0)
+                    if _inside(m.span(), covered):
+                        continue
                     if key not in seen:
                         seen.add(key)
                         leftovers.append((key, _loc(part, idx, excerpt=text[:80])))
@@ -392,9 +415,12 @@ def check_output(docx: Path, *, expected_sections: int | None = None) -> list[Fi
         if core is not None:
             for el in core:
                 text = el.text or ""
+                covered = _literal_spans(text, literals)
                 for m in list(_LEFTOVER.finditer(text)) + list(
                     _FULLWIDTH.finditer(text)
                 ):
+                    if _inside(m.span(), covered):
+                        continue
                     leftovers.append(
                         (
                             m.group(0),
@@ -435,6 +461,20 @@ def check_output(docx: Path, *, expected_sections: int | None = None) -> list[Fi
     for text, loc in scaffold:
         findings.append(_make("OUT008", location=loc, text=text))
     return findings
+
+
+def _literal_spans(text: str, literals: list[str]) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    for value in literals:
+        start = text.find(value)
+        while start != -1:
+            spans.append((start, start + len(value)))
+            start = text.find(value, start + 1)
+    return spans
+
+
+def _inside(span: tuple[int, int], covered: list[tuple[int, int]]) -> bool:
+    return any(s <= span[0] and span[1] <= e for s, e in covered)
 
 
 def _box_text(el: ET.Element) -> str | None:
@@ -722,7 +762,13 @@ def _lookalikes(text: str) -> list[tuple[str, str]]:
         found.append((m.group(0), "full-width braces"))
     for m in re.finditer(r"\{ +\{|\} +\}|\{ +%|% +\}", text):
         found.append((m.group(0), "a space inside the braces"))
-    for m in _DASH_IN_TAG.finditer(text):
+    for m in TAG_RE.finditer(text):
+        code = _STRING_LIT.sub("''", m.group(0))
+        if "–" in code or "—" in code:
+            found.append(
+                (m.group(0), "an en or em dash inside a tag, typed by AutoFormat")
+            )
+    for m in re.finditer(r"\{%[–—]|[–—]%\}", TAG_RE.sub("", text)):
         found.append((m.group(0), "an en or em dash inside a tag, typed by AutoFormat"))
     # Unbalanced: an opening with no closing in the same paragraph.
     rest = TAG_RE.sub(lambda m: " " * len(m.group(0)), text)
