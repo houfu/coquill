@@ -1200,6 +1200,13 @@ def gate1(ws):
             fail(row, "changed since your decision; decide it again")
         klass = effective_class(row)
         if klass == "rejected":
+            if _bracket_signals(row):
+                fail(
+                    row,
+                    "a bracket of the form cannot stay in the template: decide it "
+                    "as variable, option, one_off (keep the words, drop the "
+                    "brackets) or artefact (drop it)",
+                )
             continue
         if klass == "unknown":
             fail(row, "class is unknown: say variable, option, one_off or artefact")
@@ -1223,6 +1230,10 @@ def gate1(ws):
                 fail(row, problem)
             else:
                 accepted_names.setdefault(name, []).append(row)
+        if _bracket_signals(row) and any(
+            ch in text for text in d.wording.values() for ch in "[]"
+        ):
+            fail(row, "branch wording keeps the form's square brackets")
         if klass == "option":
             keys = _branches(row)
             given = set(d.wording)
@@ -1322,6 +1333,7 @@ def gate1(ws):
                 if row.id not in planned:
                     fail(row, "accepted, but nothing in the base can be tagged for it")
         gaps += _overlap_gaps(entries)
+        gaps += _scaffolding_gaps(table, entries, paras)
         gaps += _literal_gaps(entries, paras)
     if gaps:
         return False, gaps
@@ -1418,8 +1430,10 @@ def plan_entries(table, models, cs=None) -> list:
 
     for row in table.rows:
         klass = effective_class(row)
-        if klass not in ("variable", "option", "artefact"):
+        if klass not in ("variable", "option", "artefact", "one_off"):
             continue
+        if klass == "one_off" and not _bracket_signals(row):
+            continue  # a one-off edit keeps the base wording: nothing to tag
         d = row.decision
         origin = d.wording_origin
         basis = basis_of(row)
@@ -1497,31 +1511,58 @@ def plan_entries(table, models, cs=None) -> list:
                     )
                 )
             continue  # a block accepted as a variable: no entry (gate1)
-        lit = p.text[row.where.span[0] : row.where.span[1]]
         s0, e0 = row.where.span
+        lit = p.text[s0:e0]
         whole = bool(lit.strip()) and lit.strip() == p.text.strip()
-        optional = any(e.signal == "bracket:optional" for e in row.evidence)
-        bracketed = optional and len(lit) >= 2 and lit[0] == "[" and lit[-1] == "]"
+        brackets, extras = scaffolding(p, [s0, e0])
+        inner = _inner(lit, s0, brackets)
+
+        def remove(span, rid=row.id, q=p):
+            entries.append(
+                PlanEntry(
+                    row_id=rid,
+                    op="remove_scaffolding",
+                    paragraph_id=q.id,
+                    span=list(span),
+                    literal=q.text[span[0] : span[1]],
+                    tag="",
+                    expected_paragraph_text=q.text,
+                )
+            )
+
+        if klass == "one_off":
+            # a bracket kept as fixed wording: the form's scaffolding goes
+            for span in brackets + extras:
+                remove(span)
+            continue
+        if klass == "artefact":
+            for span in extras:
+                remove(span)
+            if whole:
+                entries.append(
+                    PlanEntry(
+                        row_id=row.id,
+                        op="remove_scaffolding",
+                        paragraph_id=first_pid,
+                        span=[0, len(p.text)],
+                        literal=p.text,
+                        tag="",
+                        expected_paragraph_text=p.text,
+                        block="p",
+                        end_paragraph_id=first_pid,
+                    )
+                )
+            else:
+                remove([s0, e0])
+            continue
         if klass == "option":
             choice = row.type is not None and row.type.value == "choice"
             false = d.wording.get("false", "")
-            true = d.wording.get("true") or lit
-            if bracketed and true in (lit, lit[1:-1]):
-                true = lit  # the brackets are scaffolding, removed below
-            if not choice and not false and true == lit:
-                if bracketed:
-                    for span in ([s0, s0 + 1], [e0 - 1, e0]):
-                        entries.append(
-                            PlanEntry(
-                                row_id=row.id,
-                                op="remove_scaffolding",
-                                paragraph_id=first_pid,
-                                span=span,
-                                literal=p.text[span[0] : span[1]],
-                                tag="",
-                                expected_paragraph_text=p.text,
-                            )
-                        )
+            plain = p.text[inner[0] : inner[1]]
+            true = d.wording.get("true") or plain
+            if not choice and not false and true in (lit, plain):
+                for span in brackets + extras:
+                    remove(span)
                 if whole:
                     entries.append(
                         PlanEntry(
@@ -1537,14 +1578,13 @@ def plan_entries(table, models, cs=None) -> list:
                         )
                     )
                 else:
-                    inner = [s0 + 1, e0 - 1] if bracketed else [s0, e0]
                     entries.append(
                         PlanEntry(
                             row_id=row.id,
                             op="wrap_condition",
                             paragraph_id=first_pid,
-                            span=inner,
-                            literal=p.text[inner[0] : inner[1]],
+                            span=list(inner),
+                            literal=plain,
                             tag=f"{{% if {name} %}}",
                             expected_paragraph_text=p.text,
                         )
@@ -1561,44 +1601,19 @@ def plan_entries(table, models, cs=None) -> list:
                 if false:
                     tag += "{% else %}" + false
                 tag += "{% endif %}"
+            for span in extras:
+                remove(span)
+            # the whole literal (brackets included) is replaced by the tag
             entries.append(
                 PlanEntry(
                     row_id=row.id,
                     op="wrap_variable",
                     paragraph_id=first_pid,
-                    span=list(row.where.span),
+                    span=[s0, e0],
                     literal=lit,
                     tag=tag,
                     expected_paragraph_text=p.text,
                     wording_origin=origin or "author",
-                )
-            )
-            continue
-        if klass == "artefact":
-            if whole:
-                entries.append(
-                    PlanEntry(
-                        row_id=row.id,
-                        op="remove_scaffolding",
-                        paragraph_id=first_pid,
-                        span=[0, len(p.text)],
-                        literal=p.text,
-                        tag="",
-                        expected_paragraph_text=p.text,
-                        block="p",
-                        end_paragraph_id=first_pid,
-                    )
-                )
-                continue
-            entries.append(
-                PlanEntry(
-                    row_id=row.id,
-                    op="remove_scaffolding",
-                    paragraph_id=first_pid,
-                    span=list(row.where.span),
-                    literal=lit,
-                    tag="",
-                    expected_paragraph_text=p.text,
                 )
             )
             continue
@@ -1610,8 +1625,14 @@ def plan_entries(table, models, cs=None) -> list:
             if attr and head in loops
             else "{{ " + name + " }}"
         )
+        for span in extras:
+            remove(span)
         for pid, span in _occurrence_spans(row, paras, lit):
             q = paras[pid]
+            if pid != first_pid or span != [s0, e0]:
+                _, more = scaffolding(q, span)
+                for x in more:
+                    remove(x, q=q)
             entries.append(
                 PlanEntry(
                     row_id=row.id,
@@ -1625,6 +1646,50 @@ def plan_entries(table, models, cs=None) -> list:
             )
     entries.sort(key=lambda e: (order.get(e.paragraph_id, 10**9), e.span[0], e.span[1]))
     return entries
+
+
+def _bracket_signals(row) -> bool:
+    return any((e.signal or "").startswith("bracket:") for e in row.evidence)
+
+
+def scaffolding(p, span: list[int]) -> tuple[list[list[int]], list[list[int]]]:
+    """The form's scaffolding for a row at ``span`` of paragraph ``p``:
+    ``(brackets, extras)``. ``brackets`` are the one-character spans of the
+    square brackets of every bracket signal (citations and editorial brackets
+    excluded) inside ``span``; ``extras`` are scaffolding outside it that
+    belongs to a signal at exactly ``span``: a footnote marker right after the
+    closing bracket, and "(delete as appropriate)" with the space before it.
+    """
+    brackets: list[list[int]] = []
+    extras: list[list[int]] = []
+    for sig in p.signals:
+        if sig.kind != "bracket" or sig.shape == "excluded":
+            continue
+        a, b = sig.span
+        if not (span[0] <= a and b <= span[1]) or b - a < 2:
+            continue
+        if p.text[a] == "[" and p.text[b - 1] == "]":
+            brackets += [[a, a + 1], [b - 1, b]]
+        if [a, b] != list(span):
+            continue
+        marker = (sig.detail or {}).get("footnote_marker")
+        if marker and p.text[b : b + len(marker)] == marker:
+            extras.append([b, b + len(marker)])
+        dela = (sig.detail or {}).get("delete_as_appropriate")
+        if dela:
+            s, e = int(dela[0]), int(dela[1])
+            while s > b and p.text[s - 1].isspace():
+                s -= 1
+            extras.append([s, e])
+    return sorted(brackets), sorted(extras)
+
+
+def _inner(lit: str, s0: int, brackets: list[list[int]]) -> list[int]:
+    """The row's span without its own outer brackets."""
+    e0 = s0 + len(lit)
+    if [s0, s0 + 1] in brackets and [e0 - 1, e0] in brackets:
+        return [s0 + 1, e0 - 1]
+    return [s0, e0]
 
 
 def accepted_loops(table) -> set:
@@ -1644,6 +1709,43 @@ def _unit_size(row, cs) -> int:
                 if g["base_paragraphs"] and g["base_paragraphs"][0] == first:
                     return len(g["unit"])
     return len([e for e in row.evidence if e.signal == "repeat"])
+
+
+def _scaffolding_gaps(table, entries, paras) -> list[dict]:
+    """Every scaffolding character of a planned bracket row must be removed
+    or replaced by some plan entry; otherwise the row is refused (the form's
+    brackets would print in every document)."""
+    gaps = []
+    for row in table.rows:
+        if effective_class(row) == "rejected" or not _bracket_signals(row):
+            continue
+        p = paras.get(row.evidence[0].paragraph_id) if row.evidence else None
+        if p is None or row.where.span is None:
+            continue
+        brackets, extras = scaffolding(p, row.where.span)
+        cover = []
+        for e in entries:
+            if e.paragraph_id != p.id:
+                continue
+            if e.block == "p" and e.op in ("remove_scaffolding", "remove_alternative"):
+                cover.append([0, len(p.text)])
+            elif e.block == "inline" and e.op in (
+                "remove_scaffolding",
+                "remove_alternative",
+                "wrap_variable",
+            ):
+                cover.append(e.span)
+        for a, b in brackets + extras:
+            if not any(c[0] <= a and b <= c[1] for c in cover):
+                gaps.append(
+                    {
+                        "field": row.id,
+                        "reason": f"the form's {p.text[a:b]!r} at {p.id} [{a}:{b}] "
+                        "would stay in the template",
+                    }
+                )
+                break
+    return gaps
 
 
 def _overlap_gaps(entries) -> list[dict]:

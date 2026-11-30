@@ -560,6 +560,8 @@ def test_bracketed_form_plan_goes_through_package_i(tmp_path):
                 "answers": ALL_Q,
                 "wording": {"one": "one", "two": "two"},
             }
+        elif prop._bracket_signals(r):
+            d[r.id] = {"action": "accept", "class": "one_off", "answers": ALL_Q}
         else:
             d[r.id] = "reject"
     prop.record_decisions(w, {"decisions": d}, by="Jane Tan", now=NOW)
@@ -674,3 +676,129 @@ def test_the_model_cannot_add_a_row(ws):
     _, lines = prop.record_proposals(ws, body, now=NOW)
     assert [ln.status for ln in lines] == ["rejected", "rejected"]
     assert not prop.added_rows(prop.load_table(ws))
+
+
+def _render_text(docx, context) -> str:
+    """The tagged template's text rendered with the engine's environment
+    (``{%p``/``{%tr`` read as plain block tags)."""
+    import re
+
+    from coquill_engine.expr.environment import make_environment
+    from coquill_engine.word.text import docx_to_text
+
+    text = re.sub(r"\{%(p|tr) ", "{% ", docx_to_text(docx))
+    return make_environment().from_string(text).render(**context)
+
+
+def _names(docx) -> set:
+    import re
+
+    from jinja2 import meta
+    from coquill_engine.expr.environment import make_environment
+    from coquill_engine.word.text import docx_to_text
+
+    text = re.sub(r"\{%(p|tr) ", "{% ", docx_to_text(docx))
+    return meta.find_undeclared_variables(make_environment().parse(text))
+
+
+@pytest.mark.req("AUT-4")
+def test_no_bracket_scaffolding_survives_any_class(tmp_path):
+    """Every bracket shape on package G's form, through every class it can
+    take: the tagged template, rendered for each branch, keeps none of the
+    form's brackets, footnote marker or "(delete as appropriate)"; a reject
+    is refused rather than leaving them."""
+    from coquill_engine.authoring import invariant, tagger
+    from test_align_support import REPO
+
+    form = REPO / "tests" / "authoring" / "fixtures" / "bracketed_form.docx"
+    if not form.is_file():
+        pytest.skip("package G's bracketed form is not there yet")
+    w = make_ws(tmp_path, [build_real(form, "src1")])
+    _, table = prop.build_candidates(w)
+    bracket_rows = [r for r in table.rows if prop._bracket_signals(r)]
+    shapes = {e.signal for r in bracket_rows for e in r.evidence}
+    assert {
+        "bracket:blank",
+        "bracket:default",
+        "bracket:alternatives",
+        "bracket:optional",
+        "bracket:drafting_note",
+    } <= shapes
+
+    def base_decisions():
+        d = {}
+        for r in table.rows:
+            if prop._bracket_signals(r):
+                d[r.id] = {"action": "accept", "class": "one_off", "answers": ALL_Q}
+            else:
+                d[r.id] = "reject"
+        return d
+
+    other = "No obligation applies."
+    classes = {
+        "variable": ({"class": "variable", "name": "x_val"}, ["VALUE"]),
+        "option": (
+            {"class": "option", "name": "x_on", "wording": {"true": "", "false": ""}},
+            [True, False],
+        ),
+        "option2": (
+            {
+                "class": "option",
+                "name": "x_on",
+                "wording_origin": "author",
+                "wording": {"true": "", "false": other},
+            },
+            [True, False],
+        ),
+        "artefact": ({"class": "artefact"}, [None]),
+        "one_off": ({"class": "one_off"}, [None]),
+    }
+    combos = 0
+    for row in bracket_rows:
+        options = [e for e in row.evidence if e.signal == "bracket:alternatives"]
+        todo = dict(classes)
+        if options:
+            p = prop._para_index(prop.load_models(w)[:1])[row.evidence[0].paragraph_id]
+            sig = next(s for s in p.signals if s.span == row.where.span)
+            keys = list(sig.detail["options"])
+            wording = {k: k for k in keys}
+            if sig.detail.get("inline"):  # year[s]: the slot is the suffix
+                stem = p.text[: row.where.span[0]].split()[-1]
+                wording = {k: k[len(stem) :] for k in keys}
+            todo["choice"] = (
+                {
+                    "class": "option",
+                    "type": "choice",
+                    "name": "x_pick",
+                    "wording": wording,
+                },
+                keys,
+            )
+        for label, (decision, values) in todo.items():
+            d = base_decisions()
+            d[row.id] = {"action": "accept", "answers": ALL_Q, **decision}
+            prop.record_decisions(w, {"decisions": d}, by="J", now=NOW)
+            passed, gaps = prop.gate1(w)
+            assert passed, (row.quote, label, gaps)
+            plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
+            out = tmp_path / f"{row.id}_{label}.docx"
+            tagger.apply_plan(form, plan, out)
+            assert invariant.check(form, out, plan).result == "PASS", (row.id, label)
+            names = _names(out)
+            for value in values:
+                ctx = {n: "VALUE" for n in names}
+                if decision.get("name") in names:
+                    ctx[decision["name"]] = value
+                lines = _render_text(out, ctx).splitlines()
+                body = [ln for ln in lines if "SGHC 999" not in ln]  # citations stay
+                rendered = "\n".join(body)
+                for bad in ("[", "]", "(delete as appropriate)", "Singapore*"):
+                    assert bad not in rendered, (row.quote, label, value, bad)
+                combos += 1
+        # a reject would leave the brackets: refused, not planned
+        d = base_decisions()
+        d[row.id] = "reject"
+        prop.record_decisions(w, {"decisions": d}, by="J", now=NOW)
+        passed, gaps = prop.gate1(w)
+        assert not passed and "cannot stay in the template" in gaps[0]["reason"]
+    assert combos >= 100
