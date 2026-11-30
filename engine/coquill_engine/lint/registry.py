@@ -112,7 +112,7 @@ _CODES: tuple[LintCode, ...] = (
         E,
         "compile",
         "include/import/extends not allowed",
-        "`{% {tag} %}` loads another template.",
+        "`{{% {tag} %}}` loads another template.",
         "Inline the text instead.",
         ("ENG-2",),
     ),
@@ -149,7 +149,7 @@ _CODES: tuple[LintCode, ...] = (
         "compile",
         "for ... else",
         "`{% for %}...{% else %}` is not supported.",
-        "Use `{% if {list} %}...{% endif %}` around the loop.",
+        "Use `{{% if {list} %}}...{{% endif %}}` around the loop.",
         ("ENG-2",),
     ),
     LintCode(
@@ -257,7 +257,7 @@ _CODES: tuple[LintCode, ...] = (
         "compile",
         "Unsupported Jinja test",
         "`is {test}` is not part of the v4 language and would fail at render.",
-        "Use a plain truth test: `{% if {name} %}`.",
+        "Use a plain truth test: `{{% if {name} %}}`.",
         ("ENG-2",),
     ),
     LintCode(
@@ -266,7 +266,7 @@ _CODES: tuple[LintCode, ...] = (
         "compile",
         "Block tag leaves a blank line",
         "This block tag sits in its own paragraph without `{%p %}`.",
-        "Use `{%p ... %}` so the tag paragraph is removed.",
+        "Use `{{%p ... %}}` so the tag paragraph is removed.",
         ("ENG-4",),
     ),
     LintCode(
@@ -274,7 +274,7 @@ _CODES: tuple[LintCode, ...] = (
         W,
         "compile",
         "Comment tag contains a tag",
-        "`{# ... #}` hides a tag; it will never be asked.",
+        "`{{# ... #}}` hides a tag; it will never be asked.",
         "Remove the comment.",
         ("ENG-1",),
     ),
@@ -875,12 +875,21 @@ def make(
             return "{" + key + "}"
 
     fmt = _Safe(data)
+
+    def _render(text: str) -> str:
+        # A finding must never be lost to a formatting error (a missing key
+        # with a format spec, say): fall back to the registry text as written.
+        try:
+            return text.format_map(fmt)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            return text
+
     return Finding(
         code=code,
         severity=severity or entry.severity,
-        message=entry.message.format_map(fmt),
+        message=_render(entry.message),
         location=location,
-        fix=entry.fix.format_map(fmt) if entry.fix else None,
+        fix=_render(entry.fix) if entry.fix else None,
         subject=subject,
         data=dict(data),
     )

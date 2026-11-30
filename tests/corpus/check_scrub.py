@@ -28,6 +28,8 @@ PATTERNS = {
     "user-name": re.compile(rb"houfu", re.I),
     "email": re.compile(rb"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
 }
+# Generic placeholders already public in this repository's history.
+ALLOWED_EMAILS = {"user@company.com"}
 ARCHIVE_EXT = {".docx", ".docm", ".dotx", ".zip"}
 
 # (relative path, member) pairs kept byte-identical despite a hit. Empty: the two
@@ -40,7 +42,9 @@ def scan_bytes(data):
     for kind, pat in PATTERNS.items():
         for m in pat.finditer(data):
             text = m.group(0).decode("latin-1")
-            if kind == "email" and text.lower().endswith(".example"):
+            if kind == "email" and (
+                text.lower().endswith(".example") or text.lower() in ALLOWED_EMAILS
+            ):
                 continue
             yield kind, text
 
