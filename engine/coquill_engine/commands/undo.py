@@ -1,6 +1,6 @@
 """``undo`` (interview mode). Owner: WP-D.
 
-``undo <job>``: revert the last applied turn (DESIGN.md §9.5).
+``undo <job> [--turn N]``: revert turn N (idempotent repeat) or the last applied turn (DESIGN.md §9.5).
 """
 
 from __future__ import annotations

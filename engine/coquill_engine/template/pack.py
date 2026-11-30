@@ -45,3 +45,20 @@ def load_pack(name_or_path: str, search_dirs: list[Path]) -> Pack:
 def list_packs(search_dirs: list[Path]) -> list[Path]:
     """Every folder that looks like a pack (holds a .docx or coquill.yaml)."""
     raise not_implemented("list_packs")
+
+
+def resolve_for_job(
+    pack_dir: str,
+    pack_name: str,
+    template_sha256: str,
+    search_dirs: list[Path],
+    *,
+    override: Path | None = None,
+) -> Pack:
+    """Pack resolution for job commands (DESIGN.md §9.9): ``override``
+    (``resume --template``) if given; else ``pack_dir`` when its template's
+    sha256 equals ``template_sha256``; else the pack named ``pack_name`` in
+    ``search_dirs``; else TemplateNotFound naming the expected hash. A pack
+    found by name whose hash differs is used with OVL005-style warning
+    ``status_warning`` (template changed since the job started)."""
+    raise not_implemented("resolve_for_job")

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from coquill_engine.errors import not_implemented
 from coquill_engine.schema.compiled import CompiledTemplate
 from coquill_engine.schema.job import JobFile, JobStatus
+from coquill_engine.schema.lint import Finding
 from coquill_engine.schema.response import (
     Ask,
     Card,
@@ -27,6 +28,7 @@ class InterviewView:
     cards: list[Card] = field(default_factory=list)
     progress: Progress | None = None
     review: ReviewTable | None = None
+    rules: list[Finding] = field(default_factory=list)  # RUL001/RUL002 -> rules:
 
 
 def view(

@@ -3,8 +3,11 @@ Stdlib only.
 
 Root = ``--project`` > ``$COQUILL_PROJECT`` > nearest ancestor of cwd holding
 ``templates/``, ``output/`` or ``authoring/`` > cwd. The root is *connected*
-when it holds ``templates/`` or an existing ``output/``; otherwise *scratch*
-(no folder: job files are delivered to the user at each stage end).
+when it holds ``templates/`` or an existing ``output/`` *and* has no
+``.coquill/scratch`` marker; otherwise *scratch* (no folder: job files are
+delivered to the user at each stage end). The first command that finds a
+scratch root writes the marker, so the decision survives ``start`` creating
+``output/`` (DESIGN.md §9.9).
 """
 
 from __future__ import annotations
@@ -25,7 +28,8 @@ class ProjectPaths:
     templates: Path  # <root>/templates
     output: Path  # <root>/output
     authoring: Path  # <root>/authoring
-    state: Path  # <root>/.coquill (notice ack, cache fallback)
+    state: Path  # <root>/.coquill (notice ack, cache fallback, scratch marker)
+    inbox: Path  # <root>/.coquill/inbox: --in files for jobless bodies
     template_search: list[Path] = field(
         default_factory=list
     )  # templates/, then bundled examples

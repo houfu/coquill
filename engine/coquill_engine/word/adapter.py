@@ -8,6 +8,11 @@ suite (tests/unit/word/test_conformance.py).
 What we rely on from docxtpl (and nothing else):
   1. ``DocxTemplate.patch_xml(xml)`` -- the pre-processing: joins tags split
      across runs, straightens curly quotes in tags, ``{%p/tr/tc/r %}`` handling.
+     Core properties: only the six docxtpl renders
+     (``schema.reader.RENDERED_PROPERTIES``); the adapter renders them itself
+     without autoescape for those strings (python-docx escapes on save),
+     because docxtpl's autoescaped property render double-escapes
+     (``&amp;amp;``, verified on 0.20.2).
   2. ``DocxTemplate.render(context, jinja_env, autoescape=True)`` over body,
      headers, footers, footnotes and core properties.
   3. Our override of ``render_footnotes`` so footnotes render exactly once

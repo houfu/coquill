@@ -1,6 +1,6 @@
 """``resume`` (interview mode). Owner: WP-D.
 
-``resume <job-file>``: import an attached job file (no-folder case, GEN-14) and print the resume card.
+``resume <job-file> [--template PATH]``: import an attached job file (no-folder case, GEN-14) and print the resume card.
 """
 
 from __future__ import annotations

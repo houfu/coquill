@@ -47,9 +47,11 @@ def apply_body(
 
 
 def undo_last_turn(
-    job: JobFile, compiled: CompiledTemplate, *, now: str
+    job: JobFile, compiled: CompiledTemplate, *, turn: int | None, now: str
 ) -> ApplyOutcome:
-    """Mark the most recent non-undone turn undone and recompute values by
+    """``turn`` given: undo exactly that turn if it is the latest non-undone
+    turn; if it is already undone, return an empty outcome (idempotent repeat);
+    otherwise StateConflict. ``turn`` None: the latest. Mark the turn undone and recompute values by
     replaying all events except undone turns' (DESIGN.md §9.5). Appends an
     ``undo`` event. StateConflict when there is nothing to undo."""
     raise not_implemented("undo_last_turn")

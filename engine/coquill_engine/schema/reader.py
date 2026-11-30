@@ -18,11 +18,11 @@ from coquill_engine.schema.common import Story
 class ParagraphFacts:
     """DOM facts about one ``w:p`` that compile-time structure lint needs
     (ENG-17 lint side; DESIGN.md §6.3). Gathered *before* docxtpl's tag join, so
-    anchors that the join would delete are still visible (DOC007).
+    anchors that the join would delete are still visible (DOC006).
 
     ``cell``: ``"tbl<i>/tr<j>/tc<k>"`` when inside a table cell, else None.
     ``cell_paragraphs``: number of ``w:p`` directly in that cell.
-    ``row_count``: rows in the enclosing table (for DOC009).
+    ``row_count``: rows in the enclosing table (for DOC008).
     ``fields``: ``[{"type": "REF", "target": "_Ref123", "span": [s, e]}]``.
     ``anchors``: ``[{"kind": "bookmark"|"comment"|"footnote_ref", "id": "7",
     "name": "_Ref1", "pos": n}]`` with ``pos`` a character offset in ``text``.
@@ -45,6 +45,17 @@ class ParagraphFacts:
     hidden_spans: list[list[int]] = field(default_factory=list)
     fields: list[dict[str, object]] = field(default_factory=list)
     anchors: list[dict[str, object]] = field(default_factory=list)
+
+
+#: Core properties docxtpl 0.20.2 renders (verified against vendored docxtpl).
+RENDERED_PROPERTIES = (
+    "core:author",
+    "core:comments",
+    "core:identifier",
+    "core:language",
+    "core:subject",
+    "core:title",
+)
 
 
 @dataclass
@@ -74,6 +85,12 @@ class PartSource:
     for analysis only; rendering always goes back to the package.
     ``rendered`` says whether the renderer fills this part (ENG-15): False for
     endnotes and comments, whose tags are lint errors.
+
+    ``docProps/core.xml`` is special: its PartSource holds one "paragraph"
+    per property, in the order of :data:`RENDERED_PROPERTIES` then any other
+    property; only the six docxtpl 0.20.2 ``render_properties`` fills are
+    rendered (``ParagraphFacts.path`` = ``core:title`` etc.). A tag in any other
+    property (keywords, description, category, ...) is DOC020.
     """
 
     part: str

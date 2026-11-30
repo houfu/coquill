@@ -3,8 +3,10 @@
 Order (DESIGN.md §9.7): completeness -> rules -> build context -> strict
 render (adapter, sandboxed env) -> scrub (ENG-18) -> structural + output
 checks (ENG-17, ENG-4) -> text rendition -> review copy (if asked) -> PDF
-(soft) -> record. Any failure before the record leaves no output file
-(written to ``.partial`` names, renamed at the end).
+(soft). Any failure leaves no output file (``.partial`` names, renamed at
+the end). ``render_job`` never writes the record and never mutates the job:
+the command appends events, sets status, calls ``render.record.write_record``,
+then saves (DESIGN.md §9.7).
 """
 
 from __future__ import annotations

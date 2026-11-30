@@ -20,8 +20,23 @@ ECHO_MAX_CHARS = 80
 #: help text per ask.
 HELP_MAX_CHARS = 160
 MAX_ASKS = 3
+#: Line caps before "+M more (status <job>)". Under budget pressure the
+#: rejected cap drops to MAX_REJECTED_PRESSED.
 MAX_REJECTED_LISTED = 10
+MAX_REJECTED_PRESSED = 3
+MAX_CONFIRM_LISTED = 8
+MAX_GATE_LINES = 6
+MAX_FINDING_LINES = 5
+#: Rows of one review-table page must fit this many estimated tokens.
+TABLE_ROWS_BUDGET = 800
 
 
 def estimate_tokens(text: str) -> int:
     return math.ceil(len(text.encode("utf-8")) / 3)
+
+
+def row_tokens(label: str, value: str, source: str) -> int:
+    """Estimated tokens of one rendered review row ``| label | value | source |``
+    (value already truncated by the caller). The ONE function job.state (WP-F)
+    and protocol.text (WP-D0) both use for paging."""
+    return estimate_tokens(f"| {label} | {value} | {source} |\n")

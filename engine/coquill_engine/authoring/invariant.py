@@ -4,7 +4,10 @@ Check names (InvariantCheck.name): parts_identical, rels_content_types,
 inventory_matches_plan, accept_safety, other_authors_unchanged, revert_text,
 revert_formatting, revert_structure (pPr/numbering/tables/sections),
 canonical_xml, scrub_declared. Must catch all eight planted defects of
-spike 2 (tests/unit/authoring/test_planted_defects.py).
+spike 2 (tests/authoring/test_planted_defects.py). ``template`` may be a
+redline-form document: CoQuill-authored del/ins pairs are then the
+inventory compared with the plan, and the revert is a reject of those pairs
+(DESIGN.md §12.5).
 """
 
 from __future__ import annotations

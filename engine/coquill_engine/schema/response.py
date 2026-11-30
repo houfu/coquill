@@ -5,8 +5,11 @@ renders it in the budgeted text grammar; ``protocol.jsonfmt.format_json``
 renders ``to_jsonable(response)`` under the ``coquill.response/1`` envelope
 (ENG-13). Commands never print; ``cli.main`` prints the formatted response.
 
-Text-mode key order is the field order below. Empty lists and None are omitted
-in text mode and kept (as ``[]``/``null``) in JSON mode.
+Text-mode line order is fixed by the table in DESIGN.md §10.2, not by the
+field order here. Empty lists and None are omitted in text mode and kept (as
+``[]``/``null``) in JSON mode. Failed overlay rules (RUL001/RUL002) travel in
+``findings`` and print as ``rules:`` lines; other findings print as
+``warning:``/``note:``.
 """
 
 from __future__ import annotations

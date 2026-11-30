@@ -42,7 +42,7 @@ class ChoiceSpec:
 
     ``derived`` is True when a template test (``x == 'key'`` / ``x in [...]``)
     names it; False when it comes only from the overlay. ``tested_at`` lists
-    the tests' locations (used by lint TPL022/TPL021).
+    the tests' locations (used by lint TPL013/TPL014).
     """
 
     key: str
@@ -108,7 +108,9 @@ class FieldSpec:
     group: str | None = None
     order: int = 0
     multiline: bool = False
-    may_stay_pending: bool = False
+    may_stay_pending: bool = (
+        False  # finish (not only --draft) may print [PENDING: label]
+    )
     enriched: bool = False  # the overlay mentions it
     occurrences: list[Occurrence] = field(default_factory=list)
     # LIST only
@@ -237,5 +239,10 @@ class CompiledTemplate:
     computed: dict[str, ComputedSpec] = field(default_factory=dict)
     naming: str | None = None
     hints: list[dict[str, str]] = field(default_factory=list)
+    scrub_keep: list[str] = field(default_factory=list)  # overlay scrub.keep
+    scrub_remove: list[str] = field(default_factory=list)  # overlay scrub.remove
+    tagged_properties: list[str] = field(
+        default_factory=list
+    )  # core:title... that held a tag
     findings: list[Finding] = field(default_factory=list)
     compiled_at: str = ""

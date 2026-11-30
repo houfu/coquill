@@ -53,6 +53,21 @@ class ChoiceValue(Value):
     __slots__ = ()
 
 
+class TextValue(str):
+    """Text, text_block and email values: a ``str`` subclass (so string
+    filters and ``in`` work) carrying ``mark`` for the review copy."""
+
+    mark: bool = False
+
+
+class SkippedValue(Value):
+    """A skipped optional field, or an optional field still unanswered when
+    review was reached (auto-skipped). Falsy; prints the empty string;
+    compares equal only to another SkippedValue. Never None."""
+
+    __slots__ = ()
+
+
 class PendingValue(Value):
     """Draft mode only: prints ``[PENDING: <label>]``; any comparison or truth
     test raises ``PendingGate`` (finish --draft then lists it as a gap)."""
@@ -79,5 +94,5 @@ def wrap(
     display_mode: str | None = None,
     mark: bool = False,
 ) -> Any:
-    """Build the wrapper for a canonical value. Text returns ``str``."""
+    """Build the wrapper for a canonical value. Text returns ``TextValue``."""
     raise not_implemented("wrap")

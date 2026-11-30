@@ -139,6 +139,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add("resume", "import an attached job file and print its resume card")
     p.add_argument("job_file")
+    p.add_argument(
+        "--template", metavar="PATH", help="pack folder or .docx to bind the job to"
+    )
 
     p = add("finish", "completeness check, strict render, checks, PDF, record")
     p.add_argument("job")
@@ -176,11 +179,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name, help_ in (
         ("cancel", "abandon a job (the record is kept)"),
-        ("undo", "revert the last applied set"),
         ("reopen", "reopen a finished job as a new version"),
     ):
         p = add(name, help_)
         p.add_argument("job")
+
+    p = add("undo", "revert the last applied set (idempotent with --turn)")
+    p.add_argument("job")
+    p.add_argument(
+        "--turn", type=int, metavar="N", help="the turn to undo; a repeat is a no-op"
+    )
 
     p = add("skip", "leave an optional field out")
     p.add_argument("job")
@@ -217,6 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
     # ---- authoring -------------------------------------------------------
     p = add("adopt", "bring an existing tagged template into authoring at S5")
     p.add_argument("pack")
+    _in(p)
 
     pa = add("author", "template development, stages S0-S7")
     asub = pa.add_subparsers(dest="author_command", metavar="<stage>")

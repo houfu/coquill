@@ -1,7 +1,10 @@
 """The fixed filter set (ENG-10). Owner: WP-A1.
 
 Exactly these names exist in the environment; any other filter is TPL006.
-Every filter accepts wrappers (unwrapping to canonical) and raw values.
+Every filter accepts wrappers (unwrapping to canonical) and raw values. When
+its input carried ``mark=True`` (review copy) the result is a marked
+``TextValue`` too, so highlighted values stay highlighted through filters
+(DESIGN.md §5.2).
 """
 
 from __future__ import annotations

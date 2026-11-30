@@ -253,10 +253,10 @@ _CODES: tuple[LintCode, ...] = (
     ),
     LintCode(
         "TPL020",
-        W,
+        E,
         "compile",
         "Unsupported Jinja test",
-        "`is {test}` is not part of the v4 language and is treated as an error at render.",
+        "`is {test}` is not part of the v4 language and would fail at render.",
         "Use a plain truth test: `{% if {name} %}`.",
         ("ENG-2",),
     ),

@@ -16,7 +16,7 @@ from __future__ import annotations
 ENGINE_VERSION = "4.0.0.dev0"
 
 #: Schema identifiers written into every persisted file. Bump on breaking change.
-COMPILED_SCHEMA = "coquill.compiled/4"
+COMPILED_SCHEMA = "coquill.compiled/5"
 OVERLAY_SCHEMA_VERSION = 3
 JOB_SCHEMA = "coquill.job/1"
 WORKSPACE_SCHEMA = "coquill.workspace/1"

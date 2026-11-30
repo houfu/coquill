@@ -56,8 +56,22 @@ class ScrubResult:
 
 
 def scrub(
-    docx: Path, out: Path, *, keep: list[str] = (), remove: list[str] = ()
+    docx: Path,
+    out: Path,
+    *,
+    keep: list[str] = (),
+    remove: list[str] = (),
+    tagged_properties: list[str] = (),
 ) -> ScrubResult:
-    """Write a scrubbed copy. ``keep`` wins over DEFAULT_SCRUB; custom
-    properties read by a DOCPROPERTY field are always kept."""
+    """Write a scrubbed copy. ``keep`` (overlay ``scrub.keep``) and
+    ``tagged_properties`` (properties that held a tag in the template and now
+    hold a rendered value) win over DEFAULT_SCRUB; custom properties read by a
+    DOCPROPERTY field are always kept."""
     raise not_implemented("scrub")
+
+
+def verify_scrubbed(docx: Path, result: ScrubResult, *, keep: list[str] = ()) -> list:
+    """OUT010 emitter: re-read the scrubbed file and report any DEFAULT_SCRUB
+    item (not kept) that still holds a value. Called by render.renderer and
+    authoring.freeze. Returns ``list[Finding]``."""
+    raise not_implemented("verify_scrubbed")
