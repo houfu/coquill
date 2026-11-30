@@ -1052,6 +1052,12 @@ def compile_source(
     for part in parts:
         comp.compile_part(part)
 
+    # A name the overlay declares as a computed value (and not also as a
+    # field) is printable by name (DESIGN §8.5): it is not asked, so it is
+    # not a field. A clash with a declared field stays OVL009 (merge).
+    if overlay is not None:
+        computed_only = set(overlay.computed) - set(overlay.fields)
+        comp.order = [n for n in comp.order if n not in computed_only]
     fields: dict[str, FieldSpec] = {}
     for name in comp.order:
         fields[name] = _spec(comp.fields[name], comp, item=False)

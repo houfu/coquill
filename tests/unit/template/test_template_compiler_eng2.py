@@ -238,3 +238,28 @@ def test_overlay_declared_choices_get_no_automatic_key():
     )
     assert [ch.key for ch in c.fields["t"].choices] == ["a"]
     assert not [f for f in c.findings if f.code in ("TPL013", "TPL014")]
+
+
+@pytest.mark.req("ENG-10", "ENG-7")
+def test_computed_value_printed_by_name_is_not_a_field():
+    from coquill_engine.template.overlay import parse_overlay
+
+    ov, _ = parse_overlay(
+        'coquill: "3"\ncomputed:\n  gst: {expr: "fee * 0.09", type: money}\n'
+        "fields:\n  fee: {type: money, currency: SGD}\n"
+    )
+    c = compile_source(
+        F.body("Fee {{ fee }} GST {{ gst }}"), ov, pack_name="p", overlay_sha256="x"
+    )
+    assert list(c.fields) == ["fee"] and c.order == ["fee"]
+    assert list(c.computed) == ["gst"]
+    assert not [f for f in c.findings if f.code in ("OVL002", "OVL009")]
+    # declared as a field too: still a field, and OVL009
+    ov, _ = parse_overlay(
+        'coquill: "3"\ncomputed:\n  gst: "fee"\nfields:\n  gst: {label: GST}\n'
+    )
+    c = compile_source(
+        F.body("{{ fee }} {{ gst }}"), ov, pack_name="p", overlay_sha256="x"
+    )
+    assert "gst" in c.fields
+    assert "OVL009" in [f.code for f in c.findings]
