@@ -1,0 +1,1271 @@
+# CoQuill v4 engine: Stage 1 design contract
+
+Status: frozen for Stage 1 builders, 2026-11-30. Governs: `coquill_v4_prd/01-architecture.md`.
+Source of truth for shapes: the dataclasses in `engine/coquill_engine/schema/`, the registry in
+`lint/registry.py`, the codes in `errors.py` and the parser in `cli.py`. This document explains them
+and fixes the behaviour around them. Where this text and those files disagree, the files win and this
+text is fixed. Section 15 lists where the PRD left a choice open or contradicted itself.
+
+Contents: 1 Layers and import rules · 2 Module map · 3 Shared types · 4 Compiled template and cache ·
+5 Expression model · 6 Lint · 7 Overlay · 8 Typed values and filters · 9 Job file · 10 Protocol
+(`set` grammar, responses, budget) · 11 CLI, errors, exit codes · 12 Authoring workspace ·
+13 Requirements map · 14 Work packages · 15 Conflicts and assumptions · 16 Things builders get wrong.
+
+---
+
+## 1. Layers and import rules
+
+```
+cli.py ─► commands/* ─► job/*, render/*, template/*, authoring/*, upgrade/*, protocol/*
+                         │            │                     │
+                         ▼            ▼                     ▼
+                     values/*,  expr/*,  lint/*,  word/* (the Word boundary)
+                         └──────────► schema/*, errors.py, util.py, paths.py, context.py
+```
+
+| Rule | Detail |
+|---|---|
+| R1 Import cleanly with stdlib alone | Every module must import with only the standard library on `sys.path`. `tests/unit/test_skeleton.py` imports the whole package in a fresh interpreter without `vendor/` and fails if `lxml`, `docx`, `docxtpl`, `jinja2`, `yaml` or `markupsafe` got loaded. Import those **inside functions**. |
+| R2 The Word boundary | Nothing outside `coquill_engine/word/` imports `lxml`, `docx` or `docxtpl`. Inside it, `word/adapter.py` is the only importer of `docxtpl` and `docx` (ENG-20) and `word/ox.py` the only importer of `lxml`. |
+| R3 The protocol layer needs no native code | `job/*`, `protocol/*`, `paths.py`, `util.py`, and the commands `start`, `set`, `status`, `explain`, `skip`, `undo`, `cancel`, `reopen`, `resume`, `notice`, `find` use stdlib + vendored Jinja2/PyYAML only. They read the compiled cache; only a cache miss calls the reader (`word.reader_for()`), which needs lxml unless ENG-16 is built. |
+| R4 One Jinja environment | Only `expr/environment.make_environment()` constructs a Jinja environment. Compiler, gate evaluator, rules, computed values, naming and renderer all use it (§5). |
+| R5 Schemas are frozen | `schema/*`, `errors.py`, `lint/registry.py`, `cli.py`, `context.py` and `protocol/jsonfmt.py` belong to no builder. Changes go through the coordinator. |
+| R6 Package data | Never build a path from `__file__` to read package data: the engine runs from `scripts/coquill.pyz`. Use `importlib.resources.files("coquill_engine")`. This also bites python-docx (its default template is read from disk; never call `docx.Document()` without a path) (R18). |
+| R7 Python 3.11 | No PEP 695 syntax, no `itertools.batched`, no nested same-quote f-strings, no 3.12+ stdlib. Black style. |
+| R8 Deterministic | Time comes from `context.RunContext.now` / `util.utc_now_iso()`, both honouring `COQUILL_NOW`. Never depend on `os.listdir` order: sort. |
+| R9 Writes | The engine writes only: the job folder, the authoring workspace, the pack's `.coquill/` cache (or the fallback cache), the notice file, and (at freeze) the pack. Every state file goes through `util.atomic_write` (T3). |
+
+## 2. Module map
+
+Owner codes refer to §14. "Frozen" = no builder. Signatures are in the stub files; the stubs' docstrings
+are part of this contract.
+
+### 2.1 Top level
+
+| Module | Responsibility | May import | Public API |
+|---|---|---|---|
+| `__init__.py` (frozen) | Version and schema identifiers | — | `ENGINE_VERSION`, `COMPILED_SCHEMA`, `OVERLAY_SCHEMA_VERSION`, `JOB_SCHEMA`, `WORKSPACE_SCHEMA`, `RESPONSE_SCHEMA` |
+| `__main__.py` (frozen) | `python -m coquill_engine` | cli | — |
+| `cli.py` (frozen) | argparse for every command; lazy dispatch to `commands.<module>.run`; prints one response; maps errors to exit codes; UTF-8 stdout | stdlib, errors, schema, protocol, context, paths | `build_parser()`, `main(argv) -> int`, `COMMANDS` |
+| `errors.py` (frozen) | Error taxonomy (§11) | stdlib | `ExitCode`, `CoquillError` and subclasses, `not_implemented(what)` |
+| `context.py` (frozen) | Per-call context | stdlib, paths | `RunContext(paths, now, stdin, json, argv)` |
+| `paths.py` (WP-E) | Project root discovery, connected vs scratch, well-known paths, id classification | stdlib | `discover(project, cwd=None) -> ProjectPaths`, `job_dir`, `job_file`, `workspace_dir`, `classify_id(id) -> "job"/"workspace"/"invalid"`, `JOB_ID_RE`, `WORKSPACE_ID_RE` |
+| `util.py` (WP-E) | Hashing, atomic writes, file locks, clock | stdlib | `sha256_bytes`, `sha256_file`, `atomic_write(path, data)`, `FileLock(path, command=)`, `utc_now_iso()` |
+
+### 2.2 Subpackages
+
+| Module | Responsibility | May import | Public API |
+|---|---|---|---|
+| `schema/_base.py` (frozen) | One serializer for all shapes | stdlib | `to_jsonable`, `from_jsonable(cls, data)`, `dumps`, `loads(cls, text)` |
+| `schema/common.py`, `lint.py`, `compiled.py`, `overlay.py`, `job.py`, `setinput.py`, `response.py`, `reader.py`, `authoring.py` (frozen) | The shapes of §3 | stdlib, schema | dataclasses and enums |
+| `lint/registry.py` (frozen) | Every lint code with severity, stage, message, fix, requirement IDs | schema | `REGISTRY`, `get(code)`, `make(code, location=, subject=, severity=, **data) -> Finding` |
+| `lint/runner.py` (WP-B) | Run all lint stages over a pack or library | template, lint | `lint_pack(pack_dir, project_root=) -> LintReport`, `lint_library(dir) -> list[LintReport]` |
+| `lint/naming.py` (WP-H) | AUT-14 naming lint | stdlib, schema | `lint_names(fields, library_names=) -> list[Finding]`, `suggest_name(name)`, `PARTY_ROLES`, `PARTY_ATTRIBUTES` |
+| `expr/model.py` (WP-A2) | Restricted expression AST, canonical source, plain-words description | stdlib (Jinja2 lazily for `parse`) | `Expr`, `UnsupportedExpression`, `from_jinja`, `parse`, `to_source`, `names`, `ref`, `conj`, `disj`, `negate`, `describe` |
+| `expr/environment.py` (WP-A2) | The single sandboxed environment | Jinja2 (lazy), values | `make_environment(purpose=)`, `ALLOWED_TESTS` |
+| `expr/evaluate.py` (WP-A2) | Tri-state truth and values, by Jinja itself | expr, schema | `Truth`, `truth(expr, context, answered=)`, `value(expr, context)`, `reachable(compiled, context, answered)` |
+| `values/types.py` (WP-A1) | Short codes, suffix rules, limits | schema | `SHORT`, `SUFFIX_TYPES`, `BOOLEAN_PREFIXES`, `MAX_VALUE_CHARS` |
+| `values/normalise.py` (WP-A1) | Control characters by type | stdlib | `normalise(text, ftype) -> Normalised` |
+| `values/parse.py` (WP-A1) | Locale-aware parsing to canonical values | values | `parse_value(spec, text, today=, locale=) -> ParseResult`, `resolve_default(spec, today=)` |
+| `values/display.py` (WP-A1) | Display wrappers used in every context | stdlib | `Value` and subclasses, `PendingValue`, `PendingGate`, `wrap(...)`, `finalize(obj)` |
+| `values/filters.py` (WP-A1) | The fixed filter set | stdlib | `FILTERS`, `TYPE_FILTERS`, `f_*` |
+| `values/locale.py` (WP-A1) | en-SG data | stdlib | constants |
+| `template/pack.py` (WP-A2) | Locate packs; choose the single template file (ENG-9) | stdlib | `Pack`, `choose_template(dir)`, `load_pack(name, search_dirs)`, `list_packs(dirs)` |
+| `template/compiler.py` (WP-A2) | TemplateSource + overlay -> CompiledTemplate | expr, values, template, word (via `reader_for`), lint | `compile_pack(pack, cache_dirs=, allow_errors=)`, `compile_source(source, overlay, pack_name=, overlay_sha256=)` |
+| `template/cache.py` (WP-A2) | Content-hash cache (ENG-8) | stdlib, util | `cache_key`, `read_cache`, `write_cache` |
+| `template/overlay.py` (WP-B) | Load/validate overlay; merge; drift (ENG-7) | PyYAML (lazy), expr, values, lint | `load_overlay(path)`, `merge(compiled, overlay, template_sha256=)`, `dump_overlay(overlay)` |
+| `template/find.py` (WP-D) | Rank packs for a request | stdlib, template.pack, overlay meta | `find(request, search_dirs, limit=) -> FindResult` |
+| `word/__init__.py` (WP-C1) | Choose the template reader | word | `reader_for()` |
+| `word/adapter.py` (WP-C1) | **The** docxtpl/python-docx adapter (ENG-20) | docxtpl, docx (lazy) | `available() -> Availability`, `read_template(path) -> TemplateSource`, `patch_xml(xml)`, `render(template, context, env, out)` |
+| `word/ox.py` (WP-C2) | lxml facade for faithful XML writes | lxml (lazy) | `NS`, `Package`, `open_package(path)` |
+| `word/parts.py` (WP-C1) | Part names -> Story | stdlib | `story_of(part)`, `RENDERED_PARTS` |
+| `word/structure.py` (WP-C2) | ENG-17 output checks; compile-time DOC lint | stdlib (zipfile+ElementTree) | `check_output(docx, expected_sections=)`, `lint_structure(source, tree)` |
+| `word/text.py` (WP-C2) | Plain-text rendition of outputs (§5.7) | stdlib | `docx_to_text(docx) -> str` |
+| `word/census.py` (WP-C2) | S0 construct census | stdlib | `census(path, source_id=) -> CensusReport` |
+| `word/scrub.py` (WP-C2) | Metadata scrub (ENG-18) | ox | `scrub(docx, out, keep=, remove=) -> ScrubResult`, `DEFAULT_SCRUB`, `REPORT_ONLY` |
+| `word/review.py` (WP-C2) | Review-copy highlighting (GEN-13) | ox | `highlight_marked(docx, out) -> int` |
+| `word/pdf.py` (WP-C1) | LibreOffice PDF, soft-fail (ENG-14) | stdlib | `find_soffice()`, `convert(docx, out_dir, timeout=) -> PdfResult` |
+| `render/context.py` (WP-C3) | The one context (§5.2) | values, expr, schema | `build_context(job, compiled, mode=, mark=)`, `answered(job)` |
+| `render/checks.py` (WP-C3) | Completeness and rules before render | render, expr | `completeness(job, compiled, draft=) -> list[Gap]`, `evaluate_rules(job, compiled) -> list[Finding]` |
+| `render/renderer.py` (WP-C3) | The finish pipeline (§9.7) | render, word, expr | `output_stem(job, compiled)`, `render_job(job, compiled, template, job_dir, draft=, pdf=, review_copy=) -> RenderOutcome` |
+| `render/record.py` (WP-C3) | Record from the event log (GEN-6) | schema | `write_record(job, compiled, job_dir) -> list[Path]` |
+| `job/store.py` (WP-E) | Job file persistence, ids, lock, import, purge | util, paths, schema | `create`, `load`, `open_job`, `save`, `list_jobs`, `find_replayable_start`, `import_job_file`, `purge` |
+| `job/events.py` (WP-E) | Append events | schema | `EVENT_KINDS`, `append(job, kind, at=, turn=, **data)` |
+| `job/setgrammar.py` (WP-F) | Transports, decoding, parsing (§10.1) | stdlib | `read_body`, `decode`, `parse_body`, `consume_inbox_file`, `terminator_for`, `MAX_BODY_BYTES` |
+| `job/apply.py` (WP-F) | Apply a body; undo; copy from job | values, expr, render.context | `apply_body(job, compiled, body, now=, today=) -> ApplyOutcome`, `undo_last_turn`, `copy_from_job` |
+| `job/state.py` (WP-F) | Index, hidden, asks, cards, progress, review table | expr, render.context, protocol.budget | `view(job, compiled, today=, max_asks=) -> InterviewView`, `review_table(job, compiled, page=, changed_only=)` |
+| `job/notices.py` (WP-D) | First-run notice and acknowledgement | paths, util | `notice_text(role)`, `current_ack(paths)`, `record_ack(paths, role, at=)`, `ROLES` |
+| `protocol/budget.py` (WP-D0) | Token estimator and limits (§10.5) | stdlib | `estimate_tokens`, budget constants |
+| `protocol/text.py` (WP-D0; interface frozen) | Text formatter (§10.2) | schema, budget | `format_text(resp) -> str`, `format_error_minimal(...)` |
+| `protocol/jsonfmt.py` (frozen) | JSON envelope (ENG-13) | schema | `format_json(resp) -> str` |
+| `commands/<module>.py` | One per command (§11.1): parse body, call domain code, build the Response | anything above | `run(args, ctx) -> Response` |
+| `authoring/workspace.py` (WP-G) | Workspace lifecycle, stages, provenance | util, paths, schema | `create`, `load`, `open_workspace`, `save`, `mark_stage` |
+| `authoring/intake.py` (WP-G) | S0 | word.census, util | `intake(ws, sources, base=, provenance=, now=)` |
+| `authoring/extract.py` (WP-G) | S1 paragraph model and signals | word.ox, authoring.brackets | `extract(ws, source_id) -> ParagraphModel` |
+| `authoring/brackets.py` (WP-G) | Bracket shapes, words-and-figures, execution blocks | stdlib | `classify(text)`, `words_figures(text)`, `execution_blocks(paragraphs)` |
+| `authoring/align.py` (WP-H) | Multi-source alignment (AUT-11) | stdlib (difflib) | `align(models) -> CandidateSet` |
+| `authoring/proposal.py` (WP-H) | Proposal table, decisions, Gate 1, plan | lint.naming | `build_candidates`, `record_proposals`, `record_decisions`, `gate1`, `render_markdown` |
+| `authoring/tagger.py` (WP-I) | S4 tag insertion | word.ox | `apply_plan(base, plan, out)` |
+| `authoring/invariant.py` (WP-I) | S4 invariant check | word.ox | `check(base, template, plan) -> InvariantReport` |
+| `authoring/redline.py` (WP-I) | AUT-13 redline and accept | word.ox | `make_redline(base, plan, out)`, `accept(redline, out, plan)` |
+| `authoring/enrich.py` (WP-J) | S5 compile, lint, question table | template, lint | `enrich(ws, overlay_yaml, now=)` |
+| `authoring/prove.py` (WP-J) | S6 round trip and combinations | render, word | `prove(ws, answers, now=)` |
+| `authoring/freeze.py` (WP-J) | S7 Gate 2 | word.scrub, render | `freeze(ws, by=, version=, now=)` |
+| `authoring/packtest.py` (WP-K) | Run a pack's regression tests | render, word.text | `run_pack_tests(pack_dir)` |
+| `upgrade/migrate.py` (WP-K) | v2 `config.yaml` -> overlay (ENG-11) | PyYAML (lazy), template.overlay | `migrate(pack_dir, write=, typed=)` |
+| `upgrade/adopt.py` (WP-K) | Tagged template enters authoring at S5 | lint, authoring.workspace | `adopt(paths, pack_dir, now=)` |
+
+## 3. Shared types
+
+All in `schema/`. Persisted shapes carry a schema string (`coquill.compiled/4`, `coquill.job/1`,
+`coquill.workspace/1`); responses carry `coquill.response/1` in the JSON envelope. `from_jsonable`
+rejects unknown keys, so a new field is a schema change: bump the string and tell the coordinator.
+
+| File | Shapes |
+|---|---|
+| `common.py` | `Severity` (error, warning, note, escalate), `Mode` (interview, author, admin), `FieldType`, `TemplateStatus` (draft, needs_review, ready), `Story`, `SourceLocation` |
+| `lint.py` | `LintCode` (registry entry), `Finding`, `LintReport` |
+| `reader.py` | `TemplateSource`, `PartSource`, `ParagraphFacts` (§4.2) |
+| `compiled.py` | `CompiledTemplate`, `FieldSpec`, `ChoiceSpec`, `Occurrence`, `TreeNode`, `Branch`, `ExprRef`, `RuleSpec`, `ComputedSpec`, `GroupSpec`, `TemplateInfo`, `OverlayInfo` (§4) |
+| `overlay.py` | `Overlay` and parts, `STRUCTURE_KEYS` (§7) |
+| `job.py` | `JobFile`, `JobStatus`, `ValueEntry`, `ValueState`, `ValueSource`, `SourceKind`, `ListItem`, `Event`, `TurnRecord`, `OutputRecord`, `Signoff`, `RuleAck`, `NoticeAck` (§9) |
+| `setinput.py` | `SetBody`, `SetLine`, `ValuePath`, `APPEND`, `LAST` (§10.1) |
+| `response.py` | `Response`, `State`, line/gate/index/ask/card/handoff/progress/review/gap/output/check/error/footer shapes, command payloads (§10) |
+| `authoring.py` | `Workspace`, `StageState`, `SourceRecord`, `ReuseConfirmation`, `CensusReport`, `ParagraphModel`, `Paragraph`, `Signal`, `CandidateSet`, `ProposalTable`, `ProposalRow`, `Decision`, `TagPlan`, `PlanEntry`, `InvariantReport`, `RoundTripReport`, `FreezeRecord`, `StageReport`, `STAGES`, `ROW_CLASSES`, `GATE1_QUESTIONS` (§12) |
+
+## 4. Compiled template and cache
+
+### 4.1 What it holds
+
+`CompiledTemplate` (schema `coquill.compiled/4`): `cache_key`; `template` {file, sha256, size, parts};
+`overlay` (effective status, approval match, review flag, meta); `fields` (name → `FieldSpec`);
+`tree` (control structure in document order); `groups`; `order`; `rules`; `computed`; `naming`;
+`hints`; `findings` (every severity). Each `FieldSpec` records type and where the type came from,
+required, label/ask/help/example, default, format, currency, choices (each with `derived` and the
+locations that test it), `open_choice` (an `else` exists), `when` (reachability expression, None =
+always), `gates` (fields whose `when` reads this one), group, order, multiline, may_stay_pending,
+`enriched`, `occurrences` (kind output/test/iterate/filter_arg, location, enclosing `when`, filters),
+and for lists `loop_var`, `min_items`, `max_items`, `item_fields`. Every location is a
+`SourceLocation` (part, story, paragraph index, structural path, span, excerpt).
+
+### 4.2 Reader contract (what the compiler depends on)
+
+The compiler reads a `schema.reader.TemplateSource`, obtained from `word.reader_for()(path)`:
+
+- One `PartSource` per part: body, every header and footer, footnotes, `docProps/core.xml`
+  (`rendered=True`), and endnotes and comments (`rendered=False`, read only so their tags can be lint
+  errors DOC001/DOC002).
+- `PartSource.text` is the **compile-time text**, in which Jinja's `lineno` of any node equals paragraph
+  index + 1. docxtpl's pre-processing replaces a whole paragraph, row or cell by the bare tag for
+  `{%p`, `{%tr`, `{%tc` (checked on probes d2/d3: 7 and 5 `<w:p` starts become 3), so markers go in
+  **before** patching: insert `<!--cqp:N-->` before every `<w:p[ >]` (not `w:pPr`/`w:proofErr`) and
+  before every `<w:tr[ >]`/`<w:tc[ >]` (N = its first paragraph), run `patch_xml`, delete all newlines,
+  then replace each surviving marker by enough `\n` to reach line N+1. Paragraphs are counted in document
+  order over all `w:p` in the part, including nested tables and both copies of text-box content. The
+  block kind of a tag (`p`, `tr`, `tc`, `r`, inline) is lost by patching, so `TreeNode.block` is read
+  from `ParagraphFacts.raw_text` of the node's paragraph (k-th block tag ↔ k-th `{%… ` in the raw
+  text). This text is for analysis only; rendering always goes through `adapter.render` on the package.
+- `PartSource.paragraphs` is a `ParagraphFacts` per paragraph, gathered from the DOM **before**
+  patching (so anchors that the tag join deletes are still visible): cell membership and its paragraph
+  count, table row count, `sectPr`, numbering, text box, field results and field instructions,
+  content controls and data binding, hidden spans, bookmark/comment/footnote-reference anchors with
+  character positions, raw text.
+- Package-level facts: tracked-change element kinds, comments present, external `attachedTemplate`.
+
+Under ENG-16 (only if product check 1 fails) a stdlib reader produces the same shape from `zipfile` +
+`ElementTree` and a clean-room re-implementation of the pre-processing; its equivalence test compares
+the Jinja AST of each `PartSource.text` and the `ParagraphFacts` with the docxtpl reader's on the probe
+corpus. The DOC lint therefore needs no lxml of its own. Authoring (S1, S4–S7) and rendering still need
+lxml and docxtpl; under ENG-16 they report `DependencyMissing`.
+
+### 4.3 Derivation (ENG-1)
+
+Walk each rendered part's AST in order. Precedence for every attribute: overlay > template > name > default.
+
+| Template usage | Derived |
+|---|---|
+| `for item in xs` | `xs` is `list`; `item.attr` uses are item fields; `loop.index/first/last/length/revindex` are built-ins, never fields |
+| A `for` inside a `for` | TPL011 error (nested loops are out of 4.0) |
+| Only in tests as a bare truth value (`if x`, `not x`, `x and y`) and never printed | `boolean` |
+| `x == 'lit'`, `x != 'lit'`, `x in ['a','b']` with string literals | `choice`; literals become `derived` choices; an `else`/`!=` branch sets `open_choice` |
+| Compared with a number literal or ordered comparison with a number | `number` |
+| Filtered by `date`/`iso` | `date`; by `money` | `money`; by `in_words` | `number` |
+| Ordered comparison between two fields | both must share a type; date if either is date-typed by name/overlay |
+| Printed only | `text`; name suffix rules (`_date` date, `_amount`/`_value` money, `_email` email) and `is_/has_/include_` prefix (boolean, only if never printed) apply when nothing above did |
+| Used two incompatible ways (iterated and printed, compared to a string and to a number) | TPL012 error |
+
+- **Reachability.** Each occurrence's `when` is the conjunction of the `effective` conditions of the
+  branches enclosing it (an `elif` branch's effective condition is `not t1 and t2`; `else` is
+  `not t1 and not t2`). A field's `when` is the OR over its occurrences; any unconditional occurrence
+  makes it None. Inside a loop, conditions on `item.*` stay in the item field's `when` and are
+  evaluated per item; a condition on a top-level field enclosing the loop goes onto the list field.
+- **Required.** Every field is required when reachable, unless the overlay says `required: false`, or
+  it is boolean with a default.
+- **Choices.** Overlay may add keys (`derived=False`) and labels. A template test against a value
+  missing from the overlay's declared choices is TPL013 (error); a declared choice no branch tests is
+  TPL014 (note). A choice field accepts only declared keys (derived plus overlay); free values are never
+  accepted. When `open_choice` is set (an `else` or `!=` branch exists) and no overlay key reaches it,
+  the compiler adds the key `other` (label "Something else", `derived=True`), so the `else` branch is
+  always selectable (report 10 §A2.4).
+- **Labels and asks.** Label = overlay `label` else the name with underscores as spaces, first letter
+  capitalised (`counterparty_name` → `Counterparty name`). Ask = overlay `ask` else
+  `What is the {label lower-case}?`; booleans `{Label}?`; lists `Add a {label}?`.
+- **Order and groups.** Overlay groups give order and titles. Otherwise one group per nearest preceding
+  heading paragraph (style `Heading*` or `Title`) in the body; fields in first-occurrence order (body,
+  then headers, footers, footnotes, docProps). Fields not named in any overlay group go after the
+  groups, in document order.
+- **Structure lint.** `word.structure.lint_structure(source, tree)` maps tree nodes to paragraph ranges
+  by `lineno` and emits DOC findings (§6.3).
+
+### 4.4 Cache (ENG-8, D13)
+
+`cache_key = sha256("\0".join([COMPILED_SCHEMA, ENGINE_VERSION, template_sha256, overlay_sha256 or "-"]))`.
+Locations, first writable wins: `<pack>/.coquill/compiled.json`; the job folder
+(`output/<job>/compiled.json`) when a job is in context; `<root>/.coquill/cache/<key>.json`. A cached file
+is used only when its `cache_key` field equals the computed key. mtime is never consulted. Compiling
+with errors (`allow_errors=True`, used by lint) is never cached.
+
+### 4.5 Choosing the template file (ENG-9, D9)
+
+Pack root only (not subfolders); ignore names starting with `~$` or `.`; suffix compared
+case-insensitively. Exactly one `.docx` → chosen. None, and a `.md`/`.html`/`.htm` containing `{{` or
+`{%` → PCK003 ("v4 reads Word only"); none otherwise → PCK001. Several `.docx` → PCK002 listing them,
+sorted. A `.doc`/`.docm`/`.dotx`/`.rtf`/`.odt` that would otherwise be the template → PCK006. A
+`config.yaml` without `coquill.yaml` → PCK004; a v3 `manifest.yaml` → PCK005. `doctor` and `lint` both
+report these.
+
+## 5. Expression model (shared by gates, rules and the renderer)
+
+The aim (§5.2 of the PRD): "which branch applies" cannot disagree with what renders. The design makes
+that true by construction: **there is no second interpreter**. Gate evaluation, rule checks and
+computed values run through the same sandboxed Jinja environment as the renderer, over the same
+context object.
+
+### 5.1 The language
+
+Allowed in template tests and overlay rules: field names; `loopvar.attr` inside a loop; `loop.index`,
+`loop.first`, `loop.last`; string, integer, decimal, `true`/`false`, `none` literals; list literals of
+those (only right of `in`); `==`, `!=`, `<`, `<=`, `>`, `>=`; `in [...]`; `and`, `or`, `not`;
+parentheses; filters from the fixed set (§8.5). Overlay `computed` additionally allows `+ - * /`.
+Anything else (calls, subscripts, `~`, conditional expressions, attribute of a non-loop name, tests
+`is ...`) is rejected with a TPL code (TPL005/TPL009/TPL015/TPL016/TPL020).
+
+`expr.model.Expr` is the analysis AST (names, reachability algebra, plain-words `describe` for
+`explain`). `to_source` prints canonical Jinja: single-quoted strings, single spaces around operators,
+parentheses around every `and`/`or` operand that is itself `and`/`or`/`not`. `parse(to_source(e)) == e`.
+`ExprRef(src, names)` is what the compiled template stores.
+
+### 5.2 One context, canonical inside, display outside
+
+`render.context.build_context(job, compiled, mode, mark)` builds the only context. Each value is a
+wrapper from `values.display`:
+
+| Type | In the context | Compares / tests on | Prints (`str`) |
+|---|---|---|---|
+| text, text_block, email | `str` | itself | itself (autoescaped) |
+| number | `NumberValue` (Decimal) | Decimal | field `format`, else plain with thousands separators |
+| money | `MoneyValue` ((Decimal, currency)) | amount; comparing different currencies raises | `format`, else `money('code')` style |
+| date | `DateValue` (date) | date; also equal to its ISO string | `format`, else `d MMMM yyyy` |
+| boolean | `BoolValue` | `__bool__` | `Yes` / `No` |
+| choice | `ChoiceValue` | key (`== 'siac'`, `in [...]`) | key, or label when the field's `display: label` |
+| list | `list` of `dict` (attr → wrapper) | length / truthiness | never printed directly |
+| draft placeholder | `PendingValue` | raises `PendingGate` on any test | `[PENDING: <label>]` |
+
+`finalize` (the environment hook) prints wrappers in display form, so `{{ effective_date }}` prints
+"5 December 2026" while `{% if effective_date > signature_date %}` compares dates. Filters unwrap to the
+canonical value first. Wrappers never define `__html__`, so autoescape applies to the display string
+(D4). A `None` reaching `finalize` is a bug and raises; output is never blank (D5).
+
+Modes: `final` puts every reachable value in the context and leaves unreachable fields **absent**, so
+StrictUndefined proves no closed branch printed them. `draft` puts `PendingValue` for pending or missing
+reachable values. `gate` (interview time) leaves unanswered names absent. `mark=True` (review copy)
+makes wrappers print their display between U+E000 and U+E001.
+
+### 5.3 Evaluation
+
+`expr.evaluate.truth(expr, context, answered)` returns `TRUE`/`FALSE`/`UNKNOWN`:
+
+1. If any name in `expr.names` (resolved per item for `item.*`) is not in `answered`, return `UNKNOWN`.
+   A SKIPPED optional value counts as answered and is falsy. **A field with an author default and no
+   entry counts as answered with its default from the start** (`render.context.answered` and
+   `build_context` both apply it), so a defaulted gate opens or closes its branch immediately and never
+   flips at review.
+2. Otherwise compile `expr.src` with `make_environment().compile_expression` (cache compiled callables
+   per `src`) and call it with the context. Python truthiness of the result decides.
+
+Field visibility: `TRUE` → reachable (index lists it; required if required); `FALSE` → closed (value
+kept in the job, excluded from the document; the response says `closed:`); `UNKNOWN` → "hidden until
+gate" (the `hidden:` line names the gate expression). Rules use the same function; a rule whose
+`when` is not `TRUE` or whose `check` is `UNKNOWN` is not evaluated yet. Computed values are evaluated
+in declaration order after fields; a computed value reading a pending value is itself pending.
+
+The renderer evaluates the same `src` strings inside the template, with the same environment and the
+same context, so the interview's branch and the document's branch are the same computation.
+
+## 6. Lint
+
+### 6.1 Finding shape
+
+`Finding(code, severity, message, location, fix, subject, data)`. `code` is a registry key; `severity`
+is the registry's, except `RUL001`, whose severity is the overlay rule's. Build findings only with
+`lint.registry.make(code, location=..., subject=..., **data)`; `message` and `fix` are formatted from
+`data`. Builders may not invent codes; ask the coordinator.
+
+Severities: **error** stops compilation (lint exit 9; `start` refuses), **warning** is shown to the
+author and written into the job record when it affects a job, **note** is informational, **escalate**
+(overlay rules only) needs a recorded `!ack <rule_id>` with the user's words before `finish` renders.
+
+### 6.2 Registry
+
+`lint/registry.py` holds 90 codes. Families and what they cover:
+
+| Family | Stage | Covers |
+|---|---|---|
+| PCK001–006 | pack | ENG-9 (file choice, v3 Markdown/HTML refusal, legacy config, old formats) |
+| TPL001–022 | compile | ENG-1, ENG-2 (syntax, `set`, macros, include/import, unknown functions and filters, `items()` loops, for-else, arithmetic, nesting > 3, nested loops, type conflicts, test outside declared choices (error), declared choice never tested (note), unsupported expressions, `loop.*` outside a loop, sandbox refusals, shadowing, unsupported tests, blank-line residue, hidden tags in comments) |
+| DOC001–021 | structure | ENG-15 (endnotes, comments, tracked changes, unsupported objects), ENG-17 lint side (look-alikes incl. full-width braces, anchors in split tags, `{%p%}` emptying a cell, `{%tr%}` wrapping every row, conditional `sectPr`, anchors in loops, REF into optional text, typed cross-references, tags in field results, text boxes, data-bound controls, hidden text, DATE fields, update-fields note), ENG-18 (external attached template, metadata to review) |
+| OVL001–013 | overlay | ENG-7 (schema, drift W/E per §7.3, structure restated, bad expressions, unknown names, computed collisions, bad defaults, locale, schema version, ready without approval) |
+| NAM001–005 | naming | AUT-14 (positional party names, near-duplicates, style, boolean prefix, party attributes) |
+| OUT001–010 | render | ENG-4 (leftover tags, blank residue, scaffolding residue), ENG-17 check side (empty cell, rowless table, duplicate ids, orphan markers, lost section break, text-box copies), ENG-18 (metadata left) |
+| RUL001–002 | rule | ENG-2 escalate, ENG-4 rules |
+| SRC001–011 | source | AUT-3 census, AUT-11 different form, AUT-1 instructions treated as data |
+
+The template-language reference (DOC-1) is generated from `REGISTRY` (title, message, fix, doc,
+requirements); keep the English user-facing.
+
+### 6.3 Structure lint needs DOM facts, not lxml
+
+DOC findings come from `ParagraphFacts` (§4.2) plus the tree's paragraph ranges, so they work with
+either reader. Examples: DOC007 = a `{%p if %}` range covering every paragraph of a cell
+(`cell_paragraphs`); DOC008 = a `{%tr %}` range covering `row_count` rows; DOC009 = `has_sectpr` inside
+a condition range; DOC010 = anchors inside a loop range; DOC011 = a REF/PAGEREF/NOTEREF `fields` entry
+whose target bookmark's paragraph is inside a condition or loop; DOC006 = an anchor `pos` inside a tag
+span in `raw_text`; DOC005 = regex over `raw_text` for `｛｛`, `{ {`, `{{ … }` unbalanced, `{%…%` unclosed.
+
+## 7. Overlay `coquill.yaml` (schema 3)
+
+### 7.1 Keys
+
+```yaml
+coquill: 3                         # required; other values -> OVL012
+meta:
+  display_name: Consulting Agreement
+  description: "..."
+  aliases: [consultancy, contractor agreement]
+  category: legal                  # legal | general
+  locale: en-SG                    # 4.0 parses en-SG only (OVL011 otherwise)
+  timezone: Asia/Singapore         # for "today"; default by locale
+  version: 1.0.0
+  status: ready                    # draft | needs_review | ready
+  approved: {by: "H. Ang", on: 2026-12-10, template_sha256: "9f2c…"}
+  provenance: {source: "firm form", licence: null, attribution: null, share_scope: firm}
+naming: "consulting_{{ client_name|slug }}_{{ effective_date|iso }}"
+review: required                   # required | none (default none; authoring sets required)
+fields:
+  payment_method:
+    label: Payment method
+    ask: "How will the consultant be paid?"
+    help: "Adds bank details at clause 4.1"
+    choices:
+      bank_transfer: {label: Bank transfer, help: "Adds bank details at clause 4.1"}
+      cheque: {label: Cheque}
+    default: bank_transfer
+    display: label                 # choice fields: print the label
+  effective_date: {type: date, format: "d MMMM yyyy", default: today}
+  fee: {type: money, currency: SGD}
+  notes: {type: text_block, required: false, may_stay_pending: true}
+  milestones:
+    label: Milestone
+    min_items: 1
+    max_items: 20
+    fields:
+      due_date: {type: date, format: "d MMMM yyyy"}
+groups:
+  - {id: parties, title: Parties, fields: [client_name, consultant_name]}
+rules:
+  - id: sign_after_start
+    check: consultant_signature_date >= effective_date
+    when: null
+    message: "The consultant cannot sign before the agreement takes effect."
+    severity: error                # error | warning | escalate
+    fields: [consultant_signature_date, effective_date]
+computed:
+  milestone_count: "milestones|length"
+  total_fee: {expr: "fee * 1.09", type: money}
+hints:
+  - {field: client_name, note: "Use the name on the ACRA record."}
+scrub:
+  keep: [custom:MatterType]
+  remove: []
+```
+
+Field keys: `label, ask, help, example, type, required, default, format, currency, display, multiline,
+may_stay_pending, choices, min_items, max_items, fields`. Any key in `STRUCTURE_KEYS` (`when`,
+`condition`, `conditional`, `visible_if`, `gate`, `depends_on`, `loop`, `variables`), at any level, is
+OVL006: the overlay never restates structure. Unknown keys are OVL001. `computed` values may be a
+plain string (the expression) or a mapping.
+
+### 7.2 Merge
+
+Overlay wins for wording, type (when compatible, §7.3), required, default, format, currency, display,
+choices (labels; extra keys), list limits, item fields, order and groups, rules, computed, naming,
+review, meta. The overlay cannot add a field the template does not use (OVL003, ignored), and cannot
+change reachability.
+
+Type compatibility: overlay may narrow `text` to `text_block`, `email`, `date`, `number`, `money` or
+`choice`; may set `number` ↔ `money`; must agree with `boolean`, `list` and template-derived `choice`
+(a choice field may not become `text`). Anything else is OVL004.
+
+### 7.3 Drift (§5.3 of the PRD)
+
+| Situation | Behaviour | Code |
+|---|---|---|
+| Template gains a variable the overlay does not mention | Still asked, with derived label/ask/type | OVL002 warning |
+| Overlay names a field the template no longer uses | Ignored | OVL003 warning |
+| Type conflict | Compilation error; `start` refuses (DriftConflict, exit 9) | OVL004 error |
+| Template edited after approval (`approved.template_sha256` ≠ template hash) | Effective status `needs_review`; generation proceeds; the warning is written into the job's `warnings` and the record | OVL005 warning |
+| `status: ready` with no `approved` | Treated as `draft` | OVL013 warning |
+
+`find` and `start` warn on any effective status other than `ready` (GEN-5).
+
+## 8. Typed values and filters
+
+### 8.1 Type set and canonical forms
+
+| Type | Canonical (job file JSON) | Python in context |
+|---|---|---|
+| `text` | string, one line, NFC, trimmed | `str` |
+| `text_block` | string with `\n` line breaks, NFC, lines right-trimmed, outer blank lines removed | `str` |
+| `number` | string decimal, e.g. `"48000"`, `"12.5"` (never a JSON float) | `NumberValue` |
+| `money` | `{"amount": "48000.00", "currency": "SGD"}` (2 decimal places) | `MoneyValue` |
+| `date` | `"YYYY-MM-DD"` | `DateValue` |
+| `boolean` | `true` / `false` | `BoolValue` |
+| `choice` | the key, e.g. `"bank_transfer"` | `ChoiceValue` |
+| `email` | string, domain lower-cased | `str` |
+| `list` | items in `JobFile.lists[name]`, each with a stable `uid` | `list[dict]` |
+
+`entered` keeps the text exactly as received (before normalisation). Display uses the field's
+`format`; the table shows display and, when it differs, nothing else (the entered text is in the
+record).
+
+### 8.2 Parsing (ENG-6), en-SG
+
+| Input | Field | Result |
+|---|---|---|
+| `2026-12-05` | date | ok |
+| `5 December 2026`, `5 Dec 2026`, `December 5, 2026` | date | ok |
+| `5/12/2026`, `05.12.2026`, `5-12-2026` | date | 2026-12-05, **confirm** ("read as 5 December 2026, day/month") when both parts ≤ 12 and differ; ok when unambiguous (`25/12/2026`) |
+| `5/12`, `5 Dec` | date | current year (in the pack's timezone), **confirm** ("year assumed") |
+| `today` | date | today in the pack's timezone, ok; the echo and table show the concrete date |
+| `next Friday`, `tomorrow`, `end of month` | date | **rejected**: "relative date: give the date (the interviewer may propose one with !from suggested)" |
+| `SGD 48,000`, `S$48,000.50`, `48,000 SGD` | money | ok |
+| `48000` | money | currency from field/meta; none known → **confirm** ("currency assumed SGD") |
+| `$48,000` | money | **confirm** ("which dollar? assumed SGD") |
+| `1.000,50`, `1,00,000` | money/number | **confirm** with the en-SG reading |
+| `yes/no/y/n/true/false/1/0` | boolean | ok; anything else rejected. **Text fields never coerce** (D6) |
+| key or label, case- and space-insensitive | choice | ok; otherwise rejected with the keys as suggestions |
+| `a@b`, `A@Example.COM` | email | needs exactly one `@` and a dot in the domain; domain lower-cased |
+
+A value whose normalisation flagged `encoding_suspect` (a `?` between letters with no other non-ASCII
+in a stdin body) is **confirm** with "possible encoding loss: re-send via --in".
+
+### 8.3 Locale
+
+4.0 implements exactly one locale set: `en-SG` (day/month, `,` thousands, `.` decimal), plus ISO dates
+everywhere. `meta.locale` with any other value gives OVL011 and en-SG parsing; every ambiguous form is
+flagged for confirmation anyway, so nothing is guessed silently. Timezone: `meta.timezone`, else
+`Asia/Singapore`; if `zoneinfo` has no data on the host, a fixed UTC+8 offset.
+
+### 8.4 Control characters (ENG-3; report 13 item 2)
+
+`values.normalise.normalise(text, type)` runs on every value before parsing. All types: NFC; strip BOM;
+NUL or U+FFFD → the line is rejected ("encoding loss: re-send via --in"); U+E000/U+E001 removed. Single
+line types: CR, LF, VT (`\x0b`), TAB → one space; every other C0/C1 control removed; trimmed. `text_block`:
+CRLF/CR/VT → `\n`; TAB kept; other controls (BEL `\a`, FF `\f`, …) removed. No other control character
+reaches the renderer. Each character of report 13's table has a regression test.
+
+### 8.5 Filters (ENG-10)
+
+The environment holds exactly: `date(fmt)`, `iso`, `money(style)`, `in_words(style)`, `ordinal(style)`,
+`plural(singular, plural)`, `join(sep, last, attribute)`, `length`, `slug`, `upper`, `lower`, `title`,
+`capitalize`, `trim`. Anything else is TPL006. Date formats are an LDML subset (`d dd M MM MMM MMMM yy
+yyyy EEEE`, quoted literals). Signatures and examples are in `values/filters.py`.
+
+Computed values (overlay `computed`) are the only place arithmetic is allowed; they are evaluated with
+the same environment over canonical-unwrapped inputs, typed by `type` when given, and printable in the
+template by name. A computed name colliding with a field is OVL009.
+
+## 9. The job file
+
+### 9.1 Location and identity
+
+- Path: `output/<job_id>/<job_id>.job.json` under the project root. The job folder also holds outputs,
+  `record.md`/`record.json`, `inbox/` (for `--in` files), and possibly `compiled.json` (cache fallback).
+- `job_id` = `<slug>_<YYYY-MM-DD>_<NN>`: `paths.pack_slug(pack folder name)` (lower-case; runs of other
+  characters become `_`, so `Bonterms_Mutual_NDA` → `bonterms_mutual_nda`), the local date in the pack's timezone, `NN`
+  the next free number for that prefix in `output/` (two digits minimum). Regex `paths.JOB_ID_RE`.
+- `job_uid`: 32 random hex characters. `terminator` = `COQUILL_END_` + first 4 characters of base32 of
+  the uid bytes (e.g. `COQUILL_END_7Q3F`).
+- Authoring workspaces are `author/<pack>` with the pack folder name as is (`paths.WORKSPACE_ID_RE`). Interview commands given a workspace id, and authoring
+  commands given a job id, raise `ModeError` (exit 7) naming the right command family.
+
+### 9.2 Contents
+
+`JobFile` (schema `coquill.job/1`): identity (`job_id`, `job_uid`, `terminator`, `version`), pack
+identity (`pack`, `template_sha256`, `overlay_sha256`, `compiled_cache_key`, effective
+`template_status`, `review_required`), `engine_version`, timestamps, `status`, `unattended`,
+`start_fingerprint`, `from_job`, `scalars` (name → `ValueEntry`), `lists` (name → `ListItem[]`),
+`acks`, `turns`, `events`, `outputs`, `signoff`, `notice`, `warnings`.
+
+`ValueEntry`: `value` (canonical, None when pending/skipped), `entered` (as received), `source`
+(`ValueSource(kind, ref, quote)`), `state` (`set`, `needs_confirm`, `pending`, `skipped`), `reason`,
+`turn`, `seq`. Pending and skipped are ordinary entries with those states; "missing" is the absence of
+an entry.
+
+### 9.3 Sources and how the table names them
+
+| `SourceKind` | Set by | State on arrival | Table "Source" |
+|---|---|---|---|
+| `user` | `!from user` (default) | set (gates/choices need `!quote`) | you |
+| `file` (ref = file name) | `!from file:<name>` | set | from <name> |
+| `default` | engine, when the author's default is accepted | set | default |
+| `suggested` | `!from suggested` | needs_confirm | suggested by Claude, confirm |
+| `job` (ref = job id) | `start --from-job` | needs_confirm | from job <id>, confirm |
+| `tool` (ref = tool name; GEN-17) | `!from tool:<name>` | needs_confirm | supplied by <name>, confirm |
+| `answers` (ref = file[:row]) | `fill`, `batch` | set | answers file |
+| `party` | reserved (GEN-12, Later) | — | — |
+
+Defaults: a reachable field with an author default and no entry is answered by its default from the
+start (in `answered()`, in the context, and in the index as filled); when the job first reaches review,
+each such default is written as a `default` entry (event `value_set`, source default) so the record
+shows it. Nothing about reachability changes at that moment. A relative default (`today`) is resolved and shown as the concrete date (report 12 A7).
+
+GEN-15: setting a gate field (non-empty `gates`) or any choice from `user` requires a `!quote` line for
+that path (the user's own words); without it the line is rejected ("this answer opens or closes
+clauses: include the user's words with !quote"). `!from suggested` on a gate or choice is rejected unless
+the field has an author default. Suggested and other needs-confirm values block `finish` (GEN-4) until
+`!confirm <path>` or a re-send from `user`.
+
+### 9.4 Events
+
+Append-only; `seq` increases by one; `at` is UTC ISO with `Z`. Kinds (`job.events.EVENT_KINDS`):
+`job_created`, `imported_from_job`, `notice_ack`, `turn` (one per set: n, body sha, transport),
+`value_set`, `value_changed`, `value_cleared`, `value_confirmed`, `pending`, `skipped`,
+`line_rejected`, `item_added`, `item_removed`, `gate_opened`, `gate_closed`, `invalidated`,
+`rule_ack`, `undo`, `cancel`, `reopen`, `status_warning`, `render`, `render_failed`, `signoff`,
+`resumed`. Value events carry the full new `ValueEntry` (path, value, entered, source, state, reason)
+so that the state can be rebuilt from the log alone (`job.apply` uses this for `undo`). `save` refuses
+to write a job whose event list does not extend the on-disk list.
+
+### 9.5 Idempotency, undo, start replay (ENG-19)
+
+- Every `set` body starts with `!turn <n>` (n ≥ 1; the model counts user messages). `turns[str(n)]`
+  records the body hash, the event range and the response as first returned.
+  - Same `n`, same body hash → no change; the stored response is re-emitted with `replayed: true` and
+    its original exit code.
+  - Same `n`, different body → `TurnConflict` (exit 5), message names the next free turn.
+  - `n` need not be consecutive; the footer always says `next: !turn <max+1>`.
+- `[+]` creates an item whose uid is `sha256(job_uid, n, lineno)[:8]`, so a replay or rebuild yields the
+  same uid; a retried turn is a replay, so `[+]` never appends twice.
+- `undo <job>` marks the latest non-undone turn `undone`, rebuilds values by replaying every value event
+  except undone turns', and appends an `undo` event. The undone turn number stays used.
+- `start` without `!turn` is turn 1. `start_fingerprint` = sha256 of (template sha, body sha,
+  from_job). A `start` whose fingerprint matches a collecting job with no turn after its start turn
+  returns that job (`replayed: true`) instead of creating another. Without a connected folder a
+  duplicate is harmless and not deduplicated across sessions.
+
+### 9.6 Notice (GEN-9, GEN-16)
+
+The first `start` in a project with no acknowledgement carries `notice:` (answers pass through Claude;
+job files and outputs hold client information; scope wording by role). `notice --role <role>` records
+`NoticeAck(role, at, notice_version)` in `<root>/.coquill/notice.json` and the next jobs copy it into
+`JobFile.notice`. In a scratch folder the acknowledgement travels inside the job file.
+
+### 9.7 Finish pipeline
+
+`finish <job>`: load (locked) → recompile check (template hash vs job; a changed template at
+`needs_review` adds `OVL005` to `warnings`) → `render.checks.completeness` (gaps → exit 3, state stays
+collecting/review) → `evaluate_rules` (error rules and unacked escalations → exit 3) → `build_context`
+(`final` or `draft`) → `adapter.render` (sandboxed env, autoescape, StrictUndefined, footnotes once) →
+`word.scrub` → `word.structure.check_output` (+ leftover/residue/scaffolding) → `word.text.docx_to_text`
+(`<stem>.txt`) → review copy if asked (`<stem>.review.docx`) → `word.pdf.convert` (soft) →
+`render.record.write_record` → status `done` → save. Files are written under `.partial` names and
+renamed at the end, so a failure leaves no output. A failed render keeps every answer (decision 6).
+
+Naming: overlay `naming` rendered with the shared environment, else the job id; `_v<n>` for version > 1;
+`_DRAFT` appended when the pack requires review and is not yet signed off, and for `--draft` renders with
+`[PENDING: …]` markers (those never finish the job and can never be signed off). `signoff` renames
+`<stem>_DRAFT.*` to `<stem>.*` and records `Signoff(by, at, output_sha256, output_path)`.
+
+`reopen` (done → collecting) increments `version`; earlier outputs are never touched. `cancel` sets
+`cancelled` (terminal; only `purge` and `status` act on it) and writes the record.
+
+### 9.8 Atomic write and lock
+
+`util.atomic_write`: temp file in the same directory, write, flush, fsync, `os.replace`, fsync the
+directory where supported. `util.FileLock`: `<job file>.lock` created with `O_CREAT|O_EXCL` holding pid,
+host, time, command; a lock older than 10 minutes whose pid is not alive on this host is broken (event
+`resumed` notes it); otherwise `LockedError` ("job open elsewhere", exit 8). Every mutating command
+holds the lock for the whole call and writes the job file once.
+
+### 9.9 No folder (GEN-14)
+
+Same code path. `paths.discover` marks the root `scratch` when it has no `templates/` and no existing
+`output/`. In scratch mode responses at `review`, `done` and `cancelled` (and `status <job>`) carry
+`deliver: <path to the job file>`: the interviewer hands that file to the user. `resume <file>` imports
+an attached job file into `output/<job_id>/` (refusing to replace a job whose log is longer) and prints
+the resume card. Templates come from an upload or project knowledge: `start <path>` accepts a pack path.
+
+## 10. Protocol
+
+### 10.1 The `set` input grammar
+
+Transports (identical grammar):
+
+- **Here-document** (POSIX shells): `… set <job> <<'COQUILL_END_7Q3F'` … `COQUILL_END_7Q3F`. Quoted
+  terminator, so `&`, `$`, quotes and backslashes arrive intact. Use the job's own terminator (start
+  uses `COQUILL_END`).
+- **File**: `set <job> --in <path>`. Required under PowerShell, for bodies over 8,000 characters, and
+  after an encoding refusal. Put the file in `output/<job>/inbox/`; the engine deletes it there after a
+  successful parse, and never deletes files elsewhere.
+
+Decoding: read bytes (`sys.stdin.buffer` or the file); strip a UTF-8 BOM; strict UTF-8 (failure →
+`EncodingRefused`, exit 5, nothing applied); CRLF and CR → LF; NUL or U+FFFD anywhere → `EncodingRefused`;
+more than 2,000,000 bytes → `BodyTooLarge`.
+
+Grammar (one logical line per item; `name` = any ASCII Jinja identifier `[A-Za-z_][A-Za-z0-9_]*`;
+style is NAM003's business, not the grammar's):
+
+```
+body       = [ "!turn" SP n LF ] *line "!end" *(LF)          ; set: !turn required (GrammarError)
+line       = blank / directive / assign
+assign     = path ":" SP text LF                             ; text = everything after ": ", literal
+           / path ":" SP "|" LF 1*( "  " text LF / LF )      ; block: lines indented 2 spaces; ends at
+                                                             ;   the first non-empty line not indented
+path       = name / name "[" ( "+" / "-1" / n ) "]" "." name ; items are 1-based
+directive  = "!from" SP source                               ; applies to following lines
+           / "!quote" SP path ":" SP text                    ; the user's words for that path (gates)
+           / "!pending" SP path [ ":" SP reason ]            ; "I don't know yet"
+           / "!skip" SP path                                 ; optional field: "not given"
+           / "!unset" SP path
+           / "!confirm" SP path                              ; promote needs_confirm to set
+           / "!remove" SP name "[" n "]"
+           / "!ack" SP rule-id [ ":" SP text ]               ; escalate rule, with the user's words
+           / "!asked" SP name *( "," name )                  ; optional: what was asked (record only)
+source     = "user" / "suggested" / "default" / "file:" text / "tool:" name / "job:" job-id
+```
+
+- `!end` must be the last non-blank line. A non-empty body without it is `TruncatedInput` (exit 5,
+  nothing applied): this is how a here-document cut short by a stray terminator line is detected. Any
+  non-blank line after `!end` is `GrammarError`. A line equal to `COQUILL_END…` inside the body is
+  `GrammarError` (a broken here-document).
+- An empty body (zero logical lines, `!end` optional) is legal for `start` only.
+- Lines are applied in order, each on its own. Per-line problems (no `:`, unknown directive, unknown
+  field, wrong mode, parse rejection, hidden field, gate without quote) reject that line only and are
+  reported `rejected: line <n> <path>: <reason>; did you mean <a>, <b>?`. A dependant set before its
+  gate in the same body is retried once after the other lines.
+- Lines starting with `#` are data, not comments. Leading/trailing spaces in `text` are kept until
+  type normalisation.
+- Correction = set the field again (response `changed:` and consequences). "I don't know yet" =
+  `!pending`. Very long values: a block (`|`) via `--in`; up to 200,000 characters per value.
+- `[+]` adds an item; `[-1]` is the last item, including one added earlier in the same body; an index
+  beyond the list is rejected; `!remove list[n]` removes item n (uids of others unchanged).
+
+Example:
+
+```
+python3 "${CLAUDE_SKILL_DIR}/scripts/coquill.py" set nda_2026-11-29_01 <<'COQUILL_END_7Q3F'
+!turn 4
+!from user
+counterparty_name: Baker & Finch Energy LLP
+!quote governing_law: let's go with Singapore law
+governing_law: singapore
+purpose: |
+  Evaluating a joint venture for
+  solar inverters in Southeast Asia
+milestones[+].title: Site survey
+milestones[-1].due_date: 5/12
+!pending term_of_nda: client to confirm
+!from file:Baker_Finch_letter.pdf
+counterparty_address: 1 Raffles Place, #20-01, Singapore 048616
+!end
+COQUILL_END_7Q3F
+```
+
+### 10.2 Text responses
+
+Line 1 is always `state: <state>  mode: <mode>` followed by `  job: <id>` or `  workspace: <id>` when
+there is one. States (closed set, `schema.response.State`): `collecting`, `review`, `done`, `cancelled`
+(job); `authoring` (author mode); `info` (jobless commands: find, status list, doctor, lint, purge,
+migrate, notice, test); `error` (any failure). Then labelled lines in this fixed order, each omitted
+when empty:
+
+| Key | Content |
+|---|---|
+| `replayed:` | `turn 4 (no changes applied)` |
+| `notice:` | first-run notice text |
+| `accepted:` | `name; name=display (from "entered"); milestones[1].title` (display only when it differs from entered) |
+| `confirm:` | one line per value: `path "entered" -> display: reason. Ask the user.` |
+| `rejected:` | one line per input line: `line <n> <path>: <reason>[; did you mean a, b?]` (first 10, then `rejected: +N more`) |
+| `changed:` | `path old -> new` |
+| `opened:` / `closed:` / `invalidated:` | `f1*, f2 (because seat = icc)`; closed values are kept, excluded |
+| `fields (* required, = filled, ? pending, ~ confirm, - skipped):` | the index, `name[:type][mark]` joined by ` | `; lists `name:list[2]` |
+| `hidden:` | `name (when <expr>)`, comma separated |
+| `ask:` | up to 3: `"<question>" (field, type[, optional][, default <display>][, help: <help>])` |
+| `card:` | compact JSON `{"kind","field","question","header","options":[{"label","value","description"}],"multi"}` |
+| `handoff:` | `pdf: <reason>; offer the host's PDF skill on <path>` |
+| `rules:` | failed warning/escalate rules `rule_id: message` |
+| `progress:` | `<filled>/<total> required[, <p> pending][, <c> to confirm]` |
+| `review (relay as given) page i/n:` | then a Markdown table `| Field | Value | Source |` |
+| `gaps:` | finish: `field: reason` |
+| `outputs:` | `kind path[ (draft)]` per line |
+| `checks:` | `name ok|warn|fail[: detail]` |
+| `warning:` / `note:` | one finding per line: `CODE location: message` |
+| `error:` / `hint:` | `CODE: message`; one-line advice |
+| `deliver:` | scratch folder: the job file to hand to the user |
+| `next:` | `!turn 5 · end the body with !end · terminator COQUILL_END_7Q3F` |
+
+Collecting (after a `set`):
+
+```
+state: collecting  mode: interview  job: nda_2026-11-29_01
+accepted: counterparty_name; governing_law=Singapore; purpose; milestones[1].title
+confirm: milestones[1].due_date "5/12" -> 5 December 2026: year assumed, read as day/month. Ask the user.
+rejected: line 9 counterparty_adress: unknown field; did you mean counterparty_address?
+opened: seat_city* (because governing_law = singapore)
+fields (* required, = filled, ? pending, ~ confirm, - skipped): purpose=* | effective_date:date* | term_of_nda? | governing_law:choice=* | seat_city* | counterparty_name=* | milestones:list[1]~
+hidden: ea_days (when seat == 'icc' and emergency_arbitrator)
+ask: "When does it take effect?" (effective_date, date, default 29 November 2026)
+ask: "Which city is the seat of arbitration?" (seat_city, text)
+card: {"kind":"add_another","field":"milestones","question":"Add another milestone?","header":"Milestones","options":[{"label":"Add another","value":"yes"},{"label":"That's all","value":"no"}],"multi":false}
+progress: 4/7 required, 1 pending, 1 to confirm
+next: !turn 5 · end the body with !end · terminator COQUILL_END_7Q3F
+```
+
+Review:
+
+```
+state: review  mode: interview  job: nda_2026-11-29_01
+accepted: term_of_nda=2 years
+review (relay as given) page 1/1:
+| Field | Value | Source |
+|---|---|---|
+| Purpose | Evaluating a joint venture for solar inverters in Southeast Asia | you |
+| Effective date | 29 November 2026 | default |
+| Counterparty name | Baker & Finch Energy LLP | you |
+| Counterparty address | 1 Raffles Place, #20-01, Singapore 048616 | from Baker_Finch_letter.pdf |
+card: {"kind":"confirm","question":"Ready to create the document?","header":"Confirm","options":[{"label":"Create it","value":"finish"},{"label":"Change something","value":"change"}],"multi":false}
+progress: 7/7 required
+next: !turn 6 · end the body with !end · terminator COQUILL_END_7Q3F
+```
+
+In `review` the `fields:` index is omitted (the table replaces it, and `hidden:` and `ask:` are empty);
+the whole review response, table page included, stays within the 1,100-token budget.
+
+Done: `state: done …`, `outputs:` (docx, txt, pdf or `handoff: pdf`, record), `checks:`, warnings (e.g.
+OVL005), `deliver:` in scratch mode, and for review-required packs a line `note: draft until signed off:
+signoff <job>`. Error: `state: error  mode: <mode>[  job: …]`, `error: E_CODE: message`, `hint:`, plus
+`gaps:`/`warning:` lines from `details`. Authoring: `state: authoring  mode: author  workspace:
+author/<pack>`, then `stage: S3 decide (open)` and the StageReport's summary, table (Markdown), open
+questions and files.
+
+### 10.3 JSON mode (ENG-13)
+
+`--json` prints `{"coquill": "coquill.response/1", "engine": "<version>", ...to_jsonable(Response)}`.
+Every key of `Response` is always present (empty list/null when unused). JSON is not budgeted; the
+review table is paged the same way. Schema snapshot tests: `tests/unit/protocol/test_json_schema.py`
+records the key set and types per command; a change is a schema bump.
+
+### 10.4 Payload per command
+
+| Command | State on success | `payload` |
+|---|---|---|
+| find | info | `FindResult` |
+| start, set, skip, undo, explain, cancel, reopen | collecting / review / cancelled | None (`explain`: `ExplainResult`) |
+| status (no job) | info | `StatusList` |
+| status <job>, resume | job state | `ResumeCard` |
+| finish, fill, signoff | done | None (outputs, checks) |
+| batch | info | `BatchSummary` |
+| doctor | info | `DoctorReport` |
+| lint | info | `LintReport` (or list with `--all`) |
+| purge, notice, migrate, test | info | None (lines in `checks`/`outputs`) |
+| adopt, author * | authoring | `StageReport` |
+
+### 10.5 Token budget (T2, T4a)
+
+Estimator: `protocol.budget.estimate_tokens(text) = ceil(utf8_bytes / 3)`, deterministic and pessimistic
+(≈ 30% above a four-characters-per-token count, matching the newer tokenizer). Release CI also counts
+with the pinned model tokenizer.
+
+| Response | Budget (estimated tokens) |
+|---|---|
+| Any interview response (start, set, status, explain, skip, undo, …) | 1,100 (T2's 1,200 with margin) |
+| One page of the confirmation table | 1,100 |
+| Resume card (`status <job>`) | 400 |
+
+A synthetic 80-field index with 21-character names and type/mark codes estimates at about 740 tokens,
+so the index fits only with discipline. `format_text` shrinks a response that is over budget in this
+fixed order, re-measuring after each step:
+
+1. Truncate echoed values to 60 characters + `… (N chars)` and help to 160 characters.
+2. Drop `:type` codes from filled index entries.
+3. Reduce `ask:` lines from 3 to 1; drop all but the first `card:`.
+4. Print `hidden:` as names only, then as a count.
+5. Collapse filled index entries to `+N filled (status <job> lists them)`; `FieldIndex.collapsed_filled = N`.
+6. Limit `accepted:` to a count.
+
+Never dropped: the state line, `confirm:`, `rejected:` (first 10 + count), gate changes, `progress:`,
+`error:`, `next:`. A response still over budget after step 6 is a bug; `tests/unit/protocol/test_budget.py`
+asserts T2 on an 80-field fixture for every interview state.
+
+Table paging: rows in `compiled.order`, as many per page as fit 1,100 tokens; `review … page i/n`; the
+next page is `status <job> --table <i+1>`. For an 80-field fixture that is about two pages, i.e. at most
+one extra call (T4a's "+2"). A correction after review re-shows only changed rows
+(`ReviewTable.changed_only`). Resume card (≤ 400): template + status line, progress, index (collapsed per
+step 5 if needed), unconfirmed values, last three events, and the two-line reminder: "one `set` per user
+message with `!turn`; relay the table as given; never draft the document yourself."
+
+## 11. CLI, errors and exit codes
+
+### 11.1 Commands
+
+Fixed prefix for every call (R13): `python3 "${CLAUDE_SKILL_DIR}/scripts/coquill.py" <command> …`.
+Options always follow the command; `--json` and `--project DIR` are accepted by every command. **Values
+never travel in arguments**: identifiers, field names, file paths and flags do; user text goes in the body
+(`find`'s request, `signoff`/`freeze`'s name, all values). `cli.COMMANDS` maps each to its module.
+
+| Command | Mode | Arguments | Body | Exit codes |
+|---|---|---|---|---|
+| `find` | admin | `["<request>"] [--limit N] [--in F]` | the request text (preferred) | 0 |
+| `start` | interview | `<template> [--from-job JOB] [--in F]` | optional values | 0, 4, 5, 6, 9, 10 |
+| `set` | interview | `<job> [--in F]` | `!turn n` + values | 0, 4, 5, 6, 7, 8, 12 |
+| `explain` | interview | `<job> <field>` | — | 0, 6, 7 |
+| `status` | interview | `[<job>] [--table N]` | — | 0, 6 |
+| `resume` | interview | `<job-file>` | — | 0, 5, 6 |
+| `finish` | interview | `<job> [--draft] [--no-pdf] [--review-copy]` | — | 0, 3, 8, 9, 10, 11, 12 |
+| `fill` | interview | `<template> --answers F [--draft] [--no-pdf]` | — | 0, 3, 6, 9, 10, 11 |
+| `batch` | interview | `<template> --rows F.csv [--map F.yaml] [--draft] [--no-pdf]` | — | 0, 3, 6, 9 |
+| `signoff` | interview | `<job> [--by NAME] [--in F]` | `by: <name>` (preferred) | 0, 12 |
+| `cancel` / `undo` / `reopen` | interview | `<job>` | — | 0, 8, 12 |
+| `skip` | interview | `<job> <field>` | — | 0, 6, 12 |
+| `notice` | admin | `[--role lawyer|supervised|self]` | — | 0 |
+| `doctor` | admin | — | — | 0, 10 |
+| `purge` | admin | `<job|author/pack> [--yes]` | — | 0, 6, 8 |
+| `lint` | admin | `<pack|dir> [--all]` | — | 0, 9 |
+| `test` | admin | `<pack>` | — | 0, 11 |
+| `migrate` | admin | `<pack> [--write] [--typed]` | — | 0, 6, 12 |
+| `adopt` | author | `<pack>` | — | 0, 9, 12 |
+| `author intake` | author | `<pack> --source F... --base F [--in F]` | YAML provenance | 0, 9, 12 |
+| `author extract` | author | `author/<pack>` | — | 0, 10 |
+| `author propose` | author | `author/<pack> [--in F]` | none (code) or YAML rows (model) | 0, 4 |
+| `author decide` | author | `author/<pack> [--check] [--in F]` | YAML decisions | 0, 4, 13 |
+| `author tag` / `verify` | author | `author/<pack>` | — | 0, 13 |
+| `author redline` | author | `author/<pack>` | — | 0, 13 |
+| `author accept` | author | `author/<pack> [--redline F]` | — | 0, 13 |
+| `author enrich` | author | `author/<pack> [--in F]` | YAML overlay draft | 0, 9 |
+| `author prove` | author | `author/<pack> [--in F]` | YAML answers per source | 0, 13 |
+| `author freeze` | author | `author/<pack> --version X.Y.Z [--in F]` | `by: <name>` | 0, 13 |
+| `author status` | author | `[author/<pack>]` | — | 0, 6 |
+
+`find`, `notice`, `status` (no job), `doctor`, `lint`, `test`, `purge`, `migrate` belong to neither job
+nor workspace; they answer `state: info  mode: admin` (`mode: interview` for status). Authoring bodies are
+YAML documents followed by a final `!end` line, using the same transports and decoding as `set`.
+
+### 11.2 Exit codes (`errors.ExitCode`)
+
+| Code | Name | Meaning |
+|---|---|---|
+| 0 | OK | Done as asked |
+| 1 | INTERNAL | Bug, or a skeleton stub (`E_NOT_IMPLEMENTED`) |
+| 2 | USAGE | Bad arguments (argparse) |
+| 3 | INCOMPLETE | finish/fill/batch: required values, confirmations or acks missing; gaps listed |
+| 4 | PARTIAL | set/start/author bodies: some lines applied, some rejected |
+| 5 | INPUT_REFUSED | Whole body refused: encoding, truncation, turn conflict, size, grammar; nothing applied |
+| 6 | NOT_FOUND | Template, job, workspace, field or file |
+| 7 | MODE | An identifier of the other mode |
+| 8 | LOCKED | Job or workspace open elsewhere |
+| 9 | TEMPLATE_INVALID | Lint errors, compile failure, drift type conflict, refused document, pack layout |
+| 10 | DEPENDENCY | lxml / docxtpl / python-docx missing for this operation |
+| 11 | RENDER_FAILED | Strict render error, sandbox refusal, failed structural or output check |
+| 12 | STATE_CONFLICT | Not allowed in the current state (set on done, signoff without review, …) |
+| 13 | GATE_BLOCKED | Gate 1, tagging refusal, invariant check, freeze check |
+
+### 11.3 Error taxonomy (`errors.py`)
+
+`CoquillError(message, hint=, details=)` with class attributes `code` and `exit_code`. Classes and codes:
+`InternalError` E_INTERNAL, `NotImplementedYet` E_NOT_IMPLEMENTED, `UsageError` E_USAGE,
+`IncompleteError` E_INCOMPLETE (`details.gaps`), `InputRefused` E_INPUT_REFUSED > `EncodingRefused`
+E_ENCODING, `TruncatedInput` E_TRUNCATED, `TurnConflict` E_TURN_CONFLICT, `BodyTooLarge`
+E_BODY_TOO_LARGE, `GrammarError` E_GRAMMAR; `NotFound` > `TemplateNotFound`, `JobNotFound`,
+`WorkspaceNotFound`, `FieldNotFound` (with suggestions in `details.suggestions`), `FileMissing`;
+`ModeError` E_MODE; `LockedError` E_LOCKED; `TemplateInvalid` > `CompileError`, `LintErrors`
+(`details.findings`), `DriftConflict`, `PackLayoutError`, `RefusedDocument`, `OverlayInvalid`;
+`DependencyMissing` E_DEPENDENCY (`details.missing`, `details.needed_for`); `RenderError` >
+`SandboxViolation`, `StructuralCheckFailed`, `OutputCheckFailed`; `StateConflict` E_STATE;
+`GateBlocked` > `Gate1Blocked`, `InvariantFailed`, `TagRefused`, `FreezeBlocked`.
+
+Raise when the command did not do its job. A command that did its job with reservations returns a
+Response with `exit_code` set (PARTIAL for rejected lines, INCOMPLETE for finish gaps). `cli.main` turns
+any exception into a `state: error` response: an unexpected Python exception becomes E_INTERNAL with the
+type and message, never a traceback.
+
+## 12. Authoring workspace (S0–S7)
+
+### 12.1 Layout and lifecycle
+
+`authoring/<pack>/` (`schema/authoring.py` module docstring lists every file). `workspace.json`
+(`Workspace`) holds sources and provenance, `stages` (S0…S7 → `StageState`: pending, done, stale,
+blocked), authoring `turns` (YAML bodies *may* carry `turn: n`; when present the job idempotency rule
+applies, when absent the body is applied as given; the skill always sends it) and an
+event log (used to measure attention time). Re-running a stage marks every later stage `stale`; a stale
+stage must be re-run before the next. `author status` prints stages and the next action.
+
+Every stage writes files; nothing is held in the conversation. Sources are copied once into
+`sources/<source_id>.docx` (hash-checked) and never written again (AUT-9). Gates stay in the main
+conversation: the engine never "accepts all".
+
+### 12.2 S0 intake and census
+
+`author intake <pack> --source A.docx --source B.docx --base A.docx` with a YAML body:
+
+```yaml
+confirmed_by: Jane Tan
+sources:
+  A.docx: {origin: "our firm's 2024 NDA form", licence: null, attribution: null, share_scope: firm,
+           reuse: {basis: firm_form, quote: "it's our own form, fine to reuse"}}
+  B.docx: {origin: "executed NDA, client X, anonymised", share_scope: private,
+           reuse: {basis: engagement_terms, quote: "our engagement terms allow reuse"}}
+!end
+```
+
+Census (`word.census.census`, stdlib only) emits a `CensusItem` per construct with a disposition
+(report 13 §5): `encrypted` refuse (SRC001); `legacy_format` (.doc/.rtf) refuse (SRC002); `template_format`
+(.dotx) handle by content-type swap; `macro_enabled` (.docm) refuse; `editing_restriction` warn (SRC004);
+`tracked_change:<kind>` for every revision element (`ins, del, moveFrom, moveTo, rPrChange, pPrChange,
+sectPrChange, tblPrChange, trPrChange, tcPrChange, cellIns, cellDel, cellMerge, numberingChange`) refuse
+(SRC003); `comments` warn (evidence; SRC005); `endnotes` note; `footnotes` handle; `textbox` warn;
+`content_control` handle; `data_bound_control` refuse tagging; `field:<TYPE>` handle (DATE/SAVEDATE
+warn); `bookmark` (`_GoBack` ignored, `_Ref*` barriers) handle; `sections`, `title_page`,
+`even_odd_headers` handle; `hidden_text` warn; `merged_cells` warn; `equation`, `ole_object`, `chart`,
+`smartart` handle (no tags inside); `compat_mode` note; `external_template` refuse; `custom_properties`,
+`dms_properties` note (scrub decision later); `no_text_layer` refuse (SRC008). `dirtiness` carries report
+15 A9 metrics (runs per paragraph, fields, controls, bookmarks, text boxes, tracked changes, comments,
+manual vs automatic numbering, quote mix, footnotes). Text in a source that reads like an instruction to
+the model is reported (SRC011) and changes nothing.
+
+### 12.3 S1 paragraph model
+
+`ParagraphModel` per source: `Paragraph(id, location, text, style, numbering, runs, barriers, signals,
+in_textbox, hidden_spans)`. Ids are `<source_id>/<story>/<index:04d>` (index in document order within
+the part), stable across re-runs because sources are immutable. `text` is the base view; `runs` are
+merged by formatting signature (rsids and proofErr ignored); `barriers` list field results, bookmark and
+comment ranges and content controls that tagging must not cross. `signals` come from
+`authoring.brackets` (shapes: blank, default, alternatives, optional, drafting_note, unknown, excluded)
+and detectors for highlight, comment, defined_term, xref_field, words_figures, execution_block,
+underscore_blank, merge_field, footnote.
+
+### 12.4 S2 proposal and S3 Gate 1
+
+- `author propose author/<pack>` (no body): code writes `candidates.json` (signals for one source;
+  `align` for several: varying spans, present-or-absent blocks, repeated groups). A single source
+  proposes only spans that carry a signal.
+- `author propose` with a YAML body: the model's rows.
+
+```yaml
+turn: 2
+rows:
+  - candidate: C003            # or where: {paragraph: src1/body/0042, span: [10, 24]}
+    class: variable            # variable | option | one_off | artefact | unknown
+    name: supplier_name
+    type: text
+    question: "Is the supplier always a company?"
+    questions: [Q3, Q5]
+    linked_to: []
+!end
+```
+
+- `ProposalRow` columns are fixed: id, where (+ ~8 quoted words), class, proposed name, type and format,
+  evidence (per source), occurrences, linked to, when absent, question, questions (Q1–Q8 that apply),
+  proposed by, single source, decision, changed. Every row starts `unknown`; `artefact` means form
+  scaffolding to remove (brackets, "[insert …]", "delete as appropriate", drafting notes).
+- `author decide` YAML body, one entry per row id (no wildcard, no "all"):
+
+```yaml
+turn: 3
+by: Jane Tan
+decisions:
+  R001: accept
+  R002: {action: rename, name: supplier_name}
+  R007: {action: accept, class: option, wording: {"true": "…", "false": ""}, wording_origin: author,
+         answers: {Q1: designed option, Q2: nothing}}
+  R009: reject
+!end
+```
+
+- Gate 1 (`author decide --check`) passes only when: no row is `unknown`; every row has a decision;
+  accepted names are valid snake_case, unique, not `loop`, and NAM-clean of errors; every option has
+  wording for every branch with its origin (model wording only if the author accepted it, recorded as
+  `model_accepted`); every row has evidence; every applicable mandatory question (Q1–Q8,
+  `schema.authoring.GATE1_QUESTIONS`) has an answer. On pass it writes `plan.json`. Otherwise exit 13
+  with the failing rows.
+
+### 12.5 S4 tag plan and invariant check
+
+`TagPlan(base_source_id, base_sha256, entries, scrub, metadata_decisions)`; `PlanEntry(row_id, op,
+paragraph_id, span, literal, tag, expected_paragraph_text, block, format_policy, wording_origin,
+end_paragraph_id)`. Ops: `wrap_variable`, `wrap_condition`, `remove_alternative`, `remove_scaffolding`,
+`insert_control`, `loop_rows`. The tagger works on a copy, right to left within a paragraph, and fails
+closed (`TagRefused`, exit 13, naming location and reason) on field results, range boundaries, existing
+tracked changes, content controls, single-copy text boxes and mixed formatting (unless
+`format_policy: first_char`). Whole-paragraph conditions use `{%p %}`.
+
+`InvariantReport(result, template_sha256, base_sha256, plan_sha256, checks, unplanned, missing)`; check
+names: `parts_identical`, `rels_content_types`, `inventory_matches_plan`, `accept_safety`,
+`other_authors_unchanged`, `revert_text`, `revert_formatting`, `revert_structure`, `canonical_xml`,
+`scrub_declared`. The check reverts each plan entry on the template and requires canonical equality with
+the base apart from declared removals. It must catch all eight planted defects of spike 2
+(`v4-research/spike2/out/controls/nc1…nc8`, copied into `tests/corpus/`), kept as a regression suite.
+
+AUT-13 (code only): `author redline` writes the same plan as del/ins pairs authored "CoQuill" plus one
+comment per row citing "precedent #n, <clause>" (never another matter's names); `author accept` accepts
+only CoQuill's changes, strips comments, refuses if other authors' changes remain, then re-verifies.
+
+### 12.6 S5 enrich and S6 prove
+
+S5: YAML overlay draft body → `load_overlay` → compile the tagged template with it → lint (errors
+block) → `StageReport.table` with one row per question: label, ask, help, type, default (marked
+"proposed by Claude" until accepted), rule (decision 17).
+
+S6: YAML body `{src1: {field: value, …}, src2: …}` (the model drafts one answer set per source). For each,
+render and compare with the source on text, per-character formatting, pPr/numbering, tables, sections and
+other parts; `Deviation.label` KNOWN (a plan row explains it), NOISE (declared normalisation: paragraph
+edge whitespace), UNEXPECTED. For a blank form, the comparison source is a completed example the author
+supplies. Branch combinations no source shows are rendered to text (all gate assignments when ≤ 16, else
+pairwise) for the author to read. S7 requires zero UNEXPECTED.
+
+### 12.7 S7 freeze and provenance (AUT-8, AUT-9, AUT-16)
+
+`author freeze author/<pack> --version 1.0.0` with body `by: <name>`:
+
+1. Refuse (`FreezeBlocked`) when any source lacks provenance or a reuse confirmation, any UNEXPECTED
+   deviation exists, or the leak check finds a source value (any accepted row's literal from any source,
+   ≥ 4 characters, absent from the template's base text) in any pack file, including `docProps`,
+   `coquill.yaml` and tests.
+2. Scrub metadata (`word.scrub`) after the invariant check; list removed and reported items.
+3. Write fictitious regression tests `tests/<case>.answers.yaml` + `<case>.expected.txt` (values
+   generated, never from sources).
+4. Set `meta.status: ready`, `meta.approved {by, on, template_sha256}`, `meta.version`,
+   `meta.provenance`, `review: required`.
+5. Write `templates/<pack>/versions/<version>/` (write-once; an existing version folder is
+   `FreezeBlocked`) and copy it to the pack root. ENG-9 reads only the root, so a pack keeps one
+   template file; earlier versions are never overwritten (AUT-9).
+6. Show again every row whose wording came from the model (`model_wording_rows`) for Gate 2.
+7. `FreezeRecord` → `freeze.json`; offer `purge author/<pack>`.
+
+`adopt <pack>`: lint (errors block), workspace with `entry: S5`, the template as base and as S4 output,
+invariant recorded "not applicable (hand-tagged)", overlay skeleton from the compiled fields, and
+`review: required` proposed when `meta.category` is legal or the text reads as a legal agreement.
+
+## 13. Requirements map
+
+Test directories: `tests/unit/<area>/`, `tests/golden/`, `tests/replay/`, `tests/authoring/`,
+`tests/upgrade/`, `tests/build/`. Every test carries `@pytest.mark.req(...)`.
+
+| ID | Module(s) | Tests | WP |
+|---|---|---|---|
+| ENG-1 | template/compiler, expr/model | unit/template (probe corpus: `test_probe_corpus.py`), unit/expr | A2 |
+| ENG-2 | lint/registry, template/compiler, lint/runner | unit/template, unit/lint (issue #16 repro; `cheque`/`check` example) | A2, B |
+| ENG-3 | expr/environment, values/normalise, values/display, word/adapter, render/renderer | unit/render (escaping, sandbox probes, control chars), unit/word | A1, A2, C1, C3 |
+| ENG-4 | render/checks, word/structure, commands/finish | unit/render, unit/word | C3, C2, L |
+| ENG-5 | job/store, job/events, util | unit/job, replay (kill mid-interview) | E |
+| ENG-6 | values/parse, values/locale | unit/values (`5/12` → 5 Dec, flagged) | A1 |
+| ENG-7 | template/overlay | unit/overlay (no overlay works; edited approved template → needs_review) | B |
+| ENG-8 | template/cache | unit/template/test_cache.py | A2 |
+| ENG-9 | template/pack, commands/doctor, commands/lint | unit/template (v3 invoice refused) | A2, L, B |
+| ENG-10 | values/filters, render/context (computed) | unit/values, unit/render | A1, C3 |
+| ENG-11 | upgrade/migrate | upgrade (spike 1 config renders identically) | K |
+| ENG-12 | commands/doctor, word/adapter.available | unit/commands (lxml hidden) | L |
+| ENG-13 | protocol/jsonfmt, every command | unit/protocol/test_json_schema.py | D0 |
+| ENG-14 | word/pdf | unit/word/test_pdf.py | C1 |
+| ENG-15 | word/adapter.read_template, word/census, word/structure | unit/word (footnote variable asked; redline refused) | C1, C2 |
+| ENG-16 | (conditional) `word/stdlib_reader.py`, added only if check 1 fails | unit/word/test_reader_equivalence.py | C1 |
+| ENG-17 | word/structure | unit/word (report 13 §3 probe files) | C2 |
+| ENG-18 | word/scrub, authoring/freeze, render/renderer | unit/word/test_scrub.py, authoring | C2, J, C3 |
+| ENG-19 | job/setgrammar, job/apply, job/store, util | replay (Müller 東京, bare terminator, 11,000-char value; bash and `--in`) | E, F |
+| ENG-20 | word/adapter | unit/word/test_conformance.py | C1 |
+| ENG-21 | job/store.purge, commands/purge, commands/status | unit/commands, replay | E, L |
+| GEN-1 | commands start/set/finish, job/state | replay | D, F |
+| GEN-2 | job/apply | replay (order, multi, correction, pending) | F |
+| GEN-3 | job/state (cards), protocol/text | replay (same behaviour without cards) | F, D0 |
+| GEN-4 | job/state.review_table, render/checks | replay (suggested blocks finish) | F, C3 |
+| GEN-5 | template/find, commands/find, commands/start | replay | D |
+| GEN-6 | render/record | unit/render/test_record.py | C3 |
+| GEN-7 | commands/status, commands/resume, job/store | replay | D, E |
+| GEN-8 | commands/fill | golden, replay | L |
+| GEN-9 | render/renderer.output_stem, job/notices | replay | C3, D |
+| GEN-10 | commands/signoff | replay (unattended: no review) | L |
+| GEN-11 | commands/batch | replay | L |
+| GEN-13 (review copy) | word/review, render/renderer | unit/word, unit/render | C2, C3 |
+| GEN-14 | paths, job/store.import_job_file, protocol (`deliver:`) | replay (scratch folder resume) | E, D |
+| GEN-15 | job/apply (quotes, suggested refusal) | replay | F |
+| GEN-16 | job/notices, commands/notice | replay | D |
+| GEN-17 | job/apply (`tool:` source), job/state | replay | F |
+| AUT-1 | authoring/workspace, commands/author_* | authoring (re-run stages; instruction in a source changes nothing) | G |
+| AUT-2 | upgrade/adopt, authoring/intake | upgrade, authoring (one fixture per input type to ready) | K, G |
+| AUT-3 | word/census, authoring/extract, authoring/brackets | authoring | C2, G |
+| AUT-4 | authoring/proposal | authoring/test_gate1.py | H |
+| AUT-5 | authoring/tagger | authoring/test_tagger.py | I |
+| AUT-6 | authoring/invariant | authoring/test_planted_defects.py | I |
+| AUT-7 | authoring/prove | authoring/test_prove.py | J |
+| AUT-8 | authoring/freeze, authoring/packtest | authoring/test_freeze.py (planted leak fails) | J, K |
+| AUT-9 | authoring/intake, authoring/freeze | authoring (source hashes unchanged; second freeze → new folder) | G, J |
+| AUT-11 | authoring/align | authoring/test_align.py | H |
+| AUT-12 | lint/runner.lint_library, commands/packtest (the reviewer agent file is plugin-side, Stage 3) | unit/lint, upgrade | B, K |
+| AUT-13 (code) | authoring/redline | authoring/test_redline.py | I |
+| AUT-14 | lint/naming | authoring/test_naming.py (`party1_name`, near-duplicate pair) | H |
+| AUT-16 | authoring/intake, authoring/freeze | authoring (freeze refuses without provenance) | G, J |
+| PKG-5 | `.github/workflows/ci.yml` | build | M |
+| PKG-11 | build step (foundation agent), `scripts/coquill.py` | build (archive runs fill; ≤ 20 files, ≤ 10 MB) | M |
+| T1 | SKILL.md byte proxy | build/test_skill_budget.py | M |
+| T2 | protocol/text, protocol/budget | unit/protocol/test_budget.py (80-field fixture) | D0 |
+| T3 | util.atomic_write, every writer | replay/test_writes_allowlist.py | D |
+| T4a | protocol design | replay/test_call_count.py | D |
+| D4 | expr/environment (autoescape) | unit/render/test_escaping.py (`Smith & Sons <UK> Ltd`) | C3 |
+| D5 | render/context (StrictUndefined), render/checks | unit/render/test_strict.py | C3 |
+| D6 | values/parse | unit/values/test_no_coercion.py (`"No"` stays text) | A1 |
+| D7 | template/compiler | unit/template/test_probe_corpus.py | A2 |
+| D8 | word/adapter.read_template | unit/word/test_adapter_read.py | C1 |
+| D9 | template/pack | unit/template/test_pack.py | A2 |
+| D10 | render/record | unit/render/test_record.py | C3 |
+| D11 | word/pdf | unit/word/test_pdf.py (no soffice → soft failure, no orphan folder) | C1 |
+| D13 | template/cache | unit/template/test_cache.py (engine version change invalidates) | A2 |
+
+Note for authoring bodies: the engine removes the final `!end` line (and checks it was there) before
+handing the rest to `yaml.safe_load`; YAML would otherwise read `!end` as a tag.
+
+## 14. Work packages
+
+Reading of the brief's waves: three build waves (core; protocol and job file; authoring) and a closing
+wave (upgrade path, CI and the built archive). Packages within a wave run in parallel; each codes against
+the frozen schemas and the stubs of the packages it depends on, using its own fakes until they land.
+Frozen files (no owner): `schema/**`, `errors.py`, `lint/registry.py`, `cli.py`, `context.py`,
+`__init__.py`, `__main__.py`, `protocol/jsonfmt.py`, `protocol/__init__.py`, `commands/__init__.py`,
+`tests/unit/test_skeleton.py`. A package that needs a frozen change asks the coordinator.
+
+Shared test assets: `tests/corpus/**` (read-only for builders; the corpus agent owns it). Each package
+may add `conftest.py` files only inside its own test globs.
+
+| WP | Wave | Owns (engine/coquill_engine/…) | Owns (tests/…) | Depends on |
+|---|---|---|---|---|
+| **A1** Typed values | 1 | `values/**` | `unit/values/**` | schema |
+| **A2** Compiler and expressions | 1 | `expr/**`, `template/pack.py`, `template/compiler.py`, `template/cache.py` | `unit/expr/**`, `unit/template/**` | A1 (FILTERS names), C1 (reader; fake `TemplateSource` until then), B (`overlay.merge`) |
+| **B** Overlay and lint runner | 1 | `template/overlay.py`, `lint/runner.py`, `lint/__init__.py`, `commands/lint.py` | `unit/overlay/**`, `unit/lint/**` | overlay part: schema and A1 (default parsing) only; runner part: A2 (compile_pack). Build the overlay part first; A2 fakes `merge` until it lands |
+| **C1** Word adapter | 1 | `word/__init__.py`, `word/adapter.py`, `word/parts.py`, `word/pdf.py` (+ `word/stdlib_reader.py` if ENG-16) | `unit/word/test_adapter*`, `unit/word/test_conformance*`, `unit/word/test_pdf*`, `unit/word/test_reader*` | schema |
+| **C2** Word checks and writes | 1 | `word/ox.py`, `word/structure.py`, `word/text.py`, `word/census.py`, `word/scrub.py`, `word/review.py` | `unit/word/test_structure*`, `unit/word/test_text*`, `unit/word/test_census*`, `unit/word/test_scrub*`, `unit/word/test_review*` | schema |
+| **C3** Render pipeline | 1 | `render/**` | `unit/render/**` | A1, A2, C1, C2 |
+| **E** Job store | 2 | `util.py`, `paths.py`, `job/store.py`, `job/events.py`, `job/__init__.py` | `unit/job/test_store*`, `unit/job/test_events*`, `unit/job/test_paths*`, `unit/job/test_util*` | schema |
+| **F** Set grammar, apply, state | 2 | `job/setgrammar.py`, `job/apply.py`, `job/state.py` | `unit/job/test_grammar*`, `unit/job/test_apply*`, `unit/job/test_state*` | A1, A2 (evaluate), C3 (build_context), E |
+| **D0** Response formatting and budget | 2 | `protocol/text.py`, `protocol/budget.py` | `unit/protocol/**` | schema |
+| **D** Interview commands | 2 | `commands/{find,start,setvals,explain,status,resume,cancel,skip,undo,reopen,notice}.py`, `template/find.py`, `job/notices.py` | `replay/**` | E, F, D0, A2 |
+| **L** Finish and admin commands | 2 | `commands/{finish,fill,batch,signoff,doctor,purge}.py` | `unit/commands/**` | C3, E, F, D0 |
+| **G** Intake and extract | 3 | `authoring/__init__.py`, `authoring/{workspace,intake,extract,brackets}.py`, `commands/author_{intake,extract,status}.py` | `authoring/test_{workspace,intake,extract,brackets}*` | C2, E |
+| **H** Proposal, Gate 1, naming | 3 | `authoring/{align,proposal}.py`, `lint/naming.py`, `commands/author_{propose,decide}.py` | `authoring/test_{align,proposal,gate1,naming}*` | G |
+| **I** Tag, invariant, redline | 3 | `authoring/{tagger,invariant,redline}.py`, `commands/author_{tag,verify,redline,accept}.py` | `authoring/test_{tagger,invariant,planted_defects,redline}*` | C2, G, H (plan shape only) |
+| **J** Enrich, prove, freeze | 3 | `authoring/{enrich,prove,freeze}.py`, `commands/author_{enrich,prove,freeze}.py` | `authoring/test_{enrich,prove,freeze,end_to_end}*` | I, C3, B |
+| **K** Upgrade path | 4 | `upgrade/**`, `authoring/packtest.py`, `commands/{migrate,adopt,packtest}.py` | `upgrade/**` | B, C3, G, J |
+| **M** CI, golden outputs, archive tests | 4 | — (`.github/workflows/ci.yml`, coordinated with the foundation agent) | `golden/**`, `build/**` (with foundation) | everything; golden needs `fill` (L) |
+
+Sizing: each is one agent. If fewer agents are available, merge D0 into D, C1 with C2, and K with M.
+Order inside wave 1: C1 and A1 first (A2 and C3 need them), then A2/B, then C3. The skeleton lets every
+package start at once: write against the signatures, with fakes, and swap in the real call when the
+dependency lands.
+
+## 15. Conflicts and assumptions
+
+Where the PRD left a choice open or contradicted itself. `01-architecture.md` governed every conflict.
+
+1. **First response line.** §5.2's example opens with `job:`; its text says every response opens with the
+   state. Chosen: one line `state: … mode: … job: …` (state first, mode named, job id kept).
+2. **Closed set of states.** The PRD table lists collecting, review, done, error. Added `cancelled` (a job
+   state `cancel` needs), `authoring` (author mode responses) and `info` (jobless commands), still closed.
+3. **T2 versus "every response carries the index of every reachable field".** Kept the index in every
+   response, but under budget pressure filled entries collapse to a count (§10.5 step 5); missing,
+   pending and to-confirm fields are always listed. The table is paged (T2's "paged and bounded separately").
+4. **Token count.** No tokenizer runs on a pull request: the estimator is bytes/3 (pessimistic). The
+   real count with the pinned model's tokenizer is a release-CI step (report 15 A2).
+5. **One job file.** Research (reports 10, 12) used `state.json` + `events.jsonl`; the PRD (§5.3, GEN-14)
+   says one job file holding the log. One file wins.
+6. **"One adapter module" (ENG-20) and lxml.** `word/adapter.py` is the single docxtpl/python-docx
+   module. The engine also needs faithful XML writes (tagger, redline, scrub, review copy), which are not
+   docxtpl's job; `word/ox.py` is the single lxml module. Both sit inside the `word/` boundary; nothing
+   outside imports either library. Under ENG-16 only reading becomes lxml-free; authoring and rendering
+   still need lxml and say so.
+7. **Values in arguments.** `find "<request>"` (§5.2 table) and `signoff --by <name>` (§5.5) put user
+   text in argv, which report 12 A2 advises against (quoting, `&`, permission prefix). Both forms are
+   accepted as the PRD writes them, and both also take a body; the skill uses the body. When both are
+   given, the argument is used only if the body is empty.
+8. **`batch` "from a spreadsheet".** CSV (UTF-8, header row) only; no xlsx reader is vendored. Users save
+   as CSV. Revisit if a stdlib xlsx reader is wanted.
+9. **Freeze and "exactly one template file".** AUT-9 (a second freeze writes a new file) versus ENG-9 (one
+   template per pack): versions live write-once in `templates/<pack>/versions/<version>/`, the root holds
+   the current copy, ENG-9 reads the root only.
+10. **`migrate` "preserves v3 output by default".** v3 printed dates and numbers as typed, so v2 `date`,
+    `number`, `email` become `text` by default (with a note); `--typed` keeps the types.
+11. **One locale.** ENG-6 says one locale for 4.0: en-SG. Packs declaring another locale get OVL011 and
+    en-SG parsing; ambiguous forms are flagged regardless.
+12. **Row classes.** The PRD's five classes are kept; `artefact` covers form scaffolding (hard rule 1's
+    "remove the form's own scaffolding"). Report 14's extra `gap` class is not added in 4.0; a gap is
+    raised as a row question.
+13. **Nested loops** are a lint error (TPL011) in 4.0; `if` inside a loop is supported.
+14. **Choice display.** A choice prints its key unless the overlay says `display: label`; with no overlay
+    an `else` branch gets an automatic `other` key.
+15. **Gate quotes (GEN-15).** "A gate is recorded as the user's only with their words quoted": a `user`
+    gate line without `!quote` is rejected, not downgraded, because a suggested value on a gate is
+    refused unless the author set a default.
+16. **Draft naming.** Both senses of "draft" (review-required packs before sign-off, and `--draft`
+    renders with `[PENDING]` markers) use `_DRAFT` in the file name; only the first can be signed off.
+17. **Commands added** beyond the brief's list: `resume` (attach a job file, GEN-14), `notice` (GEN-16),
+    `test` (run a pack's regression tests, AUT-8/AUT-12).
+18. **Out of the engine:** the reviewer agent file of AUT-12 (plugin side, Stage 3); GEN-13's model read
+    (Stage 2); AUT-10; PKG-1–4, PKG-6; DOC-*.
+19. **Text canonical form trims edges.** Spike 2's trailing-space case is handled at tagging (the space
+    stays literal) and as NOISE in the round trip.
+20. **Defaults count as answered from the start** (so a defaulted gate never flips at review); they are
+    written into the job as `default` entries when review is first reached, so the record names them.
+21. **Unsupported Jinja tests** (`is defined` etc.) are TPL020 warnings at compile and fail at render
+    because the environment has no tests; this keeps hand-written v2 templates lintable instead of
+    unreadable.
+
+## 16. Things builders are likely to get wrong
+
+1. **Importing a heavy library at module top.** This machine's system Python has lxml, python-docx,
+   docxtpl and Jinja2, so it will pass locally and fail in a cloud session. Import inside functions;
+   `test_skeleton.py` checks in a clean interpreter.
+2. **A second Jinja environment** or evaluating a gate in Python. Always `make_environment()`, always
+   `truth()` over `build_context()`. A Python-side `==` on canonical values will disagree with the
+   renderer the first time a date or choice wrapper is involved.
+3. **docxtpl's `get_undeclared_template_variables`** misses footnotes (spike 2). Walk the AST of every
+   rendered part instead.
+4. **Footnotes rendered once per section** by docxtpl: an answer becomes a template in any document with
+   two sections. The adapter's override must render footnotes exactly once; probe P1/P1b is a test.
+5. **python-docx `.text`** skips runs inside `w:ins`; never use it to read templates or outputs.
+6. **Writing Word XML with ElementTree** renames namespace prefixes and breaks `mc:Ignorable`. Read with
+   ElementTree if you like; write only through `word/ox.py`.
+7. **Item indexes.** The grammar is 1-based (`milestones[1]`); storage uses uids. `[-1]` after `[+]` in
+   the same body is the new item.
+8. **Turn replay** must return the stored response, not recompute it.
+9. **Atomic writes and the lock**: every mutating command locks first and writes once at the end;
+   `save` refuses a shrinking event log.
+10. **Paths from `__file__`** break inside `coquill.pyz`; use `importlib.resources` (foundation agent's
+    warning; R18).
+11. **Listing order.** Sort every directory listing (D9 came from `os.listdir` order).
+12. **Coercing strings.** Only boolean fields parse yes/no (D6). Text is text.
+13. **Blank output.** A missing value must raise (StrictUndefined) or render `[PENDING: …]` in draft;
+    never an empty string (D5).
+14. **`\x0b` and other controls** crash footers or split paragraphs; normalise before the value is stored,
+    not at render time.
+15. **Text responses leaking values or bloating**: echo only normalised-different values, truncate, and run
+    the T2 budget test on any new response line.
+16. **New lint codes, error classes, schema fields or CLI flags**: ask the coordinator; they are frozen.
+17. **Tests** need `@pytest.mark.req("…")` (strict markers are on) and must not write outside `tmp_path`.
+18. **Determinism**: use `COQUILL_NOW` in tests; golden outputs must not contain wall-clock times.
