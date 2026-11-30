@@ -1,0 +1,324 @@
+"""ENG-17 lint side, ENG-15, ENG-18: compile-time structure lint
+(word.structure.lint_structure) over ParagraphFacts.
+
+The TemplateSource here is built with ``structure.paragraph_facts`` (stdlib),
+not with C1's docxtpl reader, so these tests prove the lint against facts of
+the §4.2 shape; the tree argument is unused by design (ranges come from the
+block tags in raw_text)."""
+
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from coquill_engine.schema.common import Story
+from coquill_engine.schema.reader import ParagraphFacts, PartSource, TemplateSource
+from coquill_engine.word.parts import story_of
+from coquill_engine.word.structure import lint_structure, paragraph_facts
+
+CORPUS = Path(__file__).resolve().parents[2] / "corpus"
+WE = CORPUS / "word_engineering"
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+NS = (
+    'xmlns:w="%s" xmlns:r="http://schemas.openxmlformats.org/officeDocument/'
+    '2006/relationships" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"'
+    % W
+)
+LINT_STORIES = {
+    Story.BODY,
+    Story.HEADER,
+    Story.FOOTER,
+    Story.FOOTNOTES,
+    Story.ENDNOTES,
+    Story.COMMENTS,
+}
+
+
+def source_of(path: Path, **kw) -> TemplateSource:
+    parts = []
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        for n in sorted(names):
+            story = story_of(n)
+            if not n.endswith(".xml") or story not in LINT_STORIES:
+                continue
+            parts.append(
+                PartSource(
+                    part=n,
+                    story=story,
+                    text="",
+                    rendered=story not in (Story.ENDNOTES, Story.COMMENTS),
+                    paragraphs=paragraph_facts(z.read(n), n),
+                )
+            )
+        kw.setdefault("comments", "word/comments.xml" in names)
+    return TemplateSource(path=str(path), sha256="0" * 64, parts=parts, **kw)
+
+
+def body_source(body: str) -> TemplateSource:
+    xml = (
+        '<?xml version="1.0"?><w:document %s><w:body>%s<w:sectPr/></w:body>'
+        "</w:document>" % (NS, body)
+    ).encode()
+    part = PartSource(
+        "word/document.xml",
+        Story.BODY,
+        "",
+        paragraphs=paragraph_facts(xml, "word/document.xml"),
+    )
+    return TemplateSource(path="t.docx", sha256="0" * 64, parts=[part])
+
+
+def p(text: str, ppr: str = "", inner: str = "") -> str:
+    return '<w:p>%s%s<w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p>' % (
+        ppr and "<w:pPr>%s</w:pPr>" % ppr,
+        inner,
+        text,
+    )
+
+
+def codes(findings):
+    return sorted(f.code for f in findings)
+
+
+# --- report 13 probes -------------------------------------------------------
+
+
+@pytest.mark.req("ENG-17")
+@pytest.mark.parametrize(
+    "rel, expected",
+    [
+        ("structural_corruption/p5a_src.docx", ["DOC007"]),
+        ("structural_corruption/p5a2_src.docx", ["DOC007"]),
+        ("structural_corruption/p5d_src.docx", ["DOC008"]),
+        ("structural_corruption/p5b_src.docx", ["DOC009"]),
+        ("structural_corruption/p5c_src.docx", ["DOC009"]),
+        ("structural_corruption/p8_src.docx", ["DOC010"]),
+        ("structural_corruption/p9_src.docx", ["DOC003", "DOC006", "DOC006"]),
+        ("tag_lookalikes/p4_fullwidth_brace.docx", ["DOC005"]),
+        ("tag_lookalikes/p4_emdash.docx", ["DOC005"]),
+        ("tag_lookalikes/p4_endash_ws.docx", ["DOC005"]),
+    ],
+)
+def test_report13_probe_templates_are_caught(rel, expected):
+    assert codes(lint_structure(source_of(WE / rel), [])) == expected
+
+
+@pytest.mark.req("ENG-17")
+@pytest.mark.parametrize(
+    "rel",
+    [
+        # Still parse as tags (docxtpl normalises them), or are outside a tag.
+        "tag_lookalikes/p4_nbsp.docx",
+        "tag_lookalikes/p4_nbsp_in_block.docx",
+        "tag_lookalikes/p4_smart_in_filter.docx",
+        "tag_lookalikes/p4_ellipsis.docx",
+        # Sound templates.
+        "code_execution/p2b_src.docx",
+        "control_characters/p3c_src.docx",
+    ],
+)
+def test_sound_templates_have_no_finding(rel):
+    assert lint_structure(source_of(WE / rel), []) == []
+
+
+@pytest.mark.req("ENG-17")
+def test_p9_anchor_kinds():
+    findings = lint_structure(source_of(WE / "structural_corruption/p9_src.docx"), [])
+    assert {f.data["kind"] for f in findings if f.code == "DOC006"} == {
+        "bookmark",
+        "comment",
+    }
+
+
+@pytest.mark.req("ENG-17")
+def test_p8_names_the_bookmark():
+    (f,) = lint_structure(source_of(WE / "structural_corruption/p8_src.docx"), [])
+    assert f.subject == "_Ref123456"
+    assert f.location.paragraph == 1
+
+
+@pytest.mark.req("ENG-15")
+def test_tags_in_endnotes_and_comments_are_errors():
+    findings = lint_structure(source_of(WE / "notes_and_comments/p6_src.docx"), [])
+    assert codes(findings) == ["DOC001", "DOC002", "DOC003"]
+    by_code = {f.code: f for f in findings}
+    assert by_code["DOC001"].location.story is Story.ENDNOTES
+    assert by_code["DOC002"].location.story is Story.COMMENTS
+
+
+@pytest.mark.req("ENG-15")
+def test_endnote_variable_probe_p11b():
+    findings = lint_structure(source_of(WE / "code_execution/p11b_src.docx"), [])
+    assert codes(findings) == ["DOC001"]
+
+
+# --- paragraph facts ----------------------------------------------------------
+
+
+@pytest.mark.req("ENG-17")
+def test_paragraph_facts_shape():
+    with zipfile.ZipFile(WE / "structural_corruption/p9_src.docx") as z:
+        (f,) = paragraph_facts(z.read("word/document.xml"))
+    assert f.raw_text == "{{ party }} shall pay"
+    assert {a["kind"]: a["pos"] for a in f.anchors} == {"comment": 6, "bookmark": 6}
+    with zipfile.ZipFile(WE / "structural_corruption/p5a_src.docx") as z:
+        facts = paragraph_facts(z.read("word/document.xml"))
+    assert [x.cell for x in facts[:3]] == ["tbl0/tr0/tc0"] * 3
+    assert facts[0].cell_paragraphs == 3 and facts[0].row_count == 1
+    assert facts[3].cell is None
+
+
+# --- synthetic constructs -------------------------------------------------------
+
+
+def fld(instr: str, result: str) -> str:
+    return (
+        '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+        '<w:r><w:instrText xml:space="preserve"> %s </w:instrText></w:r>'
+        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        '<w:r><w:t xml:space="preserve">%s</w:t></w:r>'
+        '<w:r><w:fldChar w:fldCharType="end"/></w:r>' % (instr, result)
+    )
+
+
+@pytest.mark.req("ENG-17")
+def test_ref_into_optional_text_and_update_note():
+    body = p(
+        "{%p if x %}"
+    ) + '<w:p><w:bookmarkStart w:id="1" w:name="_Ref9"/><w:r><w:t>Clause</w:t>' '</w:r><w:bookmarkEnd w:id="1"/></w:p>' + p(
+        "{%p endif %}"
+    ) + '<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>%s</w:p>' % fld(
+        "REF _Ref9 \\h", "2"
+    )
+    findings = lint_structure(body_source(body), [])
+    assert codes(findings) == ["DOC011", "DOC019"]
+    assert findings[0].data["target"] == "_Ref9"
+
+
+@pytest.mark.req("ENG-17")
+def test_tag_in_field_result_and_date_field():
+    body = "<w:p>%s</w:p>" % fld(
+        "MERGEFIELD name", "{{ name }}"
+    ) + "<w:p>%s</w:p>" % fld('DATE \\@ "d MMMM yyyy"', "1 May")
+    assert codes(lint_structure(body_source(body), [])) == ["DOC013", "DOC018"]
+
+
+@pytest.mark.req("ENG-17")
+def test_textbox_data_bound_hidden():
+    box = (
+        "<w:p><w:r><w:pict><w:txbxContent>%s</w:txbxContent></w:pict></w:r></w:p>"
+        % p("{{ boxed }}")
+    )
+    bound = (
+        '<w:sdt><w:sdtPr><w:dataBinding w:xpath="/a" w:storeItemID="{X}"/>'
+        "</w:sdtPr><w:sdtContent>%s</w:sdtContent></w:sdt>" % p("{{ bound }}")
+    )
+    hidden = (
+        '<w:p><w:r><w:t xml:space="preserve">Shown </w:t></w:r><w:r><w:rPr>'
+        "<w:vanish/></w:rPr><w:t>secret note</w:t></w:r></w:p>"
+    )
+    findings = lint_structure(body_source(box + bound + hidden), [])
+    assert codes(findings) == ["DOC014", "DOC015", "DOC017"]
+    assert findings[-1].data["text"] == "secret note"
+
+
+@pytest.mark.req("ENG-17")
+def test_typed_reference_with_optional_numbered_clause():
+    body = (
+        p("{%p if x %}")
+        + p(
+            "Optional clause",
+            ppr='<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>',
+        )
+        + p("{%p endif %}")
+        + p("Subject to clause 5.2, the parties agree.")
+    )
+    findings = lint_structure(body_source(body), [])
+    assert codes(findings) == ["DOC012"]
+    assert findings[0].data["text"] == "clause 5.2"
+
+
+@pytest.mark.req("ENG-17")
+def test_tr_condition_on_some_rows_is_fine_on_all_rows_is_not():
+    def row(text):
+        return "<w:tr><w:tc>%s</w:tc></w:tr>" % p(text)
+
+    some = "<w:tbl>%s</w:tbl>" % "".join(
+        row(t) for t in ("Heading", "{%tr if x %}", "Row", "{%tr endif %}")
+    )
+    assert lint_structure(body_source(some), []) == []
+    every = "<w:tbl>%s</w:tbl>" % "".join(
+        row(t) for t in ("{%tr for i in xs %}", "{{ i.a }}", "{%tr endfor %}")
+    )
+    assert codes(lint_structure(body_source(every), [])) == ["DOC008"]
+
+
+@pytest.mark.req("ENG-17")
+def test_p_condition_leaving_a_paragraph_in_the_cell_is_fine():
+    cell = "<w:tbl><w:tr><w:tc>%s</w:tc></w:tr></w:tbl>" % (
+        p("{%p if y %}") + p("Optional") + p("{%p endif %}") + p("Always")
+    )
+    assert lint_structure(body_source(cell), []) == []
+
+
+@pytest.mark.req("ENG-17")
+def test_lookalike_variants():
+    body = p("{ { a }}") + p("{{ b }") + p("{% if c")
+    findings = lint_structure(body_source(body), [])
+    assert codes(findings) == ["DOC005", "DOC005", "DOC005"]
+
+
+@pytest.mark.req("ENG-15", "ENG-18")
+def test_package_level_facts_and_docprops():
+    props = PartSource(
+        "docProps/core.xml",
+        Story.DOCPROPS,
+        "",
+        paragraphs=[
+            ParagraphFacts(0, "core:title", "{{ title }}"),
+            ParagraphFacts(1, "core:author", "Jane Partner"),
+            ParagraphFacts(2, "core:keywords", "{{ kw }}"),
+        ],
+    )
+    src = TemplateSource(
+        path="t.docx",
+        sha256="0" * 64,
+        parts=[props],
+        tracked_changes=["ins", "rPrChange"],
+        comments=True,
+        external_template="https://evil.example/t.dotm",
+    )
+    findings = lint_structure(src, [])
+    assert codes(findings) == ["DOC003", "DOC004", "DOC016", "DOC020", "DOC021"]
+    by = {f.code: f for f in findings}
+    assert by["DOC004"].data["kinds"] == "ins, rPrChange"
+    assert by["DOC021"].data == {"item": "core:author", "value": "Jane Partner"}
+    assert "core:keywords" in by["DOC020"].message
+
+
+@pytest.mark.req("ENG-17", "ENG-15")
+@pytest.mark.parametrize(
+    "rel, expected",
+    [
+        ("structural_corruption/p5a_src.docx", ["DOC007"]),
+        ("structural_corruption/p5d_src.docx", ["DOC008"]),
+        ("structural_corruption/p5b_src.docx", ["DOC009"]),
+        ("structural_corruption/p5c_src.docx", ["DOC009"]),
+        ("structural_corruption/p8_src.docx", ["DOC010"]),
+        ("structural_corruption/p9_src.docx", ["DOC003", "DOC006", "DOC006"]),
+        ("tag_lookalikes/p4_fullwidth_brace.docx", ["DOC005"]),
+        ("tag_lookalikes/p4_nbsp.docx", []),
+        ("notes_and_comments/p6_src.docx", ["DOC001", "DOC002", "DOC003"]),
+    ],
+)
+def test_probes_through_the_docxtpl_reader(rel, expected):
+    """The same probes read by C1's ``adapter.read_template``. The probe
+    templates carry an author in core.xml, so DOC021 notes are expected too."""
+    from coquill_engine.word.adapter import read_template
+
+    findings = lint_structure(read_template(WE / rel), [])
+    assert codes(f for f in findings if f.code != "DOC021") == expected
+    assert all(f.data["item"] != "core:title" for f in findings if f.code == "DOC021")
