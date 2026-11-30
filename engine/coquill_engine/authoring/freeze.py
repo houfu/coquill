@@ -22,11 +22,14 @@ As built (WP-J):
   pack is searched (each XML part of the template, ``docProps`` included,
   ``coquill.yaml`` and every file under ``tests/``), case-insensitively. A
   leak is ``FreezeBlocked`` naming each file.
-* Tests: two cases generated from the compiled fields with invented values
-  (never from a source), rendered with the frozen pack to get
-  ``<case>.expected.txt`` (``word.text.docx_to_text``, what ``test <pack>``
-  compares). Files the author put under ``<workspace>/tests/`` are copied
-  into the pack's ``tests/`` too (and so are leak-checked).
+* Tests: the author's cases are kept: the pack's own ``tests/`` (an
+  adopted or earlier-frozen pack) and ``<workspace>/tests/`` are copied in
+  (and so are leak-checked); a name clash between them, or an author file
+  named ``coquill_generated_*``, is refused, never overwritten. Two cases
+  ``coquill_generated_1``/``_2`` are added from invented values (never from
+  a source), rendered with the frozen pack to get ``.expected.txt``
+  (``word.text.docx_to_text``, what ``test <pack>`` compares); a re-freeze
+  regenerates them and drops the earlier generated ones only.
 * Provenance in the overlay: ``source`` joins each source's origin;
   ``share_scope`` is the narrowest of the sources'; licence and attribution
   join the given ones.
@@ -335,12 +338,12 @@ def freeze(ws, *, by: str, version: str, now: str):
             findings=[f"{f.code}: {f.message}" for f in final_errors[:10]],
         )
 
-    # 2. fictitious regression tests (+ the author's own)
-    tests = []
+    # 2. the author's regression cases, kept; fictitious ones added beside
+    tests = carry_author_tests(ws, pack_root, staging / "tests")
     today = today_for(final).isoformat()
     for case in (1, 2):
         answers = fake_answers(final, case)
-        name = f"case{case}"
+        name = f"{GENERATED}{case}"
         (staging / "tests" / f"{name}.answers.yaml").write_text(
             yamlio.dump(answers), encoding="utf-8"
         )
@@ -368,11 +371,6 @@ def freeze(ws, *, by: str, version: str, now: str):
             docx_to_text(docx), encoding="utf-8", newline="\n"
         )
         tests += [f"tests/{name}.answers.yaml", f"tests/{name}.expected.txt"]
-    author_tests = ws.dir / "tests"
-    if author_tests.is_dir():
-        for f in sorted(p for p in author_tests.iterdir() if p.is_file()):
-            shutil.copy2(f, staging / "tests" / f.name)
-            tests.append(f"tests/{f.name}")
 
     # 3. leak check over every pack file
     leaks = leak_check(staging, source_values(ws, plan), docx_to_text(template))
@@ -445,6 +443,50 @@ def freeze(ws, *, by: str, version: str, now: str):
         inputs_sha256=template_sha[:32] + rec.overlay_sha256[:32],
     )
     return rec
+
+
+#: Name prefix of the cases freeze generates; no author case may use it.
+GENERATED = "coquill_generated_"
+
+
+def carry_author_tests(ws, pack_root: Path, dest: Path) -> list[str]:
+    """Copy the author's regression cases into ``dest``: the pack's own
+    ``tests/`` (an adopted or earlier-frozen pack) and ``<workspace>/tests/``.
+    Cases freeze generated earlier (``coquill_generated_*``) are not carried:
+    they are generated again. The same file name from both places with
+    different content, or an author file using the generated prefix, is
+    refused; nothing is overwritten (hard rule 5)."""
+    dest.mkdir(parents=True, exist_ok=True)
+    taken: dict[str, Path] = {}
+    out = []
+    for folder, generated_ok in (
+        (pack_root / "tests", True),
+        (ws.dir / "tests", False),
+    ):
+        if not folder.is_dir():
+            continue
+        for f in sorted(p for p in folder.iterdir() if p.is_file()):
+            if f.name.startswith(GENERATED):
+                if generated_ok:
+                    continue
+                raise _blocked(
+                    f"tests/{f.name}: the prefix {GENERATED} is reserved for the "
+                    "cases freeze generates",
+                    hint="rename the case",
+                )
+            prev = taken.get(f.name)
+            if prev is not None:
+                if prev.read_bytes() == f.read_bytes():
+                    continue
+                raise _blocked(
+                    f"two different regression files are named tests/{f.name} "
+                    f"({_rel(ws.paths.root, prev)} and {_rel(ws.paths.root, f)})",
+                    hint="rename one of them; freeze never overwrites a case",
+                )
+            taken[f.name] = f
+            shutil.copy2(f, dest / f.name)
+            out.append(f"tests/{f.name}")
+    return out
 
 
 def preserve_unfrozen_root(pack_root: Path) -> str | None:

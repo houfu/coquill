@@ -123,11 +123,13 @@ def finish(root, cli, pack, overlay: str, answers: str):
 def fill_matches_the_pack_test(root, cli, pack):
     """`fill` renders from the frozen pack; its text is the test's expected text."""
     pack_dir = root / "templates" / pack
-    answers = pack_dir / "tests" / "case1.answers.yaml"
+    answers = pack_dir / "tests" / "coquill_generated_1.answers.yaml"
     code, out = cli("fill", pack, "--answers", str(answers), "--no-pdf")
     assert code == 0, out.get("error")
     txt = next(root / o["path"] for o in out["outputs"] if o["kind"] == "txt")
-    expected = (pack_dir / "tests" / "case1.expected.txt").read_text("utf-8")
+    expected = (pack_dir / "tests" / "coquill_generated_1.expected.txt").read_text(
+        "utf-8"
+    )
     assert txt.read_text("utf-8") == expected
     return expected
 
@@ -221,8 +223,8 @@ def test_bracketed_form_from_intake_to_ready_and_fill(tmp_path):
     assert "Drafting Note" not in text
     # The optional clause both ways, without the form's brackets (hard rule 1).
     tests = root / "templates" / "services" / "tests"
-    yes = (tests / "case1.expected.txt").read_text("utf-8")
-    no = (tests / "case2.expected.txt").read_text("utf-8")
+    yes = (tests / "coquill_generated_1.expected.txt").read_text("utf-8")
+    no = (tests / "coquill_generated_2.expected.txt").read_text("utf-8")
     assert "\nThe Supplier shall maintain professional indemnity" in yes
     assert "[The Supplier shall" not in yes and "No insurance obligation" not in yes
     assert "No insurance obligation applies." in no and "indemnity" not in no

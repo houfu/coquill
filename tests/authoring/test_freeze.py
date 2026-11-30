@@ -71,12 +71,12 @@ def test_freeze_writes_a_ready_pack(tmp_path):
     # Regression tests from invented values, with their expected text.
     tests = sorted(p.name for p in (pack / "tests").iterdir())
     assert tests == [
-        "case1.answers.yaml",
-        "case1.expected.txt",
-        "case2.answers.yaml",
-        "case2.expected.txt",
+        "coquill_generated_1.answers.yaml",
+        "coquill_generated_1.expected.txt",
+        "coquill_generated_2.answers.yaml",
+        "coquill_generated_2.expected.txt",
     ]
-    expected = (pack / "tests" / "case1.expected.txt").read_text("utf-8")
+    expected = (pack / "tests" / "coquill_generated_1.expected.txt").read_text("utf-8")
     assert "Sample party 1 name 1" in expected
     assert "Helios" not in expected
     # ENG-18: no client identifier left in the template's metadata.
@@ -346,4 +346,120 @@ def test_invented_answers_breaking_a_rule_block_the_freeze(tmp_path):
     assert stage.status == "done"
     with pytest.raises(FreezeBlocked) as exc:
         do_freeze(ws)
-    assert "case1" in exc.value.message and "later" in exc.value.message
+    assert "coquill_generated_1" in exc.value.message and "later" in exc.value.message
+
+
+@pytest.mark.req("AUT-8", "AUT-9", "AUT-2")
+def test_adopted_pack_keeps_its_named_cases_through_two_freezes(tmp_path):
+    """An adopted pack with two named regression cases: freeze adds its
+    generated cases beside them, both freezes keep them, nothing is
+    duplicated, and every case passes under `test`."""
+    import contextlib
+    import io
+    import shutil
+
+    from coquill_engine import cli, yamlio
+    from coquill_engine.authoring.packtest import run_pack_tests
+
+    from test_prove_support import SPIKE2_TEMPLATE, p1_answers, project
+
+    paths = project(tmp_path)
+    pack = paths.templates / "nda"
+    (pack / "tests").mkdir(parents=True)
+    shutil.copy2(SPIKE2_TEMPLATE, pack / "nda.docx")
+
+    def run(*argv, body=None):
+        args = list(argv) + ["--project", str(paths.root), "--json"]
+        if body is not None:
+            f = tmp_path / f"b{len(list(tmp_path.glob('b*.yaml')))}.yaml"
+            f.write_text(body, encoding="utf-8")
+            args += ["--in", str(f)]
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = cli.main(args)
+        return code, json.loads(buf.getvalue())
+
+    # Two named cases, expected text from fills of the pack as it stands.
+    second = dict(p1_answers(), party_2_name="Northlake Example LLP")
+    for case, answers in (("helios", p1_answers()), ("northlake", second)):
+        f = pack / "tests" / f"{case}.answers.yaml"
+        f.write_text(yamlio.dump(answers), encoding="utf-8")
+        code, out = run("fill", "nda", "--answers", str(f), "--no-pdf")
+        assert code == 0, out
+        txt = next(o["path"] for o in out["outputs"] if o["kind"] == "txt")
+        (pack / "tests" / f"{case}.expected.txt").write_text(
+            (paths.root / txt).read_text("utf-8"), encoding="utf-8"
+        )
+    named = {p.name: sha(p) for p in (pack / "tests").iterdir()}
+
+    code, out = run(
+        "adopt",
+        "nda",
+        body="confirmed_by: Pat Example\nsources:\n  nda.docx: {origin: firm NDA "
+        "form, share_scope: firm, reuse: {basis: firm_form, quote: ours}}\n!end\n",
+    )
+    assert code == 0, out
+    draft = (paths.root / "authoring" / "nda" / "overlay.draft.yaml").read_text()
+    for version in ("1.0.0", "1.1.0"):
+        assert run("author", "enrich", "author/nda", body=draft + "!end\n")[0] == 0
+        code, out = run(
+            "author",
+            "prove",
+            "author/nda",
+            body=yamlio.dump({"helios": p1_answers()}) + "!end\n",
+        )
+        assert code == 0, out
+        code, out = run(
+            "author",
+            "freeze",
+            "author/nda",
+            "--version",
+            version,
+            body="by: Pat Example\n!end\n",
+        )
+        assert code == 0, out.get("error")
+        files = sorted(p.name for p in (pack / "tests").iterdir())
+        assert files == sorted(
+            list(named)
+            + [
+                f"coquill_generated_{n}.{kind}"
+                for n in (1, 2)
+                for kind in ("answers.yaml", "expected.txt")
+            ]
+        )
+        for name, digest in named.items():
+            assert sha(pack / "tests" / name) == digest  # never rewritten
+        assert (
+            sorted(p.name for p in (pack / "versions" / version / "tests").iterdir())
+            == files
+        )
+        results = run_pack_tests(pack)
+        assert sorted(r[0] for r in results) == [
+            "coquill_generated_1",
+            "coquill_generated_2",
+            "helios",
+            "northlake",
+        ]
+        assert all(r[1] for r in results), [r for r in results if not r[1]]
+        assert any("2 of the author's kept" in s for s in out["payload"]["summary"])
+
+
+@pytest.mark.req("AUT-8", "AUT-9")
+def test_a_clashing_case_name_is_refused(tmp_path):
+    from coquill_engine.errors import FreezeBlocked
+
+    paths, ws = proved(tmp_path)
+    pack = paths.templates / "nda"
+    (pack / "tests").mkdir(parents=True)
+    (pack / "tests" / "mine.answers.yaml").write_text("purpose: one\n")
+    (ws.dir / "tests").mkdir()
+    (ws.dir / "tests" / "mine.answers.yaml").write_text("purpose: two\n")
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert "mine.answers.yaml" in exc.value.message
+    assert (pack / "tests" / "mine.answers.yaml").read_text() == "purpose: one\n"
+    (ws.dir / "tests" / "mine.answers.yaml").unlink()
+    (ws.dir / "tests" / "coquill_generated_1.answers.yaml").write_text("x: y\n")
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert "reserved" in exc.value.message
