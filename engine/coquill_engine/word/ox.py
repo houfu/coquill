@@ -99,6 +99,44 @@ def serialize(root: Any) -> bytes:
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
 
 
+def element(name: str, attrib: dict[str, str] | None = None, text: str | None = None):
+    """New element; ``name`` and qualified attribute keys in ``prefix:local``
+    form (keys without a prefix stay unqualified, e.g. ``Id`` in rels)."""
+    etree = _etree()
+    el = etree.Element(
+        q(name), {(q(k) if ":" in k else k): v for k, v in (attrib or {}).items()}
+    )
+    if text is not None:
+        el.text = text
+    return el
+
+
+def subelement(parent: Any, name: str, attrib: dict[str, str] | None = None):
+    el = element(name, attrib)
+    parent.append(el)
+    return el
+
+
+def c14n(el: Any) -> bytes:
+    """Canonical XML (C14N 1.0) of an element, for equality checks."""
+    etree = _etree()
+    return etree.tostring(el, method="c14n")
+
+
+def tostring(el: Any) -> str:
+    etree = _etree()
+    return etree.tostring(el, encoding="unicode")
+
+
+def localname(el: Any) -> str:
+    tag = el.tag
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def is_element(el: Any) -> bool:
+    return isinstance(el.tag, str)
+
+
 class Package:
     """An opened .docx: ``parts`` maps part name -> bytes; ``xml(name)``
     parses lazily with lxml; ``save(path)`` writes every untouched part
