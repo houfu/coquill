@@ -45,6 +45,6 @@ The Orchestrator invokes sub-skills via prompt-level instructions. Analyzer, Ren
 
 ## When Working on This Project
 
-- Specs: `coquill_v2_spec.md` (v2), `coquill_mvp_spec.md` (original MVP)
+- Specs: `coquill_v4_prd/` (v4 PRD and build plan; `01-architecture.md` governs), `coquill_v2_spec.md` (v2), `coquill_mvp_spec.md` (original MVP)
 - Test templates go in `templates/` subdirectories; rendered output goes to `output/`
 - Never overwrite template files
