@@ -51,7 +51,8 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             f"template sha256 {rec.template_sha256[:16]}…; written to "
             f"{rec.snapshot_dir} and {rec.pack_dir}",
             f"scrubbed: {', '.join(rec.scrubbed) or 'nothing'}",
-            f"{len(rec.tests) // 2} regression test(s) from invented values",
+            f"regression tests: {_cases(rec.tests, True)} generated from invented "
+            f"values, {_cases(rec.tests, False)} of the author's kept",
             "leak check: no source value in any pack file",
         ]
         if rec.reported:
@@ -97,3 +98,13 @@ def _proposed_defaults(ws, accepted: set[str]) -> list[str]:
             if g.default is not None and f"{name}.{attr}" not in accepted:
                 out.append(f"{name}.{attr}")
     return out
+
+
+def _cases(files: list[str], generated: bool) -> int:
+    from coquill_engine.authoring.freeze import GENERATED
+
+    return sum(
+        1
+        for f in files
+        if ".answers." in f and f.startswith(f"tests/{GENERATED}") == generated
+    )
