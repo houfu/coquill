@@ -1,0 +1,8 @@
+== render.py coerce_booleans: free-text answer 'No' for additional_terms
+    "passed": true,
+Additional Terms cell renders as: 'False'
+== render.py with '&' in a FOOTER variable (d2 template)
+  File "src/lxml/parser.pxi", line 690, in lxml.etree._raiseParseError
+  File "<string>", line 1
+lxml.etree.XMLSyntaxError: EntityRef: expecting ';', line 1, column 914
+exit=0

@@ -1,0 +1,17 @@
+comments: 15 authors: ['CoQuill']
+PASS comment 0 wraps {{ purpose }} | text names its tag: True
+PASS comment 1 wraps {{ effective_date }} | text names its tag: True
+PASS comment 2 wraps {{ term_of_nda }} | text names its tag: True
+PASS comment 3 wraps {{ confidentiality_period }} | text names its tag: True
+PASS comment 4 wraps {{ governing_law }} | text names its tag: True
+PASS comment 5 wraps {{ courts }} | text names its tag: True
+PASS comment 6 wraps {{ additional_terms }} | text names its tag: True
+PASS comment 7 wraps {{ party_1_name }} | text names its tag: True
+PASS comment 8 wraps {{ party_1_signatory_name }} | text names its tag: True
+PASS comment 9 wraps {{ party_1_signatory_title }} | text names its tag: True
+PASS comment 10 wraps {{ party_1_signature_date }} | text names its tag: True
+PASS comment 11 wraps {{ party_2_name }} | text names its tag: True
+PASS comment 12 wraps {{ party_2_signatory_name }} | text names its tag: True
+PASS comment 13 wraps {{ party_2_signatory_title }} | text names its tag: True
+PASS comment 14 wraps {{ party_2_signature_date }} | text names its tag: True
+RESULT: PASS

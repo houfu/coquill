@@ -1,0 +1,312 @@
+01_elif:
+  variables:
+  - - t
+    - text
+  conditionals:
+  - condition: t == 'a'
+    gate_type: equality
+    gate_variable: t
+    gate_value: a
+    if_variables:
+    - x_a
+    - x_b
+    else_variables:
+    - x_c
+  loops: []
+  dependencies:
+    t:
+    - x_a
+    - x_b
+    - x_c
+  render: B 2
+02_if_in_for:
+  variables:
+  - - p.is_company
+    - boolean
+  conditionals:
+  - condition: p.is_company
+    gate_type: boolean
+    if_variables:
+    - p.reg_no
+    else_variables: []
+  loops:
+  - collection: parties
+    loop_var: p
+    vars:
+    - name
+  dependencies:
+    p.is_company:
+    - p.reg_no
+  render: A reg 123
+03_for_in_if:
+  variables:
+  - - tail
+    - text
+  - - has_parties
+    - boolean
+  conditionals:
+  - condition: has_parties
+    gate_type: boolean
+    if_variables: []
+    else_variables: []
+  loops:
+  - collection: parties
+    loop_var: p
+    vars:
+    - name
+  dependencies: {}
+  render: A end T
+04_if_in_if:
+  variables:
+  - - top
+    - text
+  - - a
+    - boolean
+  - - b
+    - boolean
+  conditionals:
+  - condition: a
+    gate_type: boolean
+    if_variables:
+    - outer
+    else_variables: []
+  - condition: b
+    gate_type: boolean
+    if_variables:
+    - inner
+    else_variables: []
+  loops: []
+  dependencies:
+    a:
+    - outer
+    b:
+    - inner
+  render: IOT
+05_and_or:
+  variables:
+  - - a and b
+    - boolean
+  - - c or d
+    - boolean
+  - - not e
+    - boolean
+  conditionals:
+  - condition: a and b
+    gate_type: boolean
+    if_variables:
+    - both
+    else_variables: []
+  - condition: c or d
+    gate_type: boolean
+    if_variables:
+    - either
+    else_variables: []
+  - condition: not e
+    gate_type: boolean
+    if_variables:
+    - note
+    else_variables: []
+  loops: []
+  dependencies:
+    a and b:
+    - both
+    c or d:
+    - either
+    not e:
+    - note
+  render: BEN
+06_neq_in:
+  variables:
+  - - t != 'x'
+    - boolean
+  - - t in ['a','b']
+    - boolean
+  conditionals:
+  - condition: t != 'x'
+    gate_type: boolean
+    if_variables:
+    - v1
+    else_variables: []
+  - condition: t in ['a','b']
+    gate_type: boolean
+    if_variables:
+    - v2
+    else_variables: []
+  loops: []
+  dependencies:
+    t != 'x':
+    - v1
+    t in ['a','b']:
+    - v2
+  render: '12'
+07_filters:
+  variables:
+  - - party_name
+    - text
+  conditionals: []
+  loops: []
+  dependencies: {}
+  render: X 1.23 none P
+08_expressions:
+  variables: []
+  conditionals: []
+  loops: []
+  dependencies: {}
+  render: 6 A B 1 v
+09_loop_index:
+  variables:
+  - - loop.index
+    - text
+  conditionals: []
+  loops:
+  - collection: items
+    loop_var: i
+    vars:
+    - text
+  dependencies: {}
+  render: 1. a2. b
+10_smart_quotes:
+  variables:
+  - - jurisdiction == “siac”
+    - boolean
+  conditionals:
+  - condition: jurisdiction == “siac”
+    gate_type: boolean
+    if_variables:
+    - seat
+    else_variables: []
+  loops: []
+  dependencies:
+    jurisdiction == “siac”:
+    - seat
+  render: 'ERROR TemplateSyntaxError: unexpected char ''“'' at 22'
+11_ws_control:
+  variables:
+  - - a
+    - boolean
+  conditionals:
+  - condition: a
+    gate_type: boolean
+    if_variables:
+    - x_val
+    else_variables: []
+  loops: []
+  dependencies:
+    a:
+    - x_val
+  render: X
+12_set_macro:
+  variables:
+  - - full
+    - text
+  - - v
+    - text
+  conditionals: []
+  loops: []
+  dependencies: {}
+  render: ABZ
+13_for_tuple:
+  variables:
+  - - k
+    - text
+  - - v
+    - text
+  conditionals: []
+  loops: []
+  dependencies: {}
+  render: a=1
+14_for_else:
+  variables:
+  - - empty_msg
+    - text
+  conditionals: []
+  loops:
+  - collection: items
+    loop_var: i
+    vars:
+    - n
+  dependencies: {}
+  render: none
+15_dq_nospace:
+  variables:
+  - - t
+    - text
+  conditionals:
+  - condition: t=="a"
+    gate_type: equality
+    gate_variable: t
+    gate_value: a
+    if_variables:
+    - v
+    else_variables: []
+  loops: []
+  dependencies:
+    t:
+    - v
+  render: '1'
+16_attr_dotted_toplevel:
+  variables:
+  - - client.name
+    - text
+  - - client.address
+    - text
+  conditionals: []
+  loops: []
+  dependencies: {}
+  render: C Ad
+17_comment:
+  variables:
+  - - hidden
+    - text
+  - - shown
+    - text
+  conditionals: []
+  loops: []
+  dependencies: {}
+  render: S
+18_func_call:
+  variables: []
+  conditionals: []
+  loops: []
+  dependencies: {}
+  render: 'ERROR UndefinedError: ''country_name'' is undefined'
+19_unclosed_if:
+  variables:
+  - - a
+    - boolean
+  conditionals:
+  - condition: a
+    gate_type: boolean
+    if_variables:
+    - x_val
+    else_variables: []
+  loops: []
+  dependencies:
+    a:
+    - x_val
+  render: 'ERROR TemplateSyntaxError: Unexpected end of template. Jinja was looking for the following tags: ''elif'' or ''else'' or ''endif''. The innermost block that needs to be closed is ''if''.'
+20_if_eq_number:
+  variables:
+  - - count == 2
+    - boolean
+  - - flag == true
+    - boolean
+  conditionals:
+  - condition: count == 2
+    gate_type: boolean
+    if_variables:
+    - v
+    else_variables: []
+  - condition: flag == true
+    gate_type: boolean
+    if_variables:
+    - w
+    else_variables: []
+  loops: []
+  dependencies:
+    count == 2:
+    - v
+    flag == true:
+    - w
+  render: VW
+

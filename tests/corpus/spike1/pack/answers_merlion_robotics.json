@@ -1,0 +1,27 @@
+{
+  "agreement_date": "12 January 2026",
+  "client_name": "Merlion Robotics Pte. Ltd.",
+  "client_address": "71 Ayer Rajah Crescent, #05-12, Singapore 139951",
+  "client_email": "legal@merlionrobotics.example",
+  "consultant_name": "Priya Raman",
+  "consultant_address": "22 Jalan Kembangan, Singapore 419127",
+  "consultant_email": "priya@ramanadvisory.example",
+  "services_description": "Design and delivery of a warehouse automation feasibility study, including site surveys, vendor shortlisting and a final written report",
+  "milestones": [
+    {"number": "3.1", "title": "Site survey", "description": "On-site assessment of the Tuas and Jurong warehouses", "due_date": "30 January 2026"},
+    {"number": "3.2", "title": "Vendor shortlist", "description": "Comparison of at least four automation vendors with pricing", "due_date": "27 February 2026"},
+    {"number": "3.3", "title": "Final report", "description": "Written feasibility report and board presentation", "due_date": "31 March 2026"}
+  ],
+  "compensation_amount": "48,000",
+  "payment_terms": "40% on signing, 30% on delivery of the vendor shortlist, 30% on acceptance of the final report",
+  "include_bank_details": true,
+  "bank_name": "DBS Bank Ltd",
+  "bank_account_name": "Raman Advisory",
+  "bank_account_number": "003-918274-5",
+  "bank_swift_code": "DBSSSGSG",
+  "include_ip_clause": true,
+  "governing_law": "Singapore",
+  "arbitration_institution": "Singapore International Arbitration Centre",
+  "client_signature_date": "12 January 2026",
+  "consultant_signature_date": "13 January 2026"
+}

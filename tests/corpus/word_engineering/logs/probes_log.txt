@@ -1,0 +1,45 @@
+
+=== P1 
+sections=1 err=None body='Body Acme {{ 7*7 }} Ltd' footnote='Signed for Acme {{ 7*7 }} Ltd'
+sections=2 err=None body='Body Acme {{ 7*7 }} Ltd' footnote='Signed for Acme 49 Ltd'
+
+=== P2 
+sandbox=False err=None body='Hello r2_word'
+sandbox=True err=SecurityError: access to attribute '__init__' of 'type' object is unsafe. body=''
+sandbox normal template: None 'A&amp;B;C;'
+
+=== P3 
+value='Line1\x0bLine2' err=XMLSyntaxError: PCDATA invalid Char value 11, line 1, column 202 (<string>, line 1) body=''
+value='Bell\x07x' err=None body='Addr: Bellx end'
+value='ok\tTab' err=None body='Addr: okTab end'
+body-only \x0b err=None body='Addr: Line1Line2 end'
+
+=== P4 
+nbsp             vars={'x'}
+endash_ws        vars=TemplateSyntaxError: unexpected char '–' at 195
+emdash           vars=TemplateSyntaxError: unexpected char '—' at 197
+ellipsis         vars={'x'}
+fullwidth_brace  vars=set()
+smart_in_filter  vars=TemplateAssertionError: No filter named 'date'.
+  File "<introspection>", line 1
+nbsp_in_block    vars={'y'}
+
+=== P5 
+cell after false branch: None | w:p in cell: no tc | 
+y=True err=None sectPr count=2 landscape=True
+y=False err=None sectPr count=1 landscape=False
+
+=== P6 
+undeclared: {'party'}
+err None | endnote: Endnote {{ party }} | comment: Check {{ party }} with client Helios
+
+=== P7 
+err None
+docProps/core.xml -> 
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>NDA - Helios Grid (signed)</dc:title><dc:creator>Jane Partner</dc:creator><cp:lastModifiedBy>Jane Partner</cp:lastModifiedBy><cp:revision>42</cp:re
+docProps/app.xml -> <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Template>ClientX_Precedent.dotm</Template><Company>Helios Grid Pte Ltd</Company><TotalTime>317</TotalTime></Properties>
+docProps/custom.xml -> <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="DocID"><vt:lpwstr>ACTIVE/123456.1</vt:lpwstr></property><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="3" name="ClientMatter"><vt:lpwstr>HEL-0
+word/settings.xml -> 
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:attachedTemplate r:id="rT"/><w:rsids><w:rsidRoot w:val="00A1B2C3"/><w:rsid w:val="00A1B2C3"/></w:rsids></w:settings>
+has_schedule=True err=None sections=2 footerRefs=1 -> main text now in a landscape-only section: False
+has_schedule=False err=None sections=1 footerRefs=0 -> main text now in a landscape-only section: True

@@ -1,0 +1,21 @@
+{
+  "agreement_date": "3 August 2026",
+  "client_name": "Northwind Hospitality Group LLC",
+  "client_address": "400 Harbor Street, Suite 210, Portland, OR 97204, United States",
+  "client_email": "ops@northwindhospitality.example",
+  "consultant_name": "Daniel Okafor",
+  "consultant_address": "18 Alder Lane, Seattle, WA 98101, United States",
+  "consultant_email": "daniel@okaforconsulting.example",
+  "services_description": "Review of guest loyalty programme terms and preparation of a revised pricing model",
+  "milestones": [
+    {"number": "3.1", "title": "Pricing model", "description": "Delivery of the revised pricing model spreadsheet and summary memo", "due_date": "15 September 2026"}
+  ],
+  "compensation_amount": "12,500",
+  "payment_terms": "Payable in full within 30 days of invoice",
+  "include_bank_details": false,
+  "include_ip_clause": false,
+  "governing_law": "the State of Oregon",
+  "arbitration_institution": "American Arbitration Association",
+  "client_signature_date": "3 August 2026",
+  "consultant_signature_date": "4 August 2026"
+}

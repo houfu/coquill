@@ -1,0 +1,13 @@
+### probe5a2
+emptycell None True
+rowless None w:tr count 0
+### probe5c
+has_schedule=True err=None sections=2 footerRefs=1 -> main text now in a landscape-only section: False
+has_schedule=False err=None sections=1 footerRefs=0 -> main text now in a landscape-only section: True
+### probe8
+err None bookmark names ['_Ref123456', '_Ref123456', '_Ref123456'] ids ['7', '7', '7'] paraIds ['1A2B3C4D', '1A2B3C4D', '1A2B3C4D']
+### probe9
+err None commentRangeStart 0 commentRangeEnd 1 bookmarkStart 0 bookmarkEnd 1
+### probe10
+dotx ERR ValueError file 'word_engineering/scripts/../out/p10.dotx' is not a Word 
+docm ERR ValueError file 'word_engineering/scripts/../out/p10.docm' is not a Word 

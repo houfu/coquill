@@ -1,0 +1,324 @@
+{
+ "source": "spike2/in/p1.docx",
+ "compared_with": "spike2/in/p2.docx",
+ "author": "CoQuill",
+ "entries": [
+  {
+   "var": "purpose",
+   "tag": "{{ purpose }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl1/tr1/tc1/p0",
+    "idx": 7
+   },
+   "expected_paragraph_text": "Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia",
+   "start": 0,
+   "end": 94,
+   "literal": "Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia",
+   "p1_value": "Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia",
+   "p2_value": "Discussing a possible software licensing arrangement for clinical scheduling tools",
+   "diff_id": "D01",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia' with {{ purpose }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia'; precedent 2 (Northlake / Calder, Sep 2026) has 'Discussing a possible software licensing arrangement for clinical scheduling tools' at the same place (D01). Question: Is the whole Purpose sentence free text, or is there fixed wording you always use?",
+   "question": "Is the whole Purpose sentence free text, or is there fixed wording you always use?"
+  },
+  {
+   "var": "effective_date",
+   "tag": "{{ effective_date }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl1/tr2/tc1/p0",
+    "idx": 9
+   },
+   "expected_paragraph_text": "14 April 2026",
+   "start": 0,
+   "end": 13,
+   "literal": "14 April 2026",
+   "p1_value": "14 April 2026",
+   "p2_value": "2 September 2026",
+   "diff_id": "D02",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced '14 April 2026' with {{ effective_date }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has '14 April 2026'; precedent 2 (Northlake / Calder, Sep 2026) has '2 September 2026' at the same place (D02). Question: Effective Date = party 1's signing date in both precedents. Should the date be one answer filled in twice, or two answers?",
+   "question": "Effective Date = party 1's signing date in both precedents. Should the date be one answer filled in twice, or two answers?"
+  },
+  {
+   "var": "term_of_nda",
+   "tag": "{{ term_of_nda }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl1/tr3/tc1/p0",
+    "idx": 11
+   },
+   "expected_paragraph_text": "2 years from the Effective Date",
+   "start": 0,
+   "end": 31,
+   "literal": "2 years from the Effective Date",
+   "p1_value": "2 years from the Effective Date",
+   "p2_value": "1 year from the Effective Date",
+   "diff_id": "D03",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced '2 years from the Effective Date' with {{ term_of_nda }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has '2 years from the Effective Date'; precedent 2 (Northlake / Calder, Sep 2026) has '1 year from the Effective Date' at the same place (D03). Question: Both precedents end with 'from the Effective Date'. Keep that wording fixed and ask only for the period ('2 years'), or keep the whole cell as one answer (proposed)?",
+   "question": "Both precedents end with 'from the Effective Date'. Keep that wording fixed and ask only for the period ('2 years'), or keep the whole cell as one answer (proposed)?"
+  },
+  {
+   "var": "confidentiality_period",
+   "tag": "{{ confidentiality_period }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl1/tr4/tc1/p0",
+    "idx": 13
+   },
+   "expected_paragraph_text": "5 years from the date of disclosure",
+   "start": 0,
+   "end": 35,
+   "literal": "5 years from the date of disclosure",
+   "p1_value": "5 years from the date of disclosure",
+   "p2_value": "3 years from the date of disclosure, and for trade secrets for as long as they remain trade secrets",
+   "diff_id": "D04",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced '5 years from the date of disclosure' with {{ confidentiality_period }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has '5 years from the date of disclosure'; precedent 2 (Northlake / Calder, Sep 2026) has '3 years from the date of disclosure, and for trade secrets for as long as they remain trade secrets' at the same place (D04). Question: Precedent 2 adds a trade-secret carve-out. Keep it as free text (proposed), or offer it as a yes/no option?",
+   "question": "Precedent 2 adds a trade-secret carve-out. Keep it as free text (proposed), or offer it as a yes/no option?"
+  },
+  {
+   "var": "governing_law",
+   "tag": "{{ governing_law }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl1/tr5/tc1/p0",
+    "idx": 15
+   },
+   "expected_paragraph_text": "Singapore law ",
+   "start": 0,
+   "end": 13,
+   "literal": "Singapore law",
+   "p1_value": "Singapore law",
+   "p2_value": "the laws of the State of New York",
+   "diff_id": "D05",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Singapore law' with {{ governing_law }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Singapore law'; precedent 2 (Northlake / Calder, Sep 2026) has 'the laws of the State of New York' at the same place (D05). Question: Free text (proposed) or a list of choices (e.g. Singapore law / New York law)? Choices would let Courts follow automatically.",
+   "question": "Free text (proposed) or a list of choices (e.g. Singapore law / New York law)? Choices would let Courts follow automatically."
+  },
+  {
+   "var": "courts",
+   "tag": "{{ courts }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl1/tr6/tc1/p0",
+    "idx": 17
+   },
+   "expected_paragraph_text": "the courts of Singapore",
+   "start": 0,
+   "end": 23,
+   "literal": "the courts of Singapore",
+   "p1_value": "the courts of Singapore",
+   "p2_value": "the state and federal courts located in New York County, New York",
+   "diff_id": "D06",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'the courts of Singapore' with {{ courts }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'the courts of Singapore'; precedent 2 (Northlake / Calder, Sep 2026) has 'the state and federal courts located in New York County, New York' at the same place (D06). Question: Should Courts be derived from Governing Law, or asked separately (proposed)?",
+   "question": "Should Courts be derived from Governing Law, or asked separately (proposed)?"
+  },
+  {
+   "var": "additional_terms",
+   "tag": "{{ additional_terms }}",
+   "treatment": "candidate_variable_free_text",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl2/tr2/tc0/p0",
+    "idx": 22
+   },
+   "expected_paragraph_text": "None.",
+   "start": 0,
+   "end": 5,
+   "literal": "None.",
+   "p1_value": "None.",
+   "p2_value": "Section 3 (Exceptions) is amended so that Recipient must notify Discloser in writing within 10 business days of relying on any exception.",
+   "diff_id": "D07",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'None.' with {{ additional_terms }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'None.'; precedent 2 (Northlake / Calder, Sep 2026) has 'Section 3 (Exceptions) is amended so that Recipient must notify Discloser in writing within 10 business days of relying on any exception.' at the same place (D07). Question: Free text (as you instructed). 'None.' is what precedent 1 says when there are none. Keep 'None.' as the answer for 'no additional terms', or make the whole block optional?",
+   "question": "Free text (as you instructed). 'None.' is what precedent 1 says when there are none. Keep 'None.' as the answer for 'no additional terms', or make the whole block optional?"
+  },
+  {
+   "var": "party_1_name",
+   "tag": "{{ party_1_name }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc0/p0",
+    "idx": 27
+   },
+   "expected_paragraph_text": "Party Name: Helios Grid Pte. Ltd.",
+   "start": 12,
+   "end": 33,
+   "literal": "Helios Grid Pte. Ltd.",
+   "p1_value": "Helios Grid Pte. Ltd.",
+   "p2_value": "Northlake Medical Systems, Inc.",
+   "diff_id": "D08",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Helios Grid Pte. Ltd.' with {{ party_1_name }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Helios Grid Pte. Ltd.'; precedent 2 (Northlake / Calder, Sep 2026) has 'Northlake Medical Systems, Inc.' at the same place (D08). Question: Is party 1 always your client (the side using this form)?",
+   "question": "Is party 1 always your client (the side using this form)?"
+  },
+  {
+   "var": "party_1_signatory_name",
+   "tag": "{{ party_1_signatory_name }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc0/p4",
+    "idx": 31
+   },
+   "expected_paragraph_text": "Name and Title: Tan Wei Ling, Chief Executive Officer",
+   "start": 16,
+   "end": 28,
+   "literal": "Tan Wei Ling",
+   "p1_value": "Tan Wei Ling",
+   "p2_value": "Dr. Aisha Rahman",
+   "diff_id": "D09",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Tan Wei Ling' with {{ party_1_signatory_name }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Tan Wei Ling'; precedent 2 (Northlake / Calder, Sep 2026) has 'Dr. Aisha Rahman' at the same place (D09). Question: Name and title are split at the first comma. Is a split OK, or one answer 'Name, Title'?",
+   "question": "Name and title are split at the first comma. Is a split OK, or one answer 'Name, Title'?"
+  },
+  {
+   "var": "party_1_signatory_title",
+   "tag": "{{ party_1_signatory_title }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc0/p4",
+    "idx": 31
+   },
+   "expected_paragraph_text": "Name and Title: Tan Wei Ling, Chief Executive Officer",
+   "start": 30,
+   "end": 53,
+   "literal": "Chief Executive Officer",
+   "p1_value": "Chief Executive Officer",
+   "p2_value": "General Counsel",
+   "diff_id": "D09",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Chief Executive Officer' with {{ party_1_signatory_title }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Chief Executive Officer'; precedent 2 (Northlake / Calder, Sep 2026) has 'General Counsel' at the same place (D09). Question: See signatory name.",
+   "question": "See signatory name."
+  },
+  {
+   "var": "party_1_signature_date",
+   "tag": "{{ party_1_signature_date }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc0/p6",
+    "idx": 33
+   },
+   "expected_paragraph_text": "Date: 14 April 2026",
+   "start": 6,
+   "end": 19,
+   "literal": "14 April 2026",
+   "p1_value": "14 April 2026",
+   "p2_value": "2 September 2026",
+   "diff_id": "D10",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced '14 April 2026' with {{ party_1_signature_date }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has '14 April 2026'; precedent 2 (Northlake / Calder, Sep 2026) has '2 September 2026' at the same place (D10). Question: Equal to the Effective Date in both precedents. One answer or two (proposed: two)?",
+   "question": "Equal to the Effective Date in both precedents. One answer or two (proposed: two)?"
+  },
+  {
+   "var": "party_2_name",
+   "tag": "{{ party_2_name }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc1/p0",
+    "idx": 34
+   },
+   "expected_paragraph_text": "Party Name: Baker & Finch Energy LLP",
+   "start": 12,
+   "end": 36,
+   "literal": "Baker & Finch Energy LLP",
+   "p1_value": "Baker & Finch Energy LLP",
+   "p2_value": "Calder Health Analytics Ltd",
+   "diff_id": "D11",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Baker & Finch Energy LLP' with {{ party_2_name }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Baker & Finch Energy LLP'; precedent 2 (Northlake / Calder, Sep 2026) has 'Calder Health Analytics Ltd' at the same place (D11). Question: Party names can contain '&' (Baker & Finch). OK to keep as free text?",
+   "question": "Party names can contain '&' (Baker & Finch). OK to keep as free text?"
+  },
+  {
+   "var": "party_2_signatory_name",
+   "tag": "{{ party_2_signatory_name }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc1/p4",
+    "idx": 38
+   },
+   "expected_paragraph_text": "Name and Title: Marcus Finch, Managing Partner",
+   "start": 16,
+   "end": 28,
+   "literal": "Marcus Finch",
+   "p1_value": "Marcus Finch",
+   "p2_value": "James O'Connor",
+   "diff_id": "D12",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Marcus Finch' with {{ party_2_signatory_name }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Marcus Finch'; precedent 2 (Northlake / Calder, Sep 2026) has \"James O'Connor\" at the same place (D12). Question: As for party 1.",
+   "question": "As for party 1."
+  },
+  {
+   "var": "party_2_signatory_title",
+   "tag": "{{ party_2_signatory_title }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc1/p4",
+    "idx": 38
+   },
+   "expected_paragraph_text": "Name and Title: Marcus Finch, Managing Partner",
+   "start": 30,
+   "end": 46,
+   "literal": "Managing Partner",
+   "p1_value": "Managing Partner",
+   "p2_value": "Director",
+   "diff_id": "D12",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced 'Managing Partner' with {{ party_2_signatory_title }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has 'Managing Partner'; precedent 2 (Northlake / Calder, Sep 2026) has 'Director' at the same place (D12). Question: As for party 1.",
+   "question": "As for party 1."
+  },
+  {
+   "var": "party_2_signature_date",
+   "tag": "{{ party_2_signature_date }}",
+   "treatment": "candidate_variable",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/tbl3/tr2/tc1/p6",
+    "idx": 40
+   },
+   "expected_paragraph_text": "Date: 15 April 2026",
+   "start": 6,
+   "end": 19,
+   "literal": "15 April 2026",
+   "p1_value": "15 April 2026",
+   "p2_value": "4 September 2026",
+   "diff_id": "D13",
+   "format_policy": "first_char",
+   "comment": "CoQuill: replaced '15 April 2026' with {{ party_2_signature_date }}. Evidence: precedent 1 (Helios Grid / Baker & Finch, Apr 2026) has '15 April 2026'; precedent 2 (Northlake / Calder, Sep 2026) has '4 September 2026' at the same place (D13). Question: Usually blank when the form is generated and filled in at signing? Keep as a variable (proposed) or leave blank?",
+   "question": "Usually blank when the form is generated and filled in at signing? Keep as a variable (proposed) or leave blank?"
+  }
+ ],
+ "classification": {
+  "D01": "candidate_variable",
+  "D02": "candidate_variable",
+  "D03": "candidate_variable",
+  "D04": "candidate_variable",
+  "D05": "candidate_variable",
+  "D06": "candidate_variable",
+  "D07": "candidate_variable_free_text",
+  "D08": "candidate_variable",
+  "D09": "candidate_variable",
+  "D10": "candidate_variable",
+  "D11": "candidate_variable",
+  "D12": "candidate_variable",
+  "D13": "candidate_variable",
+  "D14": "unresolved_tracked_change",
+  "D15": "one_off_negotiated_edit"
+ }
+}

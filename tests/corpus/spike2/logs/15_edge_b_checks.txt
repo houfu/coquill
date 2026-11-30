@@ -1,0 +1,186 @@
+######## p_if_around_table
+-- skill XSD validate render_true (new errors vs p1)
+Paragraphs: 62 → 62 (0)
+All validations PASSED!
+-- skill XSD validate render_false (new errors vs p1)
+Paragraphs: 62 → 59 (-3)
+All validations PASSED!
+-- true branch vs precedent 2
+NOISE(edge whitespace)       document/tbl1/tr5/tc1/p0 edge_whitespace                insert ''->' '
+KNOWN(unaccepted insertion,  document/p23       tracked_change_in_precedent    ins by J. O'Connor: ' Nothing in this NDA grants a licence by implication or estoppel.' (precedent shows it; render has no tracked changes)
+KNOWN(one-off negotiated edi document/p26       text                           delete ' serious and'->''
+compared 64 paragraphs; deviations=3 unexpected=0
+-- AST / docxtpl
+Traceback (most recent call last):
+  File "spike2/scripts/analyse_vars.py", line 66, in <module>
+    main(sys.argv[1])
+  File "spike2/scripts/analyse_vars.py", line 54, in main
+    structure=[s for s in structure(ast) if s["kind"] != "name" or s["scope"]])
+                          ^^^^^^^^^^^^^^
+  File "spike2/scripts/analyse_vars.py", line 36, in structure
+    walk(ast, [])
+  File "spike2/scripts/analyse_vars.py", line 35, in walk
+    walk(c, scope)
+  File "spike2/scripts/analyse_vars.py", line 21, in walk
+    out.append(dict(kind="if", test=sorted(meta.find_undeclared_variables(jinja2.nodes.Template([nodes.Output([n.test])]))), scope=scope))
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/meta.py", line 54, in find_undeclared_variables
+    codegen.visit(ast)
+  File "site-packages/jinja2/visitor.py", line 40, in visit
+    return f(node, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/compiler.py", line 833, in visit_Template
+    eval_ctx = EvalContext(self.environment, self.name)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/nodes.py", line 80, in __init__
+    if callable(environment.autoescape):
+                ^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'autoescape'
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys; d=json.load(sys.stdin); print('docxtpl vars:',len(d['docxtpl_get_undeclared']),'agree:',d['agree']); print('AST structure:', [s for s in d['per_part']['word/document.xml']['structure'] if s['kind']=='if'])
+                       ~~~~~~~~~^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/__init__.py", line 293, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+-- repo analyze.py
+  Variables: 0
+  Conditionals: 0
+  Loops: 0
+conditionals: []
+additional_terms entry: []
+######## tr_if_all_rows
+-- skill XSD validate render_true (new errors vs p1)
+Paragraphs: 62 → 62 (0)
+All validations PASSED!
+-- skill XSD validate render_false (new errors vs p1)
+Paragraphs: 62 → 59 (-3)
+All validations PASSED!
+-- true branch vs precedent 2
+NOISE(edge whitespace)       document/tbl1/tr5/tc1/p0 edge_whitespace                insert ''->' '
+KNOWN(unaccepted insertion,  document/p23       tracked_change_in_precedent    ins by J. O'Connor: ' Nothing in this NDA grants a licence by implication or estoppel.' (precedent shows it; render has no tracked changes)
+KNOWN(one-off negotiated edi document/p26       text                           delete ' serious and'->''
+compared 64 paragraphs; deviations=3 unexpected=0
+-- AST / docxtpl
+Traceback (most recent call last):
+  File "spike2/scripts/analyse_vars.py", line 66, in <module>
+    main(sys.argv[1])
+  File "spike2/scripts/analyse_vars.py", line 54, in main
+    structure=[s for s in structure(ast) if s["kind"] != "name" or s["scope"]])
+                          ^^^^^^^^^^^^^^
+  File "spike2/scripts/analyse_vars.py", line 36, in structure
+    walk(ast, [])
+  File "spike2/scripts/analyse_vars.py", line 35, in walk
+    walk(c, scope)
+  File "spike2/scripts/analyse_vars.py", line 21, in walk
+    out.append(dict(kind="if", test=sorted(meta.find_undeclared_variables(jinja2.nodes.Template([nodes.Output([n.test])]))), scope=scope))
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/meta.py", line 54, in find_undeclared_variables
+    codegen.visit(ast)
+  File "site-packages/jinja2/visitor.py", line 40, in visit
+    return f(node, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/compiler.py", line 833, in visit_Template
+    eval_ctx = EvalContext(self.environment, self.name)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/nodes.py", line 80, in __init__
+    if callable(environment.autoescape):
+                ^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'autoescape'
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys; d=json.load(sys.stdin); print('docxtpl vars:',len(d['docxtpl_get_undeclared']),'agree:',d['agree']); print('AST structure:', [s for s in d['per_part']['word/document.xml']['structure'] if s['kind']=='if'])
+                       ~~~~~~~~~^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/__init__.py", line 293, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+-- repo analyze.py
+  Variables: 0
+  Conditionals: 0
+  Loops: 0
+conditionals: []
+additional_terms entry: []
+######## tr_if_value_rows
+-- skill XSD validate render_true (new errors vs p1)
+Paragraphs: 62 → 62 (0)
+All validations PASSED!
+-- skill XSD validate render_false (new errors vs p1)
+Paragraphs: 62 → 60 (-2)
+All validations PASSED!
+-- true branch vs precedent 2
+NOISE(edge whitespace)       document/tbl1/tr5/tc1/p0 edge_whitespace                insert ''->' '
+KNOWN(unaccepted insertion,  document/p23       tracked_change_in_precedent    ins by J. O'Connor: ' Nothing in this NDA grants a licence by implication or estoppel.' (precedent shows it; render has no tracked changes)
+KNOWN(one-off negotiated edi document/p26       text                           delete ' serious and'->''
+compared 64 paragraphs; deviations=3 unexpected=0
+-- AST / docxtpl
+Traceback (most recent call last):
+  File "spike2/scripts/analyse_vars.py", line 66, in <module>
+    main(sys.argv[1])
+  File "spike2/scripts/analyse_vars.py", line 54, in main
+    structure=[s for s in structure(ast) if s["kind"] != "name" or s["scope"]])
+                          ^^^^^^^^^^^^^^
+  File "spike2/scripts/analyse_vars.py", line 36, in structure
+    walk(ast, [])
+  File "spike2/scripts/analyse_vars.py", line 35, in walk
+    walk(c, scope)
+  File "spike2/scripts/analyse_vars.py", line 21, in walk
+    out.append(dict(kind="if", test=sorted(meta.find_undeclared_variables(jinja2.nodes.Template([nodes.Output([n.test])]))), scope=scope))
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/meta.py", line 54, in find_undeclared_variables
+    codegen.visit(ast)
+  File "site-packages/jinja2/visitor.py", line 40, in visit
+    return f(node, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/compiler.py", line 833, in visit_Template
+    eval_ctx = EvalContext(self.environment, self.name)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "site-packages/jinja2/nodes.py", line 80, in __init__
+    if callable(environment.autoescape):
+                ^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'NoneType' object has no attribute 'autoescape'
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import json,sys; d=json.load(sys.stdin); print('docxtpl vars:',len(d['docxtpl_get_undeclared']),'agree:',d['agree']); print('AST structure:', [s for s in d['per_part']['word/document.xml']['structure'] if s['kind']=='if'])
+                       ~~~~~~~~~^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/__init__.py", line 293, in load
+    return loads(fp.read(),
+        cls=cls, object_hook=object_hook,
+        parse_float=parse_float, parse_int=parse_int,
+        parse_constant=parse_constant, object_pairs_hook=object_pairs_hook, **kw)
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/__init__.py", line 346, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Library/Frameworks/Python.framework/Versions/3.13/lib/python3.13/json/decoder.py", line 363, in raw_decode
+    raise JSONDecodeError("Expecting value", s, err.value) from None
+json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+-- repo analyze.py
+  Variables: 0
+  Conditionals: 0
+  Loops: 0
+conditionals: []
+additional_terms entry: []

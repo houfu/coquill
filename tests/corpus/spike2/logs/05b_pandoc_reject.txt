@@ -1,0 +1,2 @@
+$ pandoc -t plain --wrap=none --track-changes=reject template_redline.docx  vs  pandoc -t plain --wrap=none --track-changes=reject p1.docx
+pandoc reject view IDENTICAL to original (      74 lines)

@@ -1,0 +1,16 @@
+plan entries: 15
+  purpose                    'Evaluating a potential joint venture for' -> 'Discussing a possible software licensing'
+  effective_date             '14 April 2026'                          -> '2 September 2026'
+  term_of_nda                '2 years from the Effective Date'        -> '1 year from the Effective Date'
+  confidentiality_period     '5 years from the date of disclosure'    -> '3 years from the date of disclosure, and'
+  governing_law              'Singapore law'                          -> 'the laws of the State of New York'
+  courts                     'the courts of Singapore'                -> 'the state and federal courts located in '
+  additional_terms           'None.'                                  -> 'Section 3 (Exceptions) is amended so tha'
+  party_1_name               'Helios Grid Pte. Ltd.'                  -> 'Northlake Medical Systems, Inc.'
+  party_1_signatory_name     'Tan Wei Ling'                           -> 'Dr. Aisha Rahman'
+  party_1_signatory_title    'Chief Executive Officer'                -> 'General Counsel'
+  party_1_signature_date     '14 April 2026'                          -> '2 September 2026'
+  party_2_name               'Baker & Finch Energy LLP'               -> 'Calder Health Analytics Ltd'
+  party_2_signatory_name     'Marcus Finch'                           -> "James O'Connor"
+  party_2_signatory_title    'Managing Partner'                       -> 'Director'
+  party_2_signature_date     '15 April 2026'                          -> '4 September 2026'

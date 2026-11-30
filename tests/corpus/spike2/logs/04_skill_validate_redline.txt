@@ -1,0 +1,32 @@
+$ python3 office/validate.py template_redline.docx --original p1.docx --author CoQuill -v
+PASSED - All XML files are well-formed
+PASSED - All namespace prefixes properly declared
+PASSED - All required IDs are unique
+Found 2 .rels files and 14 target files
+PASSED - All references are valid and all files are properly referenced
+PASSED - All content files are properly declared in [Content_Types].xml
+Validated 17 files:
+  - Valid: 17
+  - Skipped (no schema): 0
+  - With NEW errors: 0
+
+PASSED - No new XSD validation errors introduced
+PASSED - All whitespace is properly preserved
+PASSED - No w:t elements found within w:del elements
+PASSED - No w:delText elements within w:ins elements
+PASSED - All relationship ID references are valid
+PASSED - All paraId/durableId values within constraints
+PASSED - All comment markers properly paired
+PASSED - The edit defined no style id a second time
+
+Paragraphs: 62 → 62 (0)
+PASSED - All 30 change(s) against the original are properly tracked
+All validations PASSED!
+exit=0
+
+$ python3 office/validate.py template_redline.docx --original p1.docx
+Note: this document has tracked changes; they were not checked against the original (pass --author to check).
+
+Paragraphs: 62 → 62 (0)
+All validations PASSED!
+exit=0
