@@ -146,3 +146,7 @@ class Overlay:
     computed: dict[str, OverlayComputed] = field(default_factory=dict)
     hints: list[OverlayHint] = field(default_factory=list)
     scrub: OverlayScrub = field(default_factory=OverlayScrub)
+    #: Dotted key path (``fields.payment_method.choices.cheque``) -> 1-based
+    #: YAML line, filled by ``template.overlay.load_overlay`` for finding
+    #: locations. Not part of the YAML; never written back.
+    lines: dict[str, int] = field(default_factory=dict)

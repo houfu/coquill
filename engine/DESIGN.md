@@ -1,7 +1,7 @@
 # CoQuill v4 engine: Stage 1 design contract
 
 Status: frozen for Stage 1 builders, 2026-11-30; amended 2026-12-01 after independent review (15
-findings) and product check 1. Governs: `coquill_v4_prd/01-architecture.md`.
+findings) and product check 1; amended again 2026-12-01 to match wave 1 as built (§17 lists what changed). Governs: `coquill_v4_prd/01-architecture.md`.
 Source of truth for shapes: the dataclasses in `engine/coquill_engine/schema/`, the registry in
 `lint/registry.py`, the codes in `errors.py` and the parser in `cli.py`. This document explains them
 and fixes the behaviour around them. Where this text and those files disagree, the files win and this
@@ -35,7 +35,7 @@ cli.py ─► commands/* ─► job/*, render/*, template/*, authoring/*, upgrad
 | R7 Python 3.11 | No PEP 695 syntax, no `itertools.batched`, no nested same-quote f-strings, no 3.12+ stdlib. Black style. |
 | R8 Deterministic | Time comes from `context.RunContext.now` / `util.utc_now_iso()`, both honouring `COQUILL_NOW`. Never depend on `os.listdir` order: sort. |
 | R10 YAML | Every YAML read goes through `yamlio.load` (strings only, §8.6). Never call `yaml.safe_load`. |
-| R9 Writes | The engine writes only: the job folder, the authoring workspace, the pack's `.coquill/` cache (or the fallback cache), the notice file, and (at freeze) the pack. Every state file goes through `util.atomic_write` (T3). |
+| R9 Writes | The engine writes only: the job folder, the authoring workspace, the pack's `.coquill/` cache (or the fallback cache), the notice file, `<root>/.coquill/scratch` (the scratch marker), `<root>/.coquill/inbox/` (deleting ingested files), and (at freeze) the pack. Every state file goes through `util.atomic_write` (T3). |
 
 ## 2. Module map
 
@@ -51,7 +51,7 @@ are part of this contract.
 | `cli.py` (frozen) | argparse for every command; lazy dispatch to `commands.<module>.run`; prints one response; maps errors to exit codes; UTF-8 stdout | stdlib, errors, schema, protocol, context, paths | `build_parser()`, `main(argv) -> int`, `COMMANDS` |
 | `errors.py` (frozen) | Error taxonomy (§11) | stdlib | `ExitCode`, `CoquillError` and subclasses, `not_implemented(what)` |
 | `context.py` (frozen) | Per-call context | stdlib, paths | `RunContext(paths, now, stdin, json, argv)` |
-| `paths.py` (WP-E) | Project root discovery, connected vs scratch, well-known paths, id classification | stdlib | `discover(project, cwd=None) -> ProjectPaths`, `job_dir`, `job_file`, `workspace_dir`, `classify_id(id) -> "job"/"workspace"/"invalid"`, `JOB_ID_RE`, `WORKSPACE_ID_RE` |
+| `paths.py` (WP-E) | Project root discovery, connected vs scratch, well-known paths, id classification | stdlib | `discover(project, cwd=None) -> ProjectPaths`, `job_dir`, `job_file`, `workspace_dir`, `classify_id(id) -> "job"/"workspace"/"invalid"`, `pack_slug(name)`, `JOB_ID_RE`, `WORKSPACE_ID_RE`. `template_search` = the project's `templates/` only (plus an explicit path given to a command); no bundled examples ship inside the skill in Stage 1 |
 | `yamlio.py` (frozen) | The only YAML reader/writer: string-only scalars (§8.6) | PyYAML (lazy) | `load(text)`, `dump(obj)`, `to_bool(v, where=)`, `to_int(v, where=)` |
 | `util.py` (WP-E) | Hashing, atomic writes, file locks, clock | stdlib | `sha256_bytes`, `sha256_file`, `atomic_write(path, data)`, `FileLock(path, command=)`, `utc_now_iso()` |
 
@@ -68,24 +68,24 @@ are part of this contract.
 | `expr/environment.py` (WP-A2) | The single sandboxed environment | Jinja2 (lazy), values | `make_environment(purpose=)`, `ALLOWED_TESTS` |
 | `expr/evaluate.py` (WP-A2) | Tri-state truth and values, by Jinja itself | expr, schema | `Truth`, `truth(expr, context, answered=)`, `truth_for_item(expr, context, answered=, list_name=, index=, loop_var=)`, `value(expr, context)`, `reachable(compiled, context, answered)` |
 | `values/types.py` (WP-A1) | Short codes, suffix rules, limits | schema | `SHORT`, `SUFFIX_TYPES`, `BOOLEAN_PREFIXES`, `MAX_VALUE_CHARS` |
-| `values/normalise.py` (WP-A1) | Control characters by type | stdlib | `normalise(text, ftype) -> Normalised` |
+| `values/normalise.py` (WP-A1) | Control characters by type | stdlib | `normalise(text, ftype) -> Normalised`; raises `EncodingRefused` for NUL, U+FFFD or a lone surrogate |
 | `values/parse.py` (WP-A1) | Locale-aware parsing to canonical values | values | `parse_value(spec, text, today=, locale=) -> ParseResult`, `resolve_default(spec, today=)` |
-| `values/display.py` (WP-A1) | Display wrappers used in every context | stdlib | `Value` and subclasses, `PendingValue`, `PendingGate`, `wrap(...)`, `finalize(obj)` |
+| `values/display.py` (WP-A1) | Display wrappers used in every context | stdlib | `Value` and subclasses, `PendingValue`, `PendingGate`, `wrap(spec_type, canonical, fmt=, label=, display_mode=, mark=, choices=None)` (`choices`: the field's `ChoiceSpec`s, for label display), `finalize(obj)` |
 | `values/filters.py` (WP-A1) | The fixed filter set | stdlib | `FILTERS`, `TYPE_FILTERS`, `f_*` |
 | `values/locale.py` (WP-A1) | en-SG data | stdlib | constants |
 | `template/pack.py` (WP-A2) | Locate packs; choose the single template file (ENG-9) | stdlib | `Pack`, `choose_template(dir)`, `load_pack(name, search_dirs)`, `list_packs(dirs)`, `resolve_for_job(pack_dir, pack_name, template_sha256, search_dirs, override=)` |
 | `template/compiler.py` (WP-A2) | TemplateSource + overlay -> CompiledTemplate | expr, values, template, word (via `reader_for`), lint | `compile_pack(pack, cache_dirs=, allow_errors=)`, `compile_source(source, overlay, pack_name=, overlay_sha256=)` |
 | `template/cache.py` (WP-A2) | Content-hash cache (ENG-8) | stdlib, util | `cache_key`, `read_cache`, `write_cache` |
-| `template/overlay.py` (WP-B) | Load/validate overlay; merge; drift (ENG-7) | PyYAML (lazy), expr, values, lint | `load_overlay(path)`, `merge(compiled, overlay, template_sha256=)`, `dump_overlay(overlay)` |
+| `template/overlay.py` (WP-B) | Load/validate overlay; merge; drift (ENG-7) | PyYAML (lazy), expr, values, lint | `load_overlay(path)` (fills `Overlay.lines`: dotted key path → YAML line), `merge(compiled, overlay, template_sha256=)`, `dump_overlay(overlay)`. **To adopt (B):** store lines in the frozen `Overlay.lines` field instead of the private `_coquill_lines` attribute, and take `today=` in `merge` instead of reading `COQUILL_NOW` itself |
 | `template/find.py` (WP-D) | Rank packs for a request | stdlib, template.pack, overlay meta | `find(request, search_dirs, limit=) -> FindResult` |
 | `word/__init__.py` (WP-C1) | Choose the template reader | word | `reader_for()` |
-| `word/adapter.py` (WP-C1) | **The** docxtpl/python-docx adapter (ENG-20) | docxtpl, docx (lazy) | `available() -> Availability`, `read_template(path) -> TemplateSource`, `patch_xml(xml)`, `render(template, context, env, out)` |
-| `word/ox.py` (WP-C2) | lxml facade for faithful XML writes | lxml (lazy) | `NS`, `Package`, `open_package(path)` |
-| `word/parts.py` (WP-C1) | Part names -> Story | stdlib | `story_of(part)`, `RENDERED_PARTS` |
-| `word/structure.py` (WP-C2) | ENG-17 output checks; compile-time DOC lint | stdlib (zipfile+ElementTree) | `check_output(docx, expected_sections=)`, `lint_structure(source, tree)` |
+| `word/adapter.py` (WP-C1) | **The** docxtpl/python-docx adapter (ENG-20) | docxtpl, docx (lazy) | `available() -> Availability`, `read_template(path) -> TemplateSource`, `patch_xml(xml)`, `compile_text(...)` (the marked compile-time text of §4.2), `refusal(source)` (the ENG-15 refusal for tracked changes/comments), `render(template, context, env, out)` |
+| `word/ox.py` (WP-C2) | lxml facade for faithful XML writes | lxml (lazy) | `NS`, `q("w:p")` (Clark name), `parse_xml`, `serialize`, `open_package(path) -> Package` with `names`, `has(part)`, `read(part)`, `xml(part)`, `set_xml(part, root)`, `write(part, bytes)`, `remove(part)`, relationship helpers, `save(out)` |
+| `word/parts.py` (WP-C1) | Part names -> Story | stdlib | `story_of(part)`, `RENDERED_PARTS`, `paragraph_facts(...)`, `package_facts(...)`, `core_properties(...)` (stdlib readers shared by the adapter and an ENG-16 reader) |
+| `word/structure.py` (WP-C2) | ENG-17 output checks; compile-time DOC lint | stdlib (zipfile+ElementTree) | `check_output(docx, *, expected_sections=None, literal_values=())` (`literal_values`: answers that legitimately contain tag-like text, so OUT001 skips them), `count_sections(docx)`, `lint_structure(source, tree)` (ranges from the raw text, §6.3) |
 | `word/text.py` (WP-C2) | Plain-text rendition of outputs (§5.7) | stdlib | `docx_to_text(docx) -> str` |
 | `word/census.py` (WP-C2) | S0 construct census | stdlib | `census(path, source_id=) -> CensusReport` |
-| `word/scrub.py` (WP-C2) | Metadata scrub (ENG-18) | ox | `scrub(docx, out, keep=, remove=, tagged_properties=) -> ScrubResult`, `verify_scrubbed(docx, result, keep=)` (OUT010), `DEFAULT_SCRUB`, `REPORT_ONLY` |
+| `word/scrub.py` (WP-C2) | Metadata scrub (ENG-18) | ox | `scrub(docx, out, keep=, remove=, tagged_properties=) -> ScrubResult(removed, reported, refused, kept)` (`kept`: DEFAULT_SCRUB items left in place, which `verify_scrubbed` honours), `verify_scrubbed(docx, result, keep=)` (OUT010), `DEFAULT_SCRUB`, `REPORT_ONLY` |
 | `word/review.py` (WP-C2) | Review-copy highlighting (GEN-13) | ox | `highlight_marked(docx, out) -> int` |
 | `word/pdf.py` (WP-C1) | LibreOffice PDF, soft-fail (ENG-14) | stdlib | `find_soffice()`, `convert(docx, out_dir, timeout=) -> PdfResult` |
 | `render/context.py` (WP-C3) | The one context (§5.2) | values, expr, schema | `build_context(job, compiled, mode=, mark=)`, `answered(job)` |
@@ -218,9 +218,12 @@ Walk each rendered part's AST in order. Precedence for every attribute: overlay 
 - **Choices.** Overlay may add keys (`derived=False`) and labels. A template test against a value
   missing from the overlay's declared choices is TPL013 (error); a declared choice no branch tests is
   TPL014 (note). A choice field accepts only declared keys (derived plus overlay); free values are never
-  accepted. When `open_choice` is set (an `else` or `!=` branch exists) and no overlay key reaches it,
-  the compiler adds the key `other` (label "Something else", `derived=True`), so the `else` branch is
-  always selectable (report 10 §A2.4).
+  accepted. Ruling (coordinator to A2, 2026-12-01): a choice field derived from template tests
+  **always** gets the automatic key `other` (label "Something else", `derived=True`) unless the overlay
+  declares the field's choices, or the template's own literals already cover an explicit `else`. A test
+  chain with no `else` has an implicit empty `else`, so `other` is how the user says "none of these"
+  (report 10 §A2.4). Item fields of loops are named `list.attr` when they act as gates (`gates`, index,
+  hidden lines).
 - **Labels and asks.** Label = overlay `label` else the name with underscores as spaces, first letter
   capitalised (`counterparty_name` → `Counterparty name`). Ask = overlay `ask` else
   `What is the {label lower-case}?`; booleans `{Label}?`; lists `Add a {label}?`.
@@ -228,14 +231,15 @@ Walk each rendered part's AST in order. Precedence for every attribute: overlay 
   heading paragraph (style `Heading*` or `Title`) in the body; fields in first-occurrence order (body,
   then headers, footers, footnotes, docProps). Fields not named in any overlay group go after the
   groups, in document order.
-- **Structure lint.** `word.structure.lint_structure(source, tree)` maps tree nodes to paragraph ranges
-  by `lineno` and emits DOC findings (§6.3).
+- **Structure lint.** `word.structure.lint_structure(source, tree)` emits DOC findings (§6.3).
 
 ### 4.4 Cache (ENG-8, D13)
 
 `cache_key = sha256("\0".join([COMPILED_SCHEMA, ENGINE_VERSION, template_sha256, overlay_sha256 or "-"]))`.
 Locations, first writable wins: `<pack>/.coquill/compiled.json`; the job folder
-(`output/<job>/compiled.json`) when a job is in context; `<root>/.coquill/cache/<key>.json`. A cached file
+(`output/<job>/compiled.json`) when a job is in context; `<root>/.coquill/cache/<key>.json`. As built,
+`compile_pack(cache_dirs=[...])` reads each entry by its shape: a path ending in `.json` is that file; a
+directory named `cache` holds `<key>.json`; any other directory holds `compiled.json`. A cached file
 is used only when its `cache_key` field equals the computed key. mtime is never consulted. Compiling
 with errors (`allow_errors=True`, used by lint) is never cached.
 
@@ -318,7 +322,9 @@ highlighted.
 
 `expr.evaluate.truth(expr, context, answered)` returns `TRUE`/`FALSE`/`UNKNOWN`:
 
-1. If any name in `expr.names` (resolved per item for `item.*`) is not in `answered`, return `UNKNOWN`.
+1. The answered check is **per leaf**, not per expression: a leaf (step 2) whose names are not all in
+   `answered` is `UNKNOWN`; the whole expression is then decided by step 2's logic, so `a and b` with
+   `a` false and `b` unanswered is `FALSE`, and only an expression that step 2 cannot decide is `UNKNOWN`.
    A SKIPPED optional value counts as answered and is falsy. **A field with an author default and no
    entry counts as answered with its default from the start** (`render.context.answered` and
    `build_context` both apply it), so a defaulted gate opens or closes its branch immediately and never
@@ -375,8 +381,11 @@ requirements); keep the English user-facing.
 
 ### 6.3 Structure lint needs DOM facts, not lxml
 
-DOC findings come from `ParagraphFacts` (§4.2) plus the tree's paragraph ranges, so they work with
-either reader. Examples: DOC007 = a `{%p if %}` range covering every paragraph of a cell
+DOC findings come from `ParagraphFacts` (§4.2), so they work with either reader. As built,
+`lint_structure` finds condition and loop ranges itself by pairing the block tags (`{%p if %}` …
+`{%p endif %}`, `{%tr for %}` … `{%tr endfor %}`) in each paragraph's `raw_text`, and does not read
+`tree` (`TreeNode` has no end paragraph; the argument is kept for a later version and may be passed
+empty). Examples: DOC007 = a `{%p if %}` range covering every paragraph of a cell
 (`cell_paragraphs`); DOC008 = a `{%tr %}` range covering `row_count` rows; DOC009 = `has_sectpr` inside
 a condition range; DOC010 = anchors inside a loop range; DOC011 = a REF/PAGEREF/NOTEREF `fields` entry
 whose target bookmark's paragraph is inside a condition or loop; DOC006 = an anchor `pos` inside a tag
@@ -519,10 +528,16 @@ everywhere. `meta.locale` with any other value gives OVL011 and en-SG parsing; e
 flagged for confirmation anyway, so nothing is guessed silently. Timezone: `meta.timezone`, else
 `Asia/Singapore`; if `zoneinfo` has no data on the host, a fixed UTC+8 offset.
 
+Integers that Jinja itself produces (`loop.index`, `|length`, `|plural`'s count) are plain Python
+`int`s and print as plain digits (`1200`, never `1,200`); only `number`/`money` field values get
+thousands separators. Values in the job file are their JSON forms: ISO date string, decimal string,
+`{"amount", "currency"}`, `true`/`false`, choice key.
+
 ### 8.4 Control characters (ENG-3; report 13 item 2)
 
 `values.normalise.normalise(text, type)` runs on every value before parsing. All types: NFC; strip BOM;
-NUL or U+FFFD → the line is rejected ("encoding loss: re-send via --in"); U+E000/U+E001 removed. Single
+NUL, U+FFFD or a lone surrogate → `normalise` raises `EncodingRefused`, which `apply` reports as a
+rejected line ("encoding loss: re-send via --in"); U+E000/U+E001 removed. Single
 line types: CR, LF, VT (`\x0b`), TAB → one space; every other C0/C1 control removed; trimmed. `text_block`:
 CRLF/CR/VT → `\n`; TAB kept; other controls (BEL `\a`, FF `\f`, …) removed. No other control character
 reaches the renderer. Each character of report 13's table has a regression test.
@@ -677,11 +692,16 @@ and writes the job file once.
 ### 9.9 No folder (GEN-14)
 
 Same code path. `paths.discover` marks the root `scratch` when it has no `templates/` and no existing
-`output/`, and writes `<root>/.coquill/scratch` the first time it does; a root with that marker stays
-scratch even after `start` creates `output/`. In scratch mode responses at `review`, `done` and
+`output/` (an empty or `authoring/`-only root is scratch), and writes `<root>/.coquill/scratch` the first
+time it does; a root with that marker stays scratch even after `start` creates `output/`. **Unpinning
+rule:** a marked root that later holds `templates/` with at least one pack is connected again, and the
+marker is removed (a user who starts in an empty folder and then adds templates is not left in
+deliver-the-file mode). `doctor` reports the folder case and whether the marker is present. *Module to
+change: `paths.discover` (E); as built it keeps the marker for the life of the root.* In scratch mode responses at `review`, `done` and
 `cancelled` (and `status <job>`) carry `deliver: <path to the job file>`: the interviewer hands that file
 to the user. `resume <file> [--template PATH]` imports an attached job file into `output/<job_id>/`
-(refusing to replace a job whose log is longer), binds it to the uploaded template when given, and
+(refusing a file whose job id already exists with a different `job_uid`, or whose event log has
+diverged from, or is shorter than, the one on disk), binds it to the uploaded template when given, and
 prints the resume card. Templates come from an upload or project knowledge: `start <path>` accepts a
 pack path.
 
@@ -689,6 +709,12 @@ Pack resolution for every job command (`template.pack.resolve_for_job`): `resume
 else `job.pack_dir` when its template's sha256 equals `job.template_sha256`; else the pack named
 `job.pack` in the search dirs (a hash mismatch adds a `status_warning` event and OVL005 to `warnings`);
 else `TemplateNotFound` naming the expected hash.
+
+Job store behaviour the commands rely on (E, as built): `store.create` reserves `output/<id>/` and
+returns the job without writing the file or taking the lock (the command saves it); `open_job` may
+append a `resumed` event when it broke a stale lock; `list_jobs` skips damaged job files, and `status`
+must report them (one line each, `damaged: <path>: <reason>`), never hide them. `status` marks a job or
+workspace **stale** when its last event is more than 14 days old (ENG-21).
 
 `--in` files: for job commands `output/<job>/inbox/`; for jobless bodies (`start`, `find`, author
 commands, `adopt`) `<root>/.coquill/inbox/`
@@ -996,6 +1022,11 @@ YAML documents followed by a final `!end` line, using the same transports and de
 | 12 | STATE_CONFLICT | Not allowed in the current state (set on done, signoff without review, …) |
 | 13 | GATE_BLOCKED | Gate 1, tagging refusal, invariant check, freeze check |
 
+As built for the job store (E): `purge` exits 2 (USAGE) for a target that is neither a job id nor
+`author/<pack>`, and 12 (STATE_CONFLICT) for a folder that is not CoQuill's; `load` and `resume`/import
+exit 5 (INPUT_REFUSED) for a damaged job file; `save` exits 12 for an event log that does not extend
+the one on disk, or for a different `job_uid` at the same path.
+
 ### 11.3 Error taxonomy (`errors.py`)
 
 `CoquillError(message, hint=, details=)` with class attributes `code` and `exit_code`. Classes and codes:
@@ -1050,14 +1081,15 @@ Census (`word.census.census`, stdlib only) emits a `CensusItem` per construct wi
 `tracked_change:<kind>` for every revision element (`ins, del, moveFrom, moveTo, rPrChange, pPrChange,
 sectPrChange, tblPrChange, trPrChange, tcPrChange, cellIns, cellDel, cellMerge, numberingChange`) refuse
 (SRC003); `comments` warn (evidence; SRC005); `endnotes` note; `footnotes` handle; `textbox` warn;
-`content_control` handle; `data_bound_control` refuse tagging; `field:<TYPE>` handle (DATE/SAVEDATE
+`content_control` handle; `data_bound_control` warn (tagging it is refused at S4; DOC015 at lint); `field:<TYPE>` handle (DATE/SAVEDATE
 warn); `bookmark` (`_GoBack` ignored, `_Ref*` barriers) handle; `sections`, `title_page`,
 `even_odd_headers` handle; `hidden_text` warn; `merged_cells` warn; `equation`, `ole_object`, `chart`,
 `smartart` handle (no tags inside); `compat_mode` note; `external_template` refuse; `custom_properties`,
 `dms_properties` note (scrub decision later); `no_text_layer` refuse (SRC008). `dirtiness` carries report
 15 A9 metrics (runs per paragraph, fields, controls, bookmarks, text boxes, tracked changes, comments,
 manual vs automatic numbering, quote mix, footnotes). Text in a source that reads like an instruction to
-the model is reported (SRC011) and changes nothing.
+the model is the construct `instruction_like_text`, disposition note (SRC011): reported, and it changes
+nothing.
 
 ### 12.3 S1 paragraph model
 
@@ -1412,3 +1444,15 @@ Where the PRD left a choice open or contradicted itself. `01-architecture.md` go
     `False`; and evaluate items only through `truth_for_item`.
 21. **docxtpl document properties**: only six are rendered, autoescape double-escapes them, and the
     scrub would delete them; see §4.2.
+
+## 17. Amendments after wave 1 (2026-12-01)
+
+Folded in from builders' reports; additive only. Schema changes: `Overlay.lines` (new, defaulted; not
+persisted, so no version bump); docstring corrections in `schema/reader.py` (description is rendered as
+`core:comments`; marker regex covers self-closed elements; anchors carry `end`/`role` and an
+`endnote_ref` kind; `comments` also set by orphan comment anchors). Sections touched: R9, §2.2 rows for
+paths, values, overlay, adapter, ox, parts, structure, scrub; §4.3 choices ruling and structure lint;
+§4.4 cache paths; §5.3 step 1; §6.3; §8.3 integers and JSON forms; §8.4 encoding refusal; §9.9 scratch unpinning,
+import refusals, store behaviour, stale threshold; §11.2 store exit codes; §12.2 census. Modules that
+must change to match: `paths.discover` (E: unpinning rule), `template/overlay.py` (B: `Overlay.lines`,
+`merge(today=)`), `commands/status.py` stub docstring says ">30 days" (D: use 14).

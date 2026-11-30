@@ -24,8 +24,10 @@ class ParagraphFacts:
     ``cell_paragraphs``: number of ``w:p`` directly in that cell.
     ``row_count``: rows in the enclosing table (for DOC008).
     ``fields``: ``[{"type": "REF", "target": "_Ref123", "span": [s, e]}]``.
-    ``anchors``: ``[{"kind": "bookmark"|"comment"|"footnote_ref", "id": "7",
-    "name": "_Ref1", "pos": n}]`` with ``pos`` a character offset in ``text``.
+    ``anchors``: ``[{"kind": "bookmark"|"comment"|"footnote_ref"|"endnote_ref",
+    "id": "7", "name": "_Ref1", "pos": n, "end": m, "role": ...}]`` with
+    ``pos``/``end`` character offsets in ``raw_text`` and ``role`` saying which
+    marker it is (start, end, reference; see ``word.parts.paragraph_facts``).
     ``raw_text`` is the paragraph text before tag joining (look-alike lint).
     """
 
@@ -66,10 +68,14 @@ class PartSource:
     any node equals ``paragraph index + 1`` (DESIGN.md §4.2):
 
     1. In the raw part XML, insert the marker ``<!--cqp:N-->`` immediately
-       before every ``<w:p`` start tag (regex ``<w:p[ >]``, which excludes
-       ``w:pPr``/``w:proofErr``), N = that paragraph's index, and before every
-       ``<w:tr[ >]`` / ``<w:tc[ >]`` with N = the index of the first paragraph
-       inside it.
+       before every ``w:p``/``w:tr``/``w:tc`` start tag, self-closed ones
+       included (``<w:p``, ``<w:tr`` or ``<w:tc`` followed by whitespace, ``>`` or
+       ``/``, which excludes
+       ``w:pPr``/``w:proofErr``); N = that paragraph's index, or for a row or
+       cell the index of the first paragraph inside it. The XML marked is
+       docxtpl's re-serialised XML for body, headers and footers, and the raw
+       part XML for footnotes, endnotes and comments. Known limit: a tag after
+       a text box in the same paragraph gets the box's line.
     2. Run docxtpl's ``patch_xml``. ``{%p %}``/``{%tr %}``/``{%tc %}`` replace
        their whole paragraph/row/cell by the bare tag, so the markers inside a
        removed row vanish; the marker in front of it survives.
@@ -90,7 +96,8 @@ class PartSource:
     per property, in the order of :data:`RENDERED_PROPERTIES` then any other
     property; only the six docxtpl 0.20.2 ``render_properties`` fills are
     rendered (``ParagraphFacts.path`` = ``core:title`` etc.). A tag in any other
-    property (keywords, description, category, ...) is DOC020.
+    property (keywords, category, ...) is DOC020. ``core:comments`` is
+    ``dc:description``, so the description *is* rendered.
     """
 
     part: str
@@ -104,7 +111,8 @@ class PartSource:
 class TemplateSource:
     """``tracked_changes``: element names found anywhere (``ins``, ``del``,
     ``moveFrom``, ``rPrChange``...); non-empty means the renderer refuses.
-    ``comments``: True when a comments part exists. ``external_template``:
+    ``comments``: True when a comments part exists or any comment anchor
+    (range or reference) appears without one. ``external_template``:
     ``settings.xml`` ``attachedTemplate`` target when it is not local."""
 
     path: str
