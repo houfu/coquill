@@ -295,6 +295,7 @@ def test_dump_round_trips():
     text = dump_overlay(ov)
     again, findings = parse_overlay(text)
     assert findings == []
+    again.lines = ov.lines  # lines describe the text, not the content
     assert again == ov
     assert text.startswith('coquill: "3"') or text.startswith("coquill: '3'")
 
@@ -310,3 +311,14 @@ def test_dump_quotes_words_yaml_would_retype():
     assert again.fields["country"].default == "No"
     assert list(again.fields["agreed"].choices) == ["yes", "no"]
     assert '"No"' in text and '"yes"' in text
+
+
+@pytest.mark.req("ENG-7")
+def test_lines_map_key_paths_to_yaml_lines():
+    ov, _ = parse_overlay(FULL)
+    assert ov.lines["coquill"] == 1
+    assert ov.lines["meta.approved.on"] == 10
+    assert ov.lines["fields.payment_method.choices.cheque"] == 20
+    assert ov.lines["fields.milestones.fields.due_date"] == 31
+    assert ov.lines["rules.0.check"] == 36
+    assert "lines" not in dump_overlay(ov)

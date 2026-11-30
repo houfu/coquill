@@ -14,14 +14,14 @@ effective type.
 
 YAML line numbers: ``yamlio.load`` returns plain data without marks, so the
 loader finds each key's line by a text scan of the file (block and flow
-style). The lines ride on the returned ``Overlay`` instance as a private
-attribute, so :func:`merge` can locate drift findings in the same process.
+style) and stores them in ``Overlay.lines`` (dotted key path, list indexes
+as numbers: ``fields.payment_method.choices.cheque``, ``groups.2.fields``),
+so :func:`merge` can locate drift findings. ``lines`` is never written back.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import os
 import re
 from pathlib import Path
 from typing import Any
@@ -117,7 +117,6 @@ APPROVED_KEYS = ("by", "on", "template_sha256")
 PROVENANCE_KEYS = ("source", "licence", "attribution", "share_scope")
 
 _NULLS = ("", "~", "null", "Null", "NULL")
-_LINES_ATTR = "_coquill_lines"
 
 #: Overlay type may replace a template-derived type only along these edges
 #: (DESIGN.md §7.2). Name-suffix and default types count as ``text``.
@@ -178,7 +177,7 @@ def parse_overlay(
     """:func:`load_overlay` on text (used by ``author enrich`` bodies and tests)."""
     loader = _Loader(text, file)
     overlay = loader.overlay()
-    overlay.__dict__[_LINES_ATTR] = (file, loader.lines)
+    overlay.lines = loader.all_lines()
     return overlay, loader.findings
 
 
@@ -188,6 +187,28 @@ class _Loader:
         self.file = file
         self.findings: list[Finding] = []
         self.lines = _LineIndex(text)
+        self.data: Any = None
+
+    def all_lines(self) -> dict[str, int]:
+        """Every key path of the loaded document -> its 1-based line."""
+        out: dict[str, int] = {}
+
+        def walk(node: Any, path: tuple) -> None:
+            if isinstance(node, dict):
+                items = [(str(k), v) for k, v in node.items()]
+            elif isinstance(node, list):
+                items = list(enumerate(node))
+            else:
+                return
+            for key, value in items:
+                sub = path + (key,)
+                line = self.lines.line(sub)
+                if line is not None:
+                    out[_line_key(sub)] = line
+                walk(value, sub)
+
+        walk(self.data, ())
+        return out
 
     # -- findings -------------------------------------------------------
     def loc(self, path: tuple) -> SourceLocation:
@@ -292,6 +313,7 @@ class _Loader:
     def overlay(self) -> Overlay:
         try:
             data = yamlio.load(self.text)
+            self.data = data
         except Exception as exc:  # noqa: BLE001 - yaml.YAMLError without importing yaml
             mark = getattr(exc, "problem_mark", None) or getattr(
                 exc, "context_mark", None
@@ -782,7 +804,11 @@ def _scalar(v: Any) -> str:
 
 
 def merge(
-    compiled: CompiledTemplate, overlay: Overlay | None, *, template_sha256: str
+    compiled: CompiledTemplate,
+    overlay: Overlay | None,
+    *,
+    template_sha256: str,
+    today: dt.date | None = None,
 ) -> list[Finding]:
     """Apply the overlay to the derived fields in place (DESIGN.md §4.3 and
     §7.2): wording, choices, defaults, formats, order, groups, rules, computed,
@@ -794,6 +820,10 @@ def merge(
     ``other`` key are the compiler's, after merge. The findings are returned,
     not appended to ``compiled.findings``; the caller appends them. ``overlay=None`` (no ``coquill.yaml``) returns no findings
     and leaves the derived fields as they are, status ``draft``.
+
+    ``today`` is used only to validate defaults (``parse_value``); callers
+    should pass the job's or run's date. Without it, ``util.utc_now()``
+    (which honours ``COQUILL_NOW``) gives the UTC date.
     """
     info = compiled.overlay
     if not info.display_name:
@@ -804,25 +834,30 @@ def merge(
         info.approved_match = None
         info.review_required = False
         return []
-    m = _Merger(compiled, overlay, template_sha256)
+    m = _Merger(compiled, overlay, template_sha256, today or _today())
     m.run()
     return m.findings
 
 
 class _Merger:
-    def __init__(self, compiled: CompiledTemplate, overlay: Overlay, sha: str) -> None:
+    def __init__(
+        self, compiled: CompiledTemplate, overlay: Overlay, sha: str, today: dt.date
+    ) -> None:
         self.c = compiled
         self.o = overlay
         self.sha = sha
+        self.today = today
         self.findings: list[Finding] = []
-        file, lines = overlay.__dict__.get(_LINES_ATTR, (OVERLAY_FILE, None))
-        self.file = file
-        self.lines: _LineIndex | None = lines
+        self.file = compiled.overlay.file or OVERLAY_FILE
         self.stale: set[str] = set()
 
     def loc(self, path: tuple) -> SourceLocation:
-        line = self.lines.line(path) if self.lines is not None else None
-        return _loc(self.file, line)
+        """The line of ``path`` in ``Overlay.lines``, else of its nearest parent."""
+        for n in range(len(path), 0, -1):
+            line = self.o.lines.get(_line_key(path[:n]))
+            if line is not None:
+                return _loc(self.file, line)
+        return _loc(self.file, None)
 
     def add(self, code: str, *, path: tuple | None = None, location=None, **kw) -> None:
         if location is None and path is not None:
@@ -1022,7 +1057,7 @@ class _Merger:
         from coquill_engine.values import parse as vparse
 
         try:
-            res = vparse.parse_value(spec, text, today=_today())
+            res = vparse.parse_value(spec, text, today=self.today)
         except NotImplementedYet:
             # values.parse not built yet (wave 1): keep the text unvalidated.
             spec.default, spec.default_source = text, "overlay"
@@ -1237,12 +1272,12 @@ def _pretty(key: str) -> str:
     return words[:1].upper() + words[1:] if words else key
 
 
+def _line_key(path: tuple) -> str:
+    return ".".join(str(p) for p in path)
+
+
 def _today() -> dt.date:
-    """Today, honouring ``COQUILL_NOW`` (R8). Only used to validate defaults."""
-    now = os.environ.get("COQUILL_NOW")
-    if now:
-        try:
-            return dt.datetime.fromisoformat(now.replace("Z", "+00:00")).date()
-        except ValueError:
-            pass
-    return dt.date.today()
+    """Default for :func:`merge`'s ``today``: the engine clock (R8)."""
+    from coquill_engine import util
+
+    return util.utc_now().date()

@@ -398,3 +398,27 @@ def test_meta_locale_review_scrub_hints(make_consulting):
     assert c.overlay.review_required is True
     assert c.scrub_keep == ["custom:MatterType"]
     assert c.hints == [{"field": "client_name", "note": "ACRA name"}]
+
+
+@pytest.mark.req("ENG-7", "ENG-6")
+def test_merge_validates_defaults_with_the_given_today(make_consulting, monkeypatch):
+    """`5/12` takes the year from `today`; merge uses the date it is given."""
+    import datetime as dt
+
+    from coquill_engine.values import parse as vparse
+
+    seen = []
+    real = vparse.parse_value
+
+    def spy(spec, text, *, today, **kw):
+        seen.append(today)
+        return real(spec, text, today=today, **kw)
+
+    monkeypatch.setattr(vparse, "parse_value", spy)
+    c = make_consulting()
+    ov, _ = parse_overlay("coquill: 3\nfields:\n  client_name: {default: Acme}\n")
+    merge(c, ov, template_sha256=TEMPLATE_SHA, today=dt.date(2030, 1, 2))
+    assert seen == [dt.date(2030, 1, 2)]
+    c = make_consulting()
+    merge(c, ov, template_sha256=TEMPLATE_SHA)  # default: the engine clock
+    assert seen[-1] == dt.date(2026, 12, 1)  # COQUILL_NOW in conftest
