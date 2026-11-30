@@ -163,7 +163,10 @@ def test_paragraph_facts_shape():
     with zipfile.ZipFile(WE / "structural_corruption/p9_src.docx") as z:
         (f,) = paragraph_facts(z.read("word/document.xml"))
     assert f.raw_text == "{{ party }} shall pay"
-    assert {a["kind"]: a["pos"] for a in f.anchors} == {"comment": 6, "bookmark": 6}
+    starts = [a for a in f.anchors if not a.get("end") and a.get("role") != "end"]
+    assert {a["kind"]: a["pos"] for a in starts} == {"comment": 6, "bookmark": 6}
+    ends = {a["kind"]: a["pos"] for a in f.anchors if a not in starts}
+    assert ends == {"comment": 21, "bookmark": 21}
     with zipfile.ZipFile(WE / "structural_corruption/p5a_src.docx") as z:
         facts = paragraph_facts(z.read("word/document.xml"))
     assert [x.cell for x in facts[:3]] == ["tbl0/tr0/tc0"] * 3
@@ -336,3 +339,160 @@ def test_dash_inside_a_string_literal_is_not_a_lookalike():
     assert codes(lint_structure(body_source(p("{{ a—b|default('–') }}")), [])) == [
         "DOC005"
     ]
+
+
+# --- verifier findings (F1, F6, F10, look-alikes) --------------------------------------
+
+
+@pytest.mark.req("ENG-1", "ENG-17")
+def test_f1_text_beside_a_paragraph_tag_is_doc022():
+    body = (
+        p("5. Governing law. {%p if show %}")
+        + p("inner")
+        + p("{%p endif %} The Supplier shall pay {{ fee }}.")
+    )
+    findings = lint_structure(body_source(body), [])
+    assert codes(findings) == ["DOC022", "DOC022"]
+    assert {f.data["scope"] for f in findings} == {"paragraph"}
+    assert findings[1].data["tag"] == "{%p endif %}"
+
+
+@pytest.mark.req("ENG-1", "ENG-17")
+def test_f1_text_beside_a_row_tag_is_doc022():
+    def row(*cells):
+        return "<w:tr>%s</w:tr>" % "".join("<w:tc>%s</w:tc>" % p(c) for c in cells)
+
+    table = "<w:tbl>%s</w:tbl>" % (
+        row("Heading", "")
+        + row("{%tr if show %}", "Fee payable: {{ fee }}")
+        + row("Row", "x")
+        + row("{%tr endif %}", "")
+    )
+    findings = [f for f in lint_structure(body_source(table), []) if f.code == "DOC022"]
+    assert len(findings) == 1 and findings[0].data["scope"] == "row"
+    # a block tag alone in its row is fine (the d3 probe's shape)
+    clean = "<w:tbl>%s</w:tbl>" % (
+        row("Item", "Amount")
+        + row("{%tr for item in items %}", "")
+        + row("{{ item.a }}", "{{ item.b }}")
+        + row("{%tr endfor %}", "")
+    )
+    assert lint_structure(body_source(clean), []) == []
+
+
+@pytest.mark.req("ENG-17")
+def test_f1_probes_d2_d3_have_no_doc022():
+    probes = CORPUS / "probes" / "dprobes"
+    for name in ("d2_p_tags", "d3_tr_tags"):
+        findings = lint_structure(source_of(probes / name / (name + ".docx")), [])
+        assert "DOC022" not in codes(findings), name
+
+
+@pytest.mark.req("ENG-17")
+def test_f10_loop_block_data_and_message():
+    def row(*cells):
+        return "<w:tr>%s</w:tr>" % "".join("<w:tc>%s</w:tc>" % p(c) for c in cells)
+
+    every = "<w:tbl>%s</w:tbl>" % (
+        row("{%tr for i in xs %}") + row("{{ i.a }}") + row("{%tr endfor %}")
+    )
+    (f,) = lint_structure(body_source(every), [])
+    assert f.code == "DOC008"
+    assert f.data["block_kind"] == "for" and f.data["list"] == "xs"
+    assert "empty list" in f.message
+    cell = "<w:tbl><w:tr><w:tc>%s</w:tc></w:tr></w:tbl>" % (
+        p("{%p for m in ms %}") + p("{{ m }}") + p("{%p endfor %}")
+    )
+    (f,) = lint_structure(body_source(cell), [])
+    assert f.code == "DOC007" and f.data["list"] == "ms"
+    assert "empty list" in f.message and "false branch" not in f.message
+    (f,) = lint_structure(source_of(WE / "structural_corruption/p5a_src.docx"), [])
+    assert f.data["block_kind"] == "if" and "list" not in f.data
+
+
+@pytest.mark.req("ENG-17")
+def test_f6a_tc_block_over_every_cell_of_a_row():
+    row = "<w:tbl><w:tr>%s</w:tr></w:tbl>" % "".join(
+        "<w:tc>%s</w:tc>" % p(c)
+        for c in ("{%tc for i in xs %}", "{{ i }}", "{%tc endfor %}")
+    )
+    findings = [f for f in lint_structure(body_source(row), []) if f.code == "DOC008"]
+    assert len(findings) == 1 and findings[0].data["scope"] == "row"
+    assert "no cell" in findings[0].message
+
+
+def _header_source(paras: str, story=Story.HEADER, part="word/header1.xml"):
+    root = {"header1": "hdr", "footer1": "ftr"}.get(part.split("/")[-1][:-4], "hdr")
+    xml = ('<?xml version="1.0"?><w:%s %s>%s</w:%s>' % (root, NS, paras, root)).encode()
+    ps = PartSource(part, story, "", paragraphs=paragraph_facts(xml, part))
+    return TemplateSource(path="nowhere.docx", sha256="0" * 64, parts=[ps])
+
+
+@pytest.mark.req("ENG-17")
+def test_f6b_condition_can_empty_a_header_or_footnote(tmp_path):
+    whole = p("{%p if show %}") + p("Confidential") + p("{%p endif %}")
+    (f,) = lint_structure(_header_source(whole), [])
+    assert f.code == "DOC023" and f.data["story"] == "header"
+    kept = p("Page") + whole
+    assert lint_structure(_header_source(kept), []) == []
+    # footnotes are judged per note, from the package
+    notes = (
+        '<w:footnote w:type="separator" w:id="-1"><w:p/></w:footnote>'
+        '<w:footnote w:id="1">%s</w:footnote><w:footnote w:id="2">%s</w:footnote>'
+        % (p("Kept note"), whole)
+    )
+    xml = (
+        '<?xml version="1.0"?><w:footnotes %s>%s</w:footnotes>' % (NS, notes)
+    ).encode()
+    path = tmp_path / "fn.docx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/footnotes.xml", xml)
+    part = PartSource(
+        "word/footnotes.xml",
+        Story.FOOTNOTES,
+        "",
+        paragraphs=paragraph_facts(xml, "word/footnotes.xml"),
+    )
+    src = TemplateSource(path=str(path), sha256="0" * 64, parts=[part])
+    (f,) = lint_structure(src, [])
+    assert f.code == "DOC023" and f.data["story"] == "footnote"
+    assert f.location.paragraph == 2
+
+
+@pytest.mark.req("ENG-17")
+def test_f6c_range_split_by_a_condition_is_doc024():
+    body = (
+        '<w:p><w:bookmarkStart w:id="3" w:name="Clause"/><w:r><w:t xml:space="preserve">'
+        'Pay {% if x %}now</w:t></w:r><w:bookmarkEnd w:id="3"/><w:r><w:t>'
+        "{% endif %}</w:t></w:r></w:p>"
+    )
+    (f,) = lint_structure(body_source(body), [])
+    assert f.code == "DOC024" and f.data["name"] == "Clause"
+    both_outside = (
+        '<w:p><w:bookmarkStart w:id="3" w:name="Clause"/><w:r><w:t>Pay {% if x %}now'
+        '{% endif %}</w:t></w:r><w:bookmarkEnd w:id="3"/></w:p>'
+    )
+    assert lint_structure(body_source(both_outside), []) == []
+
+
+@pytest.mark.req("ENG-17")
+def test_f6c_d4_template_fails_at_compile():
+    src = source_of(CORPUS / "spike2" / "edge_d" / "d4_template.docx")
+    findings = [f for f in lint_structure(src, []) if f.code == "DOC024"]
+    assert len(findings) == 1 and "no start" in findings[0].message
+
+
+@pytest.mark.req("ENG-17")
+def test_f6c_d4_template_through_the_docxtpl_reader():
+    from coquill_engine.word.adapter import read_template
+
+    src = read_template(CORPUS / "spike2" / "edge_d" / "d4_template.docx")
+    assert "DOC024" in codes(lint_structure(src, []))
+
+
+@pytest.mark.req("ENG-17")
+def test_lookalikes_fullwidth_percent_and_zero_width():
+    body = p("{％ if x ％}") + p("{​{ name }}") + p("{{ na​me }}")
+    findings = lint_structure(body_source(body), [])
+    assert codes(findings) == ["DOC005", "DOC005", "DOC005"]
+    assert {f.location.paragraph for f in findings} == {0, 1, 2}

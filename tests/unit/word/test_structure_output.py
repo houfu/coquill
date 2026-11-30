@@ -240,3 +240,100 @@ def test_escaped_answer_is_matched_unescaped(tmp_path):
     p = make_docx(tmp_path / "e.docx", body)
     assert codes(check_output(p)) == ["OUT001"]
     assert check_output(p, literal_values=["Smith & Sons {%  raw %}"]) == []
+
+
+# --- verifier findings (F4, F6) -------------------------------------------------------
+
+
+@pytest.mark.req("ENG-17")
+def test_f6a_row_with_no_cell_is_out011(tmp_path):
+    body = "<w:tbl><w:tr>%s</w:tr><w:tr/></w:tbl>" % ("<w:tc>%s</w:tc>" % para("x"))
+    findings = check_output(make_docx(tmp_path / "r.docx", body))
+    assert codes(findings) == ["OUT011"]
+
+
+def _with_parts(tmp_path, name, parts):
+    path = make_docx(tmp_path / name, para("Body"), extra=parts)
+    return check_output(path)
+
+
+@pytest.mark.req("ENG-17")
+def test_f6b_empty_header_and_footnote_are_out012(tmp_path):
+    hdr = '<?xml version="1.0"?><w:hdr xmlns:w="%s"/>' % W
+    notes = (
+        '<?xml version="1.0"?><w:footnotes xmlns:w="%s">'
+        '<w:footnote w:type="separator" w:id="-1"><w:p/></w:footnote>'
+        '<w:footnote w:id="1"/></w:footnotes>' % W
+    )
+    findings = _with_parts(
+        tmp_path, "h.docx", {"word/header1.xml": hdr, "word/footnotes.xml": notes}
+    )
+    assert codes(findings) == ["OUT012"]
+    assert {f.data["story"] for f in findings} == {"header", "footnote"}
+
+
+@pytest.mark.req("ENG-17")
+def test_f6c_start_without_end_is_out006(tmp_path):
+    body = (
+        '<w:p><w:bookmarkStart w:id="4" w:name="Pay"/><w:commentRangeStart w:id="9"/>'
+        "<w:r><w:t>Pay</w:t></w:r></w:p>"
+    )
+    findings = check_output(make_docx(tmp_path / "s.docx", body))
+    assert codes(findings) == ["OUT006"]
+    assert {(f.data["kind"], f.data.get("side")) for f in findings} == {
+        ("bookmark", "start"),
+        ("comment", "start"),
+    }
+    assert all("start has no end" in f.message for f in findings)
+
+
+@pytest.mark.req("ENG-17")
+def test_f4_text_outside_a_run_is_out013(tmp_path):
+    body = "<w:p><w:r><w:t>A </w:t></w:r>Acme Ltd<w:r><w:t> B</w:t></w:r></w:p>"
+    findings = check_output(make_docx(tmp_path / "t.docx", body))
+    assert codes(findings) == ["OUT013"] and findings[0].data["excerpt"] == "Acme Ltd"
+
+
+def _render(tmp_path, body: str, context: dict) -> Path:
+    """Render a template built from the p7 probe (a docx python-docx opens)."""
+    from coquill_engine.expr.environment import make_environment
+    from coquill_engine.word import adapter, ox
+
+    src = tmp_path / "tpl.docx"
+    pkg = ox.open_package(CORPUS / "word_engineering/code_execution/p2b_src.docx")
+    doc = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="%s" xmlns:r="http://schemas.openxmlformats.org/'
+        'officeDocument/2006/relationships"><w:body>%s<w:sectPr/></w:body>'
+        "</w:document>" % (W, body)
+    )
+    pkg.write("word/document.xml", doc.encode("utf-8"))
+    pkg.save(src)
+    out = tmp_path / "out.docx"
+    adapter.render(src, context, make_environment(), out)
+    return out
+
+
+@pytest.mark.req("ENG-17")
+def test_f6_rendered_reproductions_are_caught(tmp_path):
+    # (a) {%tc for %} over every cell with an empty list leaves <w:tr/>
+    row = (
+        "<w:tbl><w:tblPr/><w:tblGrid>"
+        + '<w:gridCol w:w="2000"/>' * 3
+        + "</w:tblGrid><w:tr>%s</w:tr></w:tbl>"
+    ) % "".join(
+        '<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>%s</w:tc>' % para(t)
+        for t in ("{%tc for i in xs %}", "{{ i }}", "{%tc endfor %}")
+    )
+    out = _render(tmp_path, row + para("after"), {"xs": []})
+    assert "OUT011" in codes(check_output(out))
+    # (c) bookmarkEnd inside a false inline if leaves a start with no end
+    split = (
+        '<w:p><w:bookmarkStart w:id="3" w:name="Clause"/><w:r><w:t xml:space="preserve">'
+        'Pay {% if x %}now</w:t></w:r><w:bookmarkEnd w:id="3"/><w:r><w:t>'
+        "{% endif %}</w:t></w:r></w:p>"
+    )
+    out = _render(tmp_path, split, {"x": False})
+    findings = check_output(out)
+    assert "OUT006" in codes(findings)
+    assert any(f.data.get("side") == "start" for f in findings if f.code == "OUT006")

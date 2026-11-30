@@ -58,6 +58,11 @@ _BLOCK_TAG = re.compile(
     r"\{%-?\s*(?:(p|tr|tc|r)\s+)?(if|elif|else|endif|for|endfor)\b", re.S
 )
 #: String literals inside a tag (straight or curly quotes); a dash in one is data.
+_FULLWIDTH_PCT = re.compile(r"[{｛]\s*％[^\n]{0,80}?％\s*[}｝]|[{｛]\s*％|％\s*[}｝]")
+_ZW = "\u200b\u200c\u200d\u2060\ufeff"
+_ZERO_WIDTH = re.compile(
+    r"\{[%s]+[{%%#]|[}%%#][%s]+\}|\{[{%%#][^{}]*?[%s][^{}]*?[}%%#]\}" % (_ZW, _ZW, _ZW)
+)
 _STRING_LIT = re.compile(r"'[^']*'|\"[^\"]*\"|“[^”]*”|‘[^’]*’")
 _SCAFFOLD = re.compile(
     r"\[\s*(?:insert|enter|specify|name of|details of|●|•|\*+|…|\.{3,}|_{2,})[^\]\n]{0,80}\]"
@@ -159,6 +164,10 @@ def count_sections(docx: Path) -> int:
     so every branch of a lint-clean template has the template's count."""
     with zipfile.ZipFile(docx) as z:
         return _sections(parse(z.read("word/document.xml")))
+
+
+def _story_word(stem: str) -> str:
+    return "header" if stem.startswith("header") else "footer"
 
 
 def _dupes(values: list[str]) -> dict[str, int]:
@@ -329,18 +338,65 @@ def check_output(
                 ("move-to range", "moveToRangeStart", "moveToRangeEnd"),
             ):
                 starts = {el.get(wq("id")) for el in root.iter(wq(start))}
-                for el in root.iter(wq(end)):
-                    rid = el.get(wq("id"))
-                    if rid not in starts:
-                        findings.append(
-                            _make(
-                                "OUT006",
-                                location=_loc(part),
-                                subject=kind,
-                                kind=kind,
-                                id=rid,
-                            )
+                ends = {el.get(wq("id")) for el in root.iter(wq(end))}
+                for rid in sorted(ends - starts, key=str):
+                    findings.append(
+                        _make(
+                            "OUT006",
+                            location=_loc(part),
+                            subject=kind,
+                            kind=kind,
+                            id=rid,
                         )
+                    )
+                for rid in sorted(starts - ends, key=str):
+                    f = _make(
+                        "OUT006",
+                        location=_loc(part),
+                        subject=kind,
+                        kind=kind,
+                        id=rid,
+                        side="start",
+                    )
+                    f.message = "A %s start has no end (id %s)." % (kind, rid)
+                    findings.append(f)
+            # OUT011 rows with no cell; OUT012 empty header/footer/note;
+            # OUT013 text outside a run
+            for tr in root.iter(wq("tr")):
+                if not _cells(tr):
+                    findings.append(
+                        _make("OUT011", location=_loc(part, path=tpaths.get(id(tr))))
+                    )
+            if stem.startswith(("header", "footer")):
+                if not any(
+                    b.tag == wq("p") for b in _block_children(root)
+                ) and not list(root.iter(wq("p"))):
+                    findings.append(
+                        _make("OUT012", location=_loc(part), story=_story_word(stem))
+                    )
+            if stem in ("footnotes", "endnotes"):
+                for note in root:
+                    if note.tag in (wq("footnote"), wq("endnote")) and not list(
+                        note.iter(wq("p"))
+                    ):
+                        f = _make(
+                            "OUT012",
+                            location=_loc(part),
+                            story=local(note.tag),
+                            id=note.get(wq("id")),
+                        )
+                        findings.append(f)
+            _holders = {wq("p"), wq("body"), wq("tc"), wq("tr"), wq("tbl")}
+            for el in (x for x in root.iter() if x.tag in _holders):
+                stray = (el.text or "") + "".join((c.tail or "") for c in el)
+                if stray.strip():
+                    findings.append(
+                        _make(
+                            "OUT013",
+                            location=_loc(part, path=tpaths.get(id(el))),
+                            excerpt=stray.strip()[:60],
+                        )
+                    )
             # paraId and revision ids, per part (Word's own files are not
             # known to keep them unique across parts, so no cross-part check)
             para_ids: list[str] = []
@@ -576,9 +632,32 @@ def _walk(el: ET.Element, w: _Walk, hidden: bool) -> None:
                     "pos": w.pos,
                 }
             )
+        elif t == wq("bookmarkEnd"):
+            w.anchors.append(
+                {
+                    "kind": "bookmark",
+                    "id": child.get(wq("id")),
+                    "end": True,
+                    "pos": w.pos,
+                }
+            )
         elif t == wq("commentRangeStart"):
             w.anchors.append(
-                {"kind": "comment", "id": child.get(wq("id")), "pos": w.pos}
+                {
+                    "kind": "comment",
+                    "id": child.get(wq("id")),
+                    "role": "start",
+                    "pos": w.pos,
+                }
+            )
+        elif t == wq("commentRangeEnd"):
+            w.anchors.append(
+                {
+                    "kind": "comment",
+                    "id": child.get(wq("id")),
+                    "role": "end",
+                    "pos": w.pos,
+                }
             )
         elif t == wq("footnoteReference"):
             w.anchors.append(
@@ -691,9 +770,10 @@ def paragraph_facts(
 
 
 class _Region:
-    __slots__ = ("kind", "block", "start", "end", "start_pos", "end_pos")
+    __slots__ = ("kind", "block", "start", "end", "start_pos", "end_pos", "tag")
 
-    def __init__(self, kind, block, start, end, start_pos, end_pos) -> None:
+    def __init__(self, kind, block, start, end, start_pos, end_pos, tag="") -> None:
+        self.tag = tag
         self.kind = kind  # "if" | "for"
         self.block = block  # "p" | "tr" | "tc" | "r" | "inline"
         self.start = start
@@ -713,25 +793,51 @@ class _Region:
         if self.block in ("p", "tr", "tc"):
             return False
         if self.start == self.end == index:
-            return self.start_pos <= pos <= self.end_pos
+            return self.start_pos < pos < self.end_pos
         if index == self.start:
-            return pos >= self.start_pos
+            return pos > self.start_pos
         if index == self.end:
-            return pos <= self.end_pos
+            return pos < self.end_pos
         return False
+
+    @property
+    def list_name(self) -> str | None:
+        m = re.search(r"\bfor\s+[\w, ]+?\s+in\s+([\w.]+)", self.tag)
+        return m.group(1) if m else None
+
+    def data(self) -> dict:
+        d = {"block_kind": self.kind, "block": self.block}
+        if self.kind == "for":
+            d["list"] = self.list_name
+        return d
 
 
 def _regions(paragraphs: list[ParagraphFacts]) -> list[_Region]:
     regions: list[_Region] = []
-    stack: list[tuple[str, str, int, int]] = []
+    stack: list[tuple[str, str, int, int, str]] = []
     for f in paragraphs:
         for m in _BLOCK_TAG.finditer(f.raw_text):
             prefix, word = m.group(1), m.group(2)
             if word in ("if", "for"):
-                stack.append((word, prefix or "inline", f.index, m.start()))
+                close = f.raw_text.find("%}", m.end())
+                tag = f.raw_text[
+                    m.start() : close + 2 if close >= 0 else len(f.raw_text)
+                ]
+                stack.append((word, prefix or "inline", f.index, m.start(), tag))
             elif word in ("endif", "endfor") and stack:
-                kind, block, start, spos = stack.pop()
-                regions.append(_Region(kind, block, start, f.index, spos, m.end()))
+                kind, block, start, spos, tag = stack.pop()
+                end = f.raw_text.find("%}", m.end())
+                regions.append(
+                    _Region(
+                        kind,
+                        block,
+                        start,
+                        f.index,
+                        spos,
+                        end + 2 if end >= 0 else m.end(),
+                        tag,
+                    )
+                )
     return regions
 
 
@@ -760,6 +866,10 @@ def _lookalikes(text: str) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     for m in _FULLWIDTH.finditer(text):
         found.append((m.group(0), "full-width braces"))
+    for m in _FULLWIDTH_PCT.finditer(text):
+        found.append((m.group(0), "a full-width percent sign"))
+    for m in _ZERO_WIDTH.finditer(text):
+        found.append((m.group(0), "an invisible zero-width character inside the tag"))
     for m in re.finditer(r"\{ +\{|\} +\}|\{ +%|% +\}", text):
         found.append((m.group(0), "a space inside the braces"))
     for m in TAG_RE.finditer(text):
@@ -924,14 +1034,46 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                     1 for i in r.paragraphs() if by_index[i].cell == first.cell
                 )
                 if first.cell_paragraphs and inside >= first.cell_paragraphs:
-                    findings.append(_make("DOC007", location=loc(first)))
+                    f7 = _make("DOC007", location=loc(first), **r.data())
+                    if r.kind == "for":
+                        f7.message = (
+                            "`{%p for %}` wraps every paragraph of a table cell; an "
+                            "empty list leaves a cell with no paragraph."
+                        )
+                    findings.append(f7)
             # DOC008: {%tr %} over every row
             if r.block == "tr":
                 a, b = _table_of(first.cell), _table_of(last.cell)
                 if a and b and a[0] == b[0]:
                     rows = first.row_count
                     if a[1] == 0 and b[1] == rows - 1:
-                        findings.append(_make("DOC008", location=loc(first)))
+                        f8 = _make(
+                            "DOC008", location=loc(first), scope="table", **r.data()
+                        )
+                        if r.kind == "for":
+                            f8.message = (
+                                "`{%tr for %}` wraps every row of the table; an empty "
+                                "list leaves the table with no rows."
+                            )
+                        findings.append(f8)
+            # {%tc %} over every cell of a row (reported as DOC008, scope row)
+            if r.block == "tc" and first.cell and last.cell:
+                a, b = _row_of_cell(first.cell), _row_of_cell(last.cell)
+                if a and b and a[0] == b[0]:
+                    cells = {
+                        _row_of_cell(x.cell)[1]
+                        for x in facts
+                        if x.cell and _row_of_cell(x.cell)[0] == a[0]
+                    }
+                    if a[1] == min(cells) and b[1] == max(cells):
+                        f8 = _make(
+                            "DOC008", location=loc(first), scope="row", **r.data()
+                        )
+                        f8.message = (
+                            "`{%tc %}` wraps every cell of a row; the row can end up "
+                            "with no cell."
+                        )
+                        findings.append(f8)
             # DOC009: section break in removable/repeatable paragraphs
             for i in r.paragraphs():
                 f = by_index.get(i)
@@ -960,6 +1102,9 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                                     kind=_anchor_word(str(a.get("kind"))),
                                 )
                             )
+        findings.extend(_doc022(facts, loc))
+        findings.extend(_doc023(source, part, facts, regions, loc))
+        findings.extend(_doc024(facts, regions, loc))
         # DOC011: REF into optional or repeated text
         for f in facts:
             for fd in f.fields:
@@ -986,6 +1131,147 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
     if has_xref:
         findings.append(_make("DOC019", location=_loc("word/document.xml")))
     return findings
+
+
+def _row_of_cell(cell: str) -> tuple[str, int] | None:
+    m = re.match(r"^(.*/tr\d+)/tc(\d+)$", cell)
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def _scope_text(facts, f, prefix: str) -> tuple[str, list]:
+    """Text of the paragraph / row / cell holding a block tag."""
+    if prefix == "p" or not f.cell:
+        return "paragraph", [f]
+    if prefix == "tc":
+        return "cell", [x for x in facts if x.cell == f.cell]
+    row = f.cell.rsplit("/tc", 1)[0]
+    return "row", [x for x in facts if x.cell and x.cell.rsplit("/tc", 1)[0] == row]
+
+
+def _doc022(facts, loc) -> list[Finding]:
+    """A ``{%p``/``{%tr``/``{%tc`` tag replaces its whole paragraph, row or
+    cell: any other text or tag there is deleted by the renderer."""
+    out: list[Finding] = []
+    seen: set[tuple] = set()
+    for f in facts:
+        for m in _BLOCK_TAG.finditer(f.raw_text):
+            prefix = m.group(1)
+            if prefix not in ("p", "tr", "tc"):
+                continue
+            close = f.raw_text.find("%}", m.end())
+            end = close + 2 if close >= 0 else len(f.raw_text)
+            tag = f.raw_text[m.start() : end]
+            scope, members = _scope_text(facts, f, prefix)
+            rest = []
+            for x in members:
+                text = x.raw_text
+                if x is f:
+                    text = text[: m.start()] + text[end:]
+                rest.append(text)
+            if "".join(rest).strip():
+                key = (scope, tuple(x.index for x in members), tag)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(_make("DOC022", location=loc(f), scope=scope, tag=tag))
+    return out
+
+
+def _note_groups(source, part, facts) -> list[list[int]]:
+    """Paragraph indexes per footnote/endnote (from the package when it can
+    be read; else the whole part as one group)."""
+    try:
+        with zipfile.ZipFile(source.path) as z:
+            root = parse(z.read(part.part))
+    except (OSError, KeyError, zipfile.BadZipFile, ET.ParseError):
+        return [[f.index for f in facts]]
+    index = {id(p): i for i, p in enumerate(all_paragraphs(root))}
+    groups = []
+    for note in root:
+        if note.tag not in (wq("footnote"), wq("endnote")):
+            continue
+        if note.get(wq("type")) in (
+            "separator",
+            "continuationSeparator",
+            "continuationNotice",
+        ):
+            continue
+        groups.append([index[id(p)] for p in note.iter(wq("p"))])
+    return groups
+
+
+def _doc023(source, part, facts, regions, loc) -> list[Finding]:
+    story = part.story
+    if story not in (Story.HEADER, Story.FOOTER, Story.FOOTNOTES):
+        return []
+    covered: set[int] = set()
+    for r in regions:
+        if r.block in ("p", "tr", "tc"):
+            covered.update(r.paragraphs())
+    if not covered:
+        return []
+    if story is Story.FOOTNOTES:
+        groups = _note_groups(source, part, facts)
+        word = "footnote"
+    else:
+        groups = [[f.index for f in facts]]
+        word = story.value
+    by_index = {f.index: f for f in facts}
+    out = []
+    for g in groups:
+        if g and all(i in covered for i in g) and g[0] in by_index:
+            out.append(_make("DOC023", location=loc(by_index[g[0]]), story=word))
+    return out
+
+
+def _doc024(facts, regions, loc) -> list[Finding]:
+    """A range whose start and end fall on different sides of a block, and a
+    range with only one end in the template."""
+    marks: dict[tuple[str, str], dict[str, tuple]] = {}
+    for f in facts:
+        for a in f.anchors:
+            kind = str(a.get("kind"))
+            if kind not in ("bookmark", "comment"):
+                continue
+            role = "end" if a.get("end") or a.get("role") == "end" else "start"
+            if a.get("role") == "reference":
+                continue
+            key = (kind, str(a.get("id")))
+            marks.setdefault(key, {})[role] = (f, int(a.get("pos", 0)), a.get("name"))
+    out = []
+    for (kind, rid), sides in sorted(marks.items()):
+        word = "bookmark" if kind == "bookmark" else "comment range"
+        if len(sides) == 1:
+            role, (f, _pos, name) = next(iter(sides.items()))
+            other = "start" if role == "end" else "end"
+            item = _make("DOC024", location=loc(f), kind=word, name=name or rid, id=rid)
+            item.message = (
+                "The %s %s %s has no %s in the template; every render would carry an orphan marker."
+                % (
+                    word,
+                    name or rid,
+                    role,
+                    other,
+                )
+            )
+            out.append(item)
+            continue
+        fs, ps, name = sides["start"]
+        fe, pe, _ = sides["end"]
+        for r in regions:
+            if r.covers(fs.index, ps) != r.covers(fe.index, pe):
+                out.append(
+                    _make(
+                        "DOC024",
+                        location=loc(fs),
+                        kind=word,
+                        name=name or rid,
+                        id=rid,
+                        **r.data(),
+                    )
+                )
+                break
+    return out
 
 
 def _anchor_word(kind: str) -> str:
