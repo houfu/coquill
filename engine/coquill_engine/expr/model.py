@@ -102,21 +102,19 @@ def _private_access(node: Any) -> str | None:
     return None
 
 
-def reserved_names() -> frozenset[str]:
-    """Names Jinja reserves inside a template (``self``, ``loop``,
-    ``super``, macro internals) plus the globals a default (sandboxed)
-    environment defines (``range``, ``cycler``...). They are never fields
-    (TPL023), even though ``make_environment`` empties the globals."""
-    from jinja2.defaults import DEFAULT_NAMESPACE
+#: Names that cannot be fields (TPL023), found by probing the sandboxed
+#: environment: render ``{{ name }}`` (and ``{% if name %}``) with an answer
+#: under that name and see whether the answer prints. ``self`` is the only one
+#: that does not (Jinja binds it to the template); Jinja's globals (``range``,
+#: ``cycler``...) and ``super``/``caller``/``varargs``/``kwargs`` are shadowed
+#: by the context and print. ``loop`` is TPL017's; ``true``/``none`` are
+#: literals, never names. ``tests/unit/expr/test_expr_model.py`` re-probes.
+RESERVED_NAMES = frozenset({"self"})
 
-    return frozenset(DEFAULT_NAMESPACE) | {
-        "self",
-        "loop",
-        "super",
-        "caller",
-        "varargs",
-        "kwargs",
-    }
+
+def reserved_names() -> frozenset[str]:
+    """Names that cannot be fields (TPL023); see :data:`RESERVED_NAMES`."""
+    return RESERVED_NAMES
 
 
 def _private_item_attr(node: Any, loop_vars: frozenset[str]) -> str | None:

@@ -331,7 +331,7 @@ def test_type_derivation_rules():
         "is_signed": ("boolean", "template"),
         "end": ("number", "template"),
         "start": ("number", "template"),
-        "a_date": ("date", "template"),
+        "a_date": ("date", "name_suffix"),
         "b": ("date", "template"),
     }
     # string compare and number compare on one field: TPL012

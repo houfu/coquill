@@ -161,8 +161,11 @@ class _Usage:
     printed: bool = False
     truth: bool = False
     filtered: bool = False  # used through a filter (|upper, |date...)
-    list_filter: bool = False  # |join or |length on the bare name: a list
-    ordered: bool = False  # in an ordered comparison (<, <=, >, >=)
+    list_join: bool = False  # |join on the bare name: a list
+    list_length: bool = False  # |length on the bare name: a list unless text
+    compared: bool = False  # in a comparison (==, !=, <, <=, >, >=, in)
+    ordered_strs: list[str] = field(default_factory=list)  # x < '2026-01-01'
+    equal_with: list[str] = field(default_factory=list)
     bool_lit: bool = False
     number: bool = False
     iterated: bool = False
@@ -669,9 +672,25 @@ class _Compiler:
             u = occ(b, okind, filters)
             if u is None:
                 return None
-            if b.op == "name" and any(f in ("join", "length") for f in filters):
-                u.list_filter = True
+            if b.op == "name" and "length" in filters:
+                u.list_length = True
+            if b.op == "name" and "join" in filters:
+                u.list_join = True
                 attr = _join_attribute(n)
+                if attr is None:
+                    # items are records (DESIGN §5.2): join needs an item field
+                    from coquill_engine.expr import model as _m
+
+                    self.find(
+                        "TPL015",
+                        loc,
+                        subject=b.value,
+                        expr=_m.to_source(n),
+                        construct=(
+                            "`join` without the name of an item field "
+                            "(write `join(', ', attribute='name')`)"
+                        ),
+                    )
                 if attr is not None:
                     item = self.item_usage(b.value, attr, loc)
                     item.printed = True
@@ -704,16 +723,20 @@ class _Compiler:
                         if op == "!=":
                             u.open_choice = True
                     else:
-                        u.str_lits.setdefault(v, []).append(loc)
+                        # ordered against a string: a date (or a lint error),
+                        # never a choice
+                        u.ordered_strs.append(v)
                 elif isinstance(v, (int, float)):
                     u.number = True
-            if op in ("<", "<=", ">", ">="):
-                for u in (lu, ru):
-                    if u is not None:
-                        u.ordered = True
+            for u in (lu, ru):
+                if u is not None:
+                    u.compared = True
             if lu is not None and ru is not None and op in ("<", "<=", ">", ">="):
                 lu.ordered_with.append(ru.name)
                 ru.ordered_with.append(lu.name)
+            elif lu is not None and ru is not None:
+                lu.equal_with.append(ru.name)
+                ru.equal_with.append(lu.name)
 
         def walk(n: Any, negated: bool = False) -> None:
             if n.op in ("and", "or"):
@@ -726,6 +749,7 @@ class _Compiler:
             elif n.op == "in":
                 u = side(n.args[0], kind, printed=False, truth=False)
                 if u is not None:
+                    u.compared = True
                     for c in n.args[1].args:
                         v = c.value
                         if isinstance(v, bool):
@@ -824,8 +848,11 @@ _EVIDENCE_WORDS = {
 }
 
 
-def _resolve(u: _Usage) -> tuple[FieldType, str, tuple[str, str] | None]:
-    """(type, type_source, conflict) from one usage record."""
+def _resolve(
+    u: _Usage, declared: FieldType | None = None
+) -> tuple[FieldType, str, tuple[str, str] | None]:
+    """(type, type_source, conflict) from one usage record. ``declared`` is
+    the overlay's type, used only to keep ``|length`` on a text field."""
     from coquill_engine.values.types import BOOLEAN_PREFIXES, SUFFIX_TYPES
 
     strong: list[str] = []
@@ -838,7 +865,17 @@ def _resolve(u: _Usage) -> tuple[FieldType, str, tuple[str, str] | None]:
             strong.append(t)
     if u.bool_lit:
         strong.append("boolean")
-    if u.iterated or u.list_filter:
+    if u.ordered_strs and all(_iso_date(v) for v in u.ordered_strs):
+        if "date" not in strong:
+            strong.append("date")
+    # |length implies a list only when nothing says the name is text
+    length_list = (
+        u.list_length
+        and not u.printed
+        and not strong
+        and declared in (None, FieldType.LIST)
+    )
+    if u.iterated or u.list_join or length_list:
         others = strong + (["printed"] if u.printed else [])
         if others:
             return FieldType.LIST, "template", ("list", others[0])
@@ -860,10 +897,23 @@ def _resolve(u: _Usage) -> tuple[FieldType, str, tuple[str, str] | None]:
     return FieldType.TEXT, "default", None
 
 
-def _spec(u: _Usage, comp: _Compiler, *, item: bool) -> FieldSpec:
+def _iso_date(v: str) -> bool:
+    import datetime as _dt
+
+    try:
+        _dt.date.fromisoformat(v)
+    except ValueError:
+        return False
+    return len(v) == 10
+
+
+def _spec(u: _Usage, comp: _Compiler, *, item: bool, declared: Any = None) -> FieldSpec:
     from coquill_engine.expr import model
 
-    ftype, source, conflict = _resolve(u)
+    ofield = declared
+    ftype, source, conflict = _resolve(
+        u, getattr(ofield, "type", None) if ofield is not None else None
+    )
     if conflict is not None:
         comp.find(
             "TPL012",
@@ -894,12 +944,19 @@ def _spec(u: _Usage, comp: _Compiler, *, item: bool) -> FieldSpec:
         ]
     if ftype is FieldType.LIST:
         spec.loop_var = u.loop_var
-        spec.item_fields = {a: _spec(u.items[a], comp, item=True) for a in u.item_order}
+        sub = getattr(ofield, "fields", None) or {}
+        spec.item_fields = {
+            a: _spec(u.items[a], comp, item=True, declared=sub.get(a))
+            for a in u.item_order
+        }
     elif u.items:
         # Attributes read through a name that is never looped over cannot
         # happen (TPL016 rejects them); kept for safety.
         pass
     return spec
+
+
+_PROPAGATE_EQ = (FieldType.DATE, FieldType.NUMBER, FieldType.MONEY, FieldType.BOOLEAN)
 
 
 def _unify_ordered(
@@ -908,54 +965,57 @@ def _unify_ordered(
     comp,
     overlay: Overlay | None = None,
 ) -> None:
-    """Ordered comparison between two fields: both share a type. The type
-    either side has from the template, else from the overlay, else from its
-    name (date, money); number only when neither is typed (DESIGN §4.3)."""
+    """A comparison between two fields (ordered, ``==`` or ``!=``): both
+    share a type. A side is *typed* by the overlay, else by the template,
+    else by its name (date, money, email, boolean prefix). The untyped side
+    takes the typed side's type; both typed and different is TPL027. With
+    neither typed, an ordered comparison makes both numbers; an equality
+    leaves both text (DESIGN §4.3; coordinator ruling N1)."""
 
-    def declared(name: str) -> FieldType | None:
-        if overlay is None or name not in overlay.fields:
-            return None
-        return overlay.fields[name].type
+    def typed(name: str, spec: FieldSpec) -> FieldType | None:
+        if overlay is not None and name in overlay.fields:
+            od = overlay.fields[name].type
+            if od is not None:
+                return od
+        if spec.type_source in ("template", "name_suffix"):
+            return spec.type
+        return None
 
     done: set[frozenset[str]] = set()
     for name, u in usages.items():
-        for other in u.ordered_with:
+        pairs = [(o, True) for o in u.ordered_with] + [(o, False) for o in u.equal_with]
+        for other, ordered in pairs:
             pair = frozenset((name, other))
             if pair in done or name not in specs or other not in specs:
                 continue
             done.add(pair)
             a, b = specs[name], specs[other]
-            strong_a = a.type_source == "template"
-            strong_b = b.type_source == "template"
-            if strong_a and strong_b:
-                if a.type is not b.type:
+            ta, tb = typed(name, a), typed(other, b)
+            if ta is not None and tb is not None:
+                if ta is not tb:
                     comp.find(
-                        "TPL012",
-                        usages[name].first,
+                        "TPL027",
+                        u.first,
                         subject=name,
-                        name=name,
-                        a=f"{a.type.value}",
-                        b=f"something compared with `{other}` ({b.type.value})",
+                        left=name,
+                        left_type=ta.value,
+                        right=other,
+                        right_type=tb.value,
                     )
                 continue
-            od = declared(name) or declared(other)
-            if strong_a or strong_b:
-                t = a.type if strong_a else b.type
-            elif od is not None:
-                t = od
-            elif FieldType.DATE in (a.type, b.type):
-                t = FieldType.DATE
-            elif FieldType.MONEY in (a.type, b.type):
-                t = FieldType.MONEY
-            else:
+            t = ta or tb
+            if t is None:
+                if not ordered:
+                    continue
                 t = FieldType.NUMBER
-            for s in (a, b):
-                if s.type_source == "template" and s.type is not t:
-                    continue  # a real conflict: merge reports OVL004
-                s.type_source = "template"
-                if s.type is not t:
-                    s.type = t
-                    s.ask = _ask(s.label, t)
+            elif not ordered and t not in _PROPAGATE_EQ:
+                continue
+            for s, ts in ((a, ta), (b, tb)):
+                if ts is None:
+                    s.type_source = "template"
+                    if s.type is not t:
+                        s.type = t
+                        s.ask = _ask(s.label, t)
 
 
 def _gates(fields: dict[str, FieldSpec]) -> None:
@@ -1129,7 +1189,12 @@ def compile_source(
         comp.order = [n for n in comp.order if n not in computed_only]
     fields: dict[str, FieldSpec] = {}
     for name in comp.order:
-        fields[name] = _spec(comp.fields[name], comp, item=False)
+        fields[name] = _spec(
+            comp.fields[name],
+            comp,
+            item=False,
+            declared=overlay.fields.get(name) if overlay is not None else None,
+        )
     _unify_ordered(fields, comp.fields, comp, overlay)
     for var, loc in comp.loop_vars.items():
         if var in fields:
@@ -1242,16 +1307,36 @@ def _after_merge(
         f for f in findings if not (f.code in ("DOC007", "DOC008") and nonempty_loop(f))
     ]
 
+    def literal_check(path: str, spec: FieldSpec, u: _Usage) -> None:
+        # an ordered comparison with a string: the field must be a date and
+        # the string an ISO date (ruling N3b); anything else fails at render
+        for v in u.ordered_strs:
+            if spec.type is FieldType.DATE and _iso_date(v):
+                continue
+            comp.find(
+                "TPL027",
+                u.first,
+                subject=path,
+                left=path,
+                left_type=spec.type.value,
+                right=f"'{v}'",
+                right_type="an ISO date" if _iso_date(v) else "text",
+            )
+
     for name, spec in fields.items():
         u = comp.fields.get(name)
         if u is None:
             continue
-        if u.ordered and not spec.required:
+        literal_check(name, spec, u)
+        if u.compared and not spec.required:
             comp.find("TPL026", u.first, subject=name, name=name)
         for attr, item in spec.item_fields.items():
             iu = u.items.get(attr)
-            if iu is not None and iu.ordered and not item.required:
-                path = f"{name}.{attr}"
+            if iu is None:
+                continue
+            path = f"{name}.{attr}"
+            literal_check(path, item, iu)
+            if iu.compared and not item.required:
                 comp.find("TPL026", iu.first, subject=path, name=path)
     return kept
 

@@ -94,9 +94,6 @@ def test_f4_supported_block_prefixes_are_not_tpl024():
     [
         ("{{ self }}", "self"),
         ("{% if self %}x{% endif %}", "self"),
-        ("{{ cycler }}", "cycler"),
-        ("{{ namespace }}", "namespace"),
-        ("{{ super }}", "super"),
         ("{% for p in xs %}{{ p._secret }}{% endfor %}", "p._secret"),
         ("{% for self in xs %}{{ self.n }}{% endfor %}", "self"),
     ],
@@ -105,7 +102,7 @@ def test_f8_reserved_names_are_tpl023(text, name):
     c = compile_text(text)
     t23 = [f for f in c.findings if f.code == "TPL023"]
     assert [f.data["name"] for f in t23] == [name]
-    assert "self" not in c.fields and "cycler" not in c.fields
+    assert "self" not in c.fields
 
 
 @pytest.mark.req("ENG-1")
