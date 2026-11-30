@@ -132,3 +132,32 @@ def test_missing_root_is_never_created(tmp_path):
     ghost = tmp_path / "typo" / "project"
     p = paths.discover(str(ghost))
     assert not p.connected and not ghost.exists() and not (tmp_path / "typo").exists()
+
+
+@pytest.mark.req("GEN-14")
+def test_adding_a_template_pack_reconnects_a_scratch_root(tmp_path):
+    marker = tmp_path / ".coquill" / "scratch"
+    assert not paths.discover(str(tmp_path)).connected  # empty root
+    assert marker.is_file()
+    (tmp_path / "output" / "nda_2026-12-01_01").mkdir(parents=True)
+    assert not paths.discover(str(tmp_path)).connected  # output/ appeared
+    (tmp_path / "templates").mkdir()
+    assert not paths.discover(str(tmp_path)).connected  # empty templates/
+    pack = tmp_path / "templates" / "NDA"
+    pack.mkdir()
+    (pack / "~$NDA.docx").write_bytes(b"lock")  # Word's owner file is no pack
+    assert not paths.discover(str(tmp_path)).connected
+    (pack / "NDA.docx").write_bytes(b"PK")
+    p = paths.discover(str(tmp_path))
+    assert p.connected and not marker.exists()
+    assert paths.discover(str(tmp_path)).connected
+
+
+@pytest.mark.req("GEN-14")
+def test_an_overlay_only_pack_also_reconnects(tmp_path):
+    paths.discover(str(tmp_path))
+    pack = tmp_path / "templates" / "NDA"
+    pack.mkdir(parents=True)
+    (pack / "coquill.yaml").write_text("schema: 3\n")
+    assert paths.discover(str(tmp_path)).connected
+    assert not (tmp_path / ".coquill" / "scratch").exists()

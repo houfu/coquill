@@ -7,7 +7,10 @@ when it holds ``templates/`` or an existing ``output/`` *and* has no
 ``.coquill/scratch`` marker; otherwise *scratch* (no folder: job files are
 delivered to the user at each stage end). The first command that finds a
 scratch root writes the marker, so the decision survives ``start`` creating
-``output/`` (DESIGN.md §9.9).
+``output/`` (DESIGN.md §9.9). Once ``templates/`` holds at least one pack (a
+folder holding a ``.docx`` or ``coquill.yaml``) the root is connected again
+and the marker is removed: a user who adds templates leaves deliver-the-file
+mode.
 """
 
 from __future__ import annotations
@@ -52,6 +55,27 @@ def _find_root(project: str | None, cwd: Path | None) -> Path:
     return start
 
 
+def _has_pack(templates: Path) -> bool:
+    try:
+        folders = sorted(p for p in templates.iterdir() if p.is_dir())
+    except OSError:
+        return False
+    for folder in folders:
+        if folder.name.startswith("."):
+            continue
+        if (folder / "coquill.yaml").is_file():
+            return True
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        if any(
+            n.lower().endswith(".docx") and not n.startswith(("~$", ".")) for n in names
+        ):
+            return True
+    return False
+
+
 def discover(project: str | None, *, cwd: Path | None = None) -> ProjectPaths:
     """Find the root and decide connected vs scratch (module docstring).
 
@@ -63,6 +87,11 @@ def discover(project: str | None, *, cwd: Path | None = None) -> ProjectPaths:
     templates = root / "templates"
     output = root / "output"
     marker = state / SCRATCH_MARKER
+    if marker.exists() and _has_pack(templates):
+        try:
+            marker.unlink()
+        except OSError:
+            pass
     connected = (templates.is_dir() or output.is_dir()) and not marker.exists()
     if not connected and root.is_dir() and not marker.exists():
         try:
