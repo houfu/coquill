@@ -196,15 +196,15 @@ def test_text_value_is_a_str():
 
 
 @pytest.mark.req("ENG-6", "GEN-13")
-def test_skipped_prints_empty_is_falsy_and_equals_only_skipped():
+def test_skipped_prints_empty_is_falsy_and_equals_nothing():
     s = skipped()
     assert isinstance(s, SkippedValue)
     assert str(s) == "" and not s and s.canonical is None
     assert finalize(s) == ""
-    assert s == skipped() and not (s != skipped())
-    for other in ("", None, 0, False, "skipped", "x", D(2026, 1, 1)):
-        assert s != other and not (s == other)
-    assert s != w("number", "0") and s != w("boolean", False)
+    for other in ("", None, 0, False, "skipped", "x", D(2026, 1, 1), skipped()):
+        assert (s == other) is False and (s != other) is False
+        assert (other == s) is False and (other != s) is False
+    assert (s == w("number", "0")) is False and (s == w("boolean", False)) is False
     assert hash(s) == hash(skipped())
 
 
@@ -371,16 +371,18 @@ ALL_WRAPPED = [
 
 @pytest.mark.req("ENG-6", "GEN-13")
 @pytest.mark.parametrize("spec_type,canonical", ALL_WRAPPED)
-def test_ordering_against_skipped_is_false_both_sides_and_equality_is_not(
-    spec_type, canonical
-):
+def test_every_comparison_with_skipped_is_false_both_sides(spec_type, canonical):
     v, s = w(spec_type, canonical), skipped()
     for a, b in ((v, s), (s, v)):
         assert (a < b) is False and (a <= b) is False
         assert (a > b) is False and (a >= b) is False
-        assert (a == b) is False and (a != b) is True
-    assert (s < skipped()) is False and (s >= skipped()) is False
-    assert s == skipped() and not (s != skipped())
+        assert (a == b) is False and (a != b) is False
+        assert (a in [b]) is False and (b in [a]) is False
+    s2 = skipped()
+    for op in ("__lt__", "__le__", "__gt__", "__ge__", "__eq__", "__ne__"):
+        assert getattr(s, op)(s2) is False
+    assert (s in [s2]) is False and (s2 in [s]) is False
+    assert not s
 
 
 @pytest.mark.req("ENG-6")
@@ -398,3 +400,15 @@ def test_skipped_in_a_jinja_if_closes_the_branch_instead_of_failing():
     src = "{% if a > b %}Y{% else %}N{% endif %}{% if a < b %}Y{% else %}N{% endif %}"
     out = env.from_string(src).render(a=w("date", "2026-12-05"), b=skipped())
     assert out == "NN"
+
+
+@pytest.mark.req("ENG-6")
+def test_two_skipped_values_in_a_jinja_if_never_match():
+    jinja2 = pytest.importorskip("jinja2")
+    env = jinja2.Environment(finalize=finalize, undefined=jinja2.StrictUndefined)
+    src = (
+        "{% if a == b %}EQ{% endif %}{% if a != b %}NE{% endif %}"
+        "{% if a < b %}LT{% endif %}{% if a >= b %}GE{% endif %}"
+        "{% if a in [b] %}IN{% endif %}{% if not a %}FALSY{% endif %}[{{ a }}]"
+    )
+    assert env.from_string(src).render(a=skipped(), b=skipped()) == "FALSY[]"

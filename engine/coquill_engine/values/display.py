@@ -201,7 +201,8 @@ class TextValue(str):
 class SkippedValue(Value):
     """A skipped optional field, or an optional field still unanswered when
     review was reached (auto-skipped). Falsy; prints the empty string;
-    compares equal only to another SkippedValue. Never None."""
+    every comparison with it (== != < <= > >=, in) is False, itself
+    included. Never None."""
 
     __slots__ = ()
 
@@ -228,6 +229,11 @@ class SkippedValue(Value):
         return False
 
     __le__ = __gt__ = __ge__ = __lt__
+
+    def __eq__(self, other: Any) -> Any:
+        return False  # every comparison with a skipped value is false
+
+    __ne__ = __eq__
 
 
 class PendingValue(Value):
