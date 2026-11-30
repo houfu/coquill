@@ -1200,14 +1200,7 @@ def gate1(ws):
             fail(row, "changed since your decision; decide it again")
         klass = effective_class(row)
         if klass == "rejected":
-            if _bracket_signals(row):
-                fail(
-                    row,
-                    "a bracket of the form cannot stay in the template: decide it "
-                    "as variable, option, one_off (keep the words, drop the "
-                    "brackets) or artefact (drop it)",
-                )
-            continue
+            continue  # the author's call: the text stays exactly as it is
         if klass == "unknown":
             fail(row, "class is unknown: say variable, option, one_off or artefact")
             continue
@@ -1712,12 +1705,16 @@ def _unit_size(row, cs) -> int:
 
 
 def _scaffolding_gaps(table, entries, paras) -> list[dict]:
-    """Every scaffolding character of a planned bracket row must be removed
-    or replaced by some plan entry; otherwise the row is refused (the form's
-    brackets would print in every document)."""
+    """Every scaffolding character of a bracket row accepted as variable,
+    option or artefact must be removed or replaced by some plan entry;
+    otherwise the row is refused (the form's brackets would print in every
+    document). A rejected bracket row is, by the author's decision, part of
+    the text: it is left exactly as it is."""
     gaps = []
     for row in table.rows:
-        if effective_class(row) == "rejected" or not _bracket_signals(row):
+        if effective_class(row) not in ("variable", "option", "artefact"):
+            continue  # rejected (and one_off) rows are text the author keeps
+        if not _bracket_signals(row):
             continue
         p = paras.get(row.evidence[0].paragraph_id) if row.evidence else None
         if p is None or row.where.span is None:

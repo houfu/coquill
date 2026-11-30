@@ -705,8 +705,8 @@ def _names(docx) -> set:
 def test_no_bracket_scaffolding_survives_any_class(tmp_path):
     """Every bracket shape on package G's form, through every class it can
     take: the tagged template, rendered for each branch, keeps none of the
-    form's brackets, footnote marker or "(delete as appropriate)"; a reject
-    is refused rather than leaving them."""
+    form's brackets, footnote marker or "(delete as appropriate)". A reject
+    is accepted (see the next test)."""
     from coquill_engine.authoring import invariant, tagger
     from test_align_support import REPO
 
@@ -795,10 +795,65 @@ def test_no_bracket_scaffolding_survives_any_class(tmp_path):
                 for bad in ("[", "]", "(delete as appropriate)", "Singapore*"):
                     assert bad not in rendered, (row.quote, label, value, bad)
                 combos += 1
-        # a reject would leave the brackets: refused, not planned
+        # a reject is the author's call: accepted, the text left as it is
         d = base_decisions()
         d[row.id] = "reject"
         prop.record_decisions(w, {"decisions": d}, by="J", now=NOW)
-        passed, gaps = prop.gate1(w)
-        assert not passed and "cannot stay in the template" in gaps[0]["reason"]
+        assert prop.gate1(w) == (True, [])
     assert combos >= 100
+
+
+@pytest.mark.req("AUT-4")
+def test_rejected_bracket_row_leaves_the_base_text_byte_identical(tmp_path):
+    """A bracket the author rejects is text, not scaffolding: Gate 1 passes,
+    the row counts as rejected, and its paragraph is unchanged in the tagged
+    template, which passes the invariant check."""
+    import zipfile
+
+    from coquill_engine.authoring import invariant, tagger
+    from test_align_support import REPO
+
+    form = REPO / "tests" / "authoring" / "fixtures" / "bracketed_form.docx"
+    if not form.is_file():
+        pytest.skip("package G's bracketed form is not there yet")
+    w = make_ws(tmp_path, [build_real(form, "src1")])
+    _, table = prop.build_candidates(w)
+    singapore = next(
+        r
+        for r in table.rows
+        if r.evidence[0].paragraph_id == "src1/body/0013" and r.quote == "[Singapore]"
+    )
+    blank = next(r for r in table.rows if r.quote == "[address of Customer]")
+    d = {r.id: "reject" for r in table.rows}
+    d[blank.id] = {
+        "action": "accept",
+        "class": "variable",
+        "name": "customer_address",
+        "answers": ALL_Q,
+    }
+    prop.record_decisions(w, {"decisions": d}, by="J", now=NOW)
+    assert prop.gate1(w) == (True, [])
+    assert (
+        prop.effective_class(
+            prop.load_table(w).rows[[r.id for r in table.rows].index(singapore.id)]
+        )
+        == "rejected"
+    )
+    plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
+    assert {e.row_id for e in plan.entries} == {blank.id}
+    out = tmp_path / "template.docx"
+    tagger.apply_plan(form, plan, out)
+    assert invariant.check(form, out, plan).result == "PASS"
+    tagged = build_real(out, "src1")
+    base = build_real(form, "src1")
+    by_id = {p.id: p.text for p in tagged.paragraphs}
+    para = next(p for p in base.paragraphs if p.id == "src1/body/0013")
+    assert by_id[para.id] == para.text and "[Singapore]" in para.text
+
+    def xml(path):
+        import re
+
+        doc = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8")
+        return re.findall(r"<w:p[ >].*?</w:p>", doc, re.S)
+
+    assert xml(out)[13] == xml(form)[13]  # byte-identical paragraph
