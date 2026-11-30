@@ -230,3 +230,60 @@ def test_collecting_response_formats_within_budget(job):
     assert "closed: seat_city (because governing_law = england)" in text
     assert "next: !turn 3" in text
     assert budget.estimate_tokens(text) <= budget.INTERVIEW_BUDGET
+
+
+def _gate_case(paragraphs, overlay, body, name):
+    c = F.compiled_for(paragraphs, overlay, name=name)
+    job = F.new_job(f"{name}_2026-12-01_01")
+    F.run_set(job, body, c)
+    return job, c, view(job, c, today=F.TODAY)
+
+
+@pytest.mark.req("GEN-4", "ENG-19")
+def test_field_behind_unanswered_optional_gate_is_asked_not_left_hidden():
+    job, c, st = _gate_case(
+        ["Name {{ name }}", "{%p if not optb %}", "{{ nv }}", "{%p endif %}"],
+        "coquill: 3\nfields:\n  optb: {type: boolean, required: false}\n",
+        "!turn 1\nname: X\n!end\n",
+        "optb",
+    )
+    assert job.scalars["optb"].state.value == "skipped"  # auto-skipped
+    assert st.status is JobStatus.COLLECTING
+    assert ("nv", "missing") in [(e.name, e.mark) for e in st.index.entries]
+    assert [h.name for h in st.hidden] == []
+    assert [a.field for a in st.asks] == ["nv"]
+    F.run_set(job, "!turn 2\nnv: given\n!end\n", c)
+    assert view(job, c, today=F.TODAY).status is JobStatus.REVIEW
+
+
+@pytest.mark.req("GEN-4", "ENG-19")
+def test_field_behind_unanswered_optional_choice_gate_is_asked():
+    job, c, st = _gate_case(
+        ["Name {{ name }}", "{%p if seat != 'icc' %}", "{{ nv }}", "{%p endif %}"],
+        "coquill: 3\nfields:\n  seat:\n    required: false\n    choices:\n"
+        "      icc: {label: ICC}\n      siac: {label: SIAC}\n",
+        "!turn 1\nname: X\n!end\n",
+        "optc",
+    )
+    assert st.status is JobStatus.COLLECTING
+    assert [a.field for a in st.asks] == ["nv"]
+
+
+@pytest.mark.req("GEN-4", "ENG-19")
+def test_item_field_behind_unanswered_optional_item_gate_is_asked():
+    job, c, st = _gate_case(
+        [
+            "{%p for m in ms %}",
+            "{{ m.title }}",
+            "{%p if not m.flag %}",
+            "{{ m.nv }}",
+            "{%p endif %}",
+            "{%p endfor %}",
+        ],
+        "coquill: 3\nfields:\n  ms:\n    fields:\n"
+        "      flag: {type: boolean, required: false}\n",
+        "!turn 1\nms[+].title: A\n!end\n",
+        "opti",
+    )
+    assert st.status is JobStatus.COLLECTING
+    assert "ms[1].nv" in [a.field for a in st.asks]

@@ -523,3 +523,34 @@ def test_refused_skip_on_new_item_never_reaches_previous_item(job):
     )
     assert [r.status for r in out.lines] == ["rejected", "rejected"]
     assert [it.fields["title"].value for it in job.lists["milestones"]] == ["A"]
+
+
+@pytest.mark.req("GEN-4", "ENG-19")
+def test_confirming_many_values_is_not_reported_as_changes(job):
+    setv(
+        job,
+        "!turn 1\n!from tool:crm\ncounterparty_name: Baker\n"
+        "counterparty_address: 1 Raffles Place\nterm_of_nda: 2 years\n"
+        "purpose: JV\n!end\n",
+    )
+    out = setv(
+        job,
+        "!turn 2\n!confirm counterparty_name\n!confirm counterparty_address\n"
+        "!confirm term_of_nda\n!confirm purpose\nfee: SGD 10\n!end\n",
+    )
+    assert out.changes == []
+    assert [(r.path, r.status) for r in out.lines[:4]] == [
+        ("counterparty_name", "accepted"),
+        ("counterparty_address", "accepted"),
+        ("term_of_nda", "accepted"),
+        ("purpose", "accepted"),
+    ]
+    assert all(
+        job.scalars[n].state is ValueState.SET
+        for n in ("counterparty_name", "counterparty_address", "term_of_nda", "purpose")
+    )
+    # a real correction is still reported
+    out = setv(job, "!turn 3\nterm_of_nda: 3 years\n!end\n")
+    assert [(c.path, c.before, c.after) for c in out.changes] == [
+        ("term_of_nda", "2 years", "3 years")
+    ]

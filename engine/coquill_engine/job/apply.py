@@ -531,11 +531,17 @@ class _Applier:
             self.item(t.name, t.uid).fields[t.attr or ""] = entry
         else:
             self.job.scalars[t.name] = entry
-        if old is not None and (old.state, old.value) != (entry.state, entry.value):
+        if old is not None:
+            # ``changed:`` lists values that differ; a confirmation changes
+            # only the state and is reported by the line result instead
             before = display_entry(t.spec, old)
             after = display_entry(t.spec, entry)
             prev = self.changes.get(path)
-            self.changes[path] = Change(path, prev.before if prev else before, after)
+            first = prev.before if prev else before
+            if first != after:
+                self.changes[path] = Change(path, first, after)
+            else:
+                self.changes.pop(path, None)
         self.changed(cause)
         return True
 
@@ -877,7 +883,7 @@ def settle(
     new fields. Then set ``job.status`` (REVIEW or COLLECTING) unless the job
     is DONE or CANCELLED. Returns True when the job is at review."""
     from coquill_engine.job import events
-    from coquill_engine.job.state import review_ready
+    from coquill_engine.job.state import interview_ready, review_ready
     from coquill_engine.values.parse import resolve_default
 
     if job.status in (JobStatus.DONE, JobStatus.CANCELLED):
@@ -885,7 +891,7 @@ def settle(
     ready = False
     for _ in range(len(compiled.fields) + 2):
         ready = review_ready(job, compiled)
-        if not ready:
+        if not ready and not interview_ready(job, compiled):
             break
         res = _resolve(job, compiled)
         wrote = False
@@ -949,6 +955,7 @@ def settle(
             put(name, spec, job.scalars, name, {})
         if not wrote:
             break
+    ready = review_ready(job, compiled)
     if job.status in (JobStatus.COLLECTING, JobStatus.REVIEW):
         job.status = JobStatus.REVIEW if ready else JobStatus.COLLECTING
     return ready
@@ -1108,7 +1115,7 @@ def undo_last_turn(
         spec = _spec_for(compiled, key)
         bd = display_entry(spec, b[1]) if b else None
         ad = display_entry(spec, a[1]) if a else None
-        if bd != ad or (b and a and b[1].state is not a[1].state):
+        if bd != ad:
             out.changes.append(Change((a or b)[0], bd, ad))  # type: ignore[index]
     out.gates = tracker.changes()
     for g in out.gates:

@@ -88,6 +88,31 @@ def review_ready(job: JobFile, compiled: CompiledTemplate) -> bool:
     )
 
 
+def interview_ready(job: JobFile, compiled: CompiledTemplate) -> bool:
+    """Review would be reached as far as the interview can tell: every gap
+    ``finish`` sees is on a field the interview shows as hidden (behind an
+    unanswered optional gate, which ``completeness`` already treats as
+    skipped). Auto-skipping the optionals then makes such a field reachable
+    and asked, instead of reaching review and failing at ``finish``."""
+    from coquill_engine.render.checks import completeness, evaluate_rules
+
+    res = _resolve(job, compiled)
+    for g in completeness(job, compiled, draft=False):
+        if g.reason in ("ack", "rule", "min_items"):
+            return False
+        path = g.field
+        root = path.split("[", 1)[0]
+        if res.reach.get(root) == "unknown":
+            continue
+        if "[" in path and res.item_reach.get(path) == "unknown":
+            continue
+        return False
+    return not any(
+        f.code == "RUL001" and f.severity is Severity.ERROR
+        for f in evaluate_rules(job, compiled, _resolved=res)
+    )
+
+
 def _default_display(spec: FieldSpec, today: Any) -> str | None:
     from coquill_engine.job.apply import display_value
     from coquill_engine.values.parse import resolve_default
