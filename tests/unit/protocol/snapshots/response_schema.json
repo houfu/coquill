@@ -61,7 +61,7 @@
   "signoff": null,
   "skip": null,
   "start": null,
-  "status": "StatusList | ResumeCard",
+  "status": "StatusList | ResumeCard | null",
   "test": null,
   "undo": null
  },
@@ -104,6 +104,10 @@
    "name": "str",
    "status": "str",
    "detail": "str | null"
+  },
+  "DamagedFile": {
+   "path": "str",
+   "reason": "str"
   },
   "DoctorReport": {
    "checks": "list[CheckResult]",
@@ -285,7 +289,8 @@
   },
   "StatusList": {
    "jobs": "list[JobSummary]",
-   "workspaces": "list[WorkspaceSummary]"
+   "workspaces": "list[WorkspaceSummary]",
+   "damaged": "list[DamagedFile]"
   },
   "WorkspaceSummary": {
    "workspace": "str",

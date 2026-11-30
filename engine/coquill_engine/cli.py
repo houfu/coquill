@@ -70,7 +70,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
 
 
 def _common() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(add_help=False)
+    p = _Parser(add_help=False)
     p.add_argument(
         "--json", action="store_true", help="emit the coquill.response/1 JSON envelope"
     )
@@ -89,9 +89,17 @@ def _in(p: argparse.ArgumentParser) -> None:
     )
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse whose errors become a ``state: error`` response (exit 2)
+    instead of a bare usage message: every response opens with its state."""
+
+    def error(self, message: str):  # type: ignore[override]
+        raise UsageError(message, hint=self.format_usage().strip())
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = _common()
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="coquill",
         description="CoQuill engine: document assembly from Word templates. "
         "Bodies are read from stdin (quoted here-document ending in !end) or --in FILE.",
@@ -342,6 +350,21 @@ def _emit(resp, *, as_json: bool) -> None:
     sys.stdout.flush()
 
 
+def _guess_command(argv: list[str]) -> str:
+    words = [a for a in argv if not a.startswith("-")]
+    if words[:1] == ["author"] and len(words) > 1 and f"author {words[1]}" in COMMANDS:
+        return f"author {words[1]}"
+    return (
+        words[0]
+        if words and words[0] in COMMANDS
+        else (words[0] if words else "coquill")
+    )
+
+
+def _guess_mode(argv: list[str]) -> str:
+    return COMMANDS.get(_guess_command(argv), ("", "admin"))[1]
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse, dispatch, print one response, return the exit code."""
     if argv is None:
@@ -354,11 +377,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
-    except SystemExit as exc:  # argparse: --help/--version exit 0, errors exit 2
+    except SystemExit as exc:  # argparse: --help/--version exit 0
         return int(exc.code or 0)
+    except UsageError as err:
+        return _emit_error(
+            err,
+            as_json="--json" in argv,
+            command=_guess_command(argv),
+            mode=_guess_mode(argv),
+        )
     if not args.command:
-        parser.print_help()
-        return int(ExitCode.USAGE)
+        err = UsageError("no command given", hint=parser.format_usage().strip())
+        return _emit_error(
+            err, as_json="--json" in argv, command="coquill", mode="admin"
+        )
     as_json = bool(getattr(args, "json", False))
     try:
         key = _command_key(args)

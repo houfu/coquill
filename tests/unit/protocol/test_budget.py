@@ -271,3 +271,66 @@ def test_estimator_is_bytes_over_three():
     assert B.estimate_tokens("東") == 1  # 3 bytes
     assert B.truncate("a" * 81, 80, 60) == "a" * 60 + "… (81 chars)"
     assert B.truncate("short", 80) == "short"
+
+
+@pytest.mark.req("T2")
+def test_confirming_eighty_values_at_once(build80):
+    """Replay finding: confirming 80 values in one set listed 80 accepted and
+    80 changed lines. Every repeated line family is capped and pressed."""
+    from coquill_engine.schema.response import Change, LineResult
+
+    resp = build80(filled=80, asks=0, cards=0)
+    resp.lines = [
+        LineResult(i + 2, e.name, "accepted", "5 December 2026", "5/12")
+        for i, e in enumerate(resp.index.entries)
+    ]
+    resp.changes = [
+        Change(e.name, "5 December 2026 (to confirm)", "5 December 2026")
+        for e in resp.index.entries
+    ]
+    text, steps = format_text_traced(resp)
+    assert B.estimate_tokens(text) <= B.INTERVIEW_BUDGET, steps
+    lines = text.splitlines()
+    changed = [x for x in lines if x.startswith("changed: ") and "more" not in x]
+    assert len(changed) <= B.MAX_CHANGED_LISTED
+    assert "changed: +" in text
+    assert "index_truncate" not in steps
+
+
+@pytest.mark.req("T2", "ENG-21")
+def test_status_list_capped_newest_first():
+    from coquill_engine.schema.response import DamagedFile, JobSummary, StatusList
+
+    jobs = [
+        JobSummary(
+            f"nda_2026-11-{(i % 28) + 1:02d}_{i:02d}",
+            "nda",
+            "collecting",
+            "3/13",
+            f"2026-11-{(i % 28) + 1:02d}T10:{i % 60:02d}:00Z",
+        )
+        for i in range(45)
+    ]
+    damaged = [
+        DamagedFile(f"output/x_{i}/x_{i}.job.json", "not valid JSON") for i in range(20)
+    ]
+    resp = Response(
+        State.INFO,
+        Mode.INTERVIEW,
+        "status",
+        payload=StatusList(jobs=jobs, damaged=damaged),
+    )
+    text, steps = format_text_traced(resp)
+    assert B.estimate_tokens(text) <= B.INTERVIEW_BUDGET
+    opened = [
+        x for x in text.splitlines() if x.startswith("open: ") and "more" not in x
+    ]
+    assert 1 <= len(opened) <= B.MAX_STATUS_LISTED
+    newest = max(jobs, key=lambda j: j.last_activity)
+    assert opened[0].startswith(f"open: {newest.job} ")
+    assert f"open: +{45 - len(opened)} more" in text
+    dmg = [
+        x for x in text.splitlines() if x.startswith("damaged: ") and "more" not in x
+    ]
+    assert dmg and dmg[0] == "damaged: output/x_0/x_0.job.json: not valid JSON"
+    assert "damaged: +" in text

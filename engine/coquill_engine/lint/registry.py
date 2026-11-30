@@ -79,6 +79,16 @@ _CODES: tuple[LintCode, ...] = (
         "Save it as a Word Document (.docx).",
         ("ENG-9", "ENG-15"),
     ),
+    LintCode(
+        "PCK007",
+        W,
+        "pack",
+        "Template not ready",
+        "{pack} is {status}, not ready: it has not been approved, or changed after approval.",
+        "Tell the user before starting; generate only if they still want to.",
+        ("GEN-5",),
+        doc="Emitted by find and start (and fill/batch) for any effective status other than ready.",
+    ),
     # ---- TPL: template language (ENG-1, ENG-2) -----------------------------
     LintCode(
         "TPL001",

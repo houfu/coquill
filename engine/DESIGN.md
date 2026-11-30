@@ -200,12 +200,15 @@ Walk each rendered part's AST in order. Precedence for every attribute: overlay 
 |---|---|
 | `for item in xs` | `xs` is `list`; `item.attr` uses are item fields; `loop.index/first/last/length/revindex` are built-ins, never fields |
 | A `for` inside a `for` | TPL011 error (nested loops are out of 4.0) |
+| Name with an `is_`/`has_`/`include_` prefix, unless a stronger rule (iterated, compared with a literal, typed filter) applies | `boolean`, even when also printed (prints Yes/No) |
 | Only in tests as a bare truth value (`if x`, `not x`, `x and y`) and never printed | `boolean` |
+| Any other field used as a bare truth test **and** printed | `text`; the test means "is not empty"; warning TPL025 |
+| Filtered by `join` or `length` as a bare name | `list` |
 | `x == 'lit'`, `x != 'lit'`, `x in ['a','b']` with string literals | `choice`; literals become `derived` choices; an `else`/`!=` branch sets `open_choice` |
 | Compared with a number literal or ordered comparison with a number | `number` |
 | Filtered by `date`/`iso` | `date`; by `money` | `money`; by `in_words` | `number` |
 | Ordered comparison between two fields | both must share a type; date if either is date-typed by name/overlay |
-| Printed only | `text`; name suffix rules (`_date` date, `_amount`/`_value` money, `_email` email) and `is_/has_/include_` prefix (boolean, only if never printed) apply when nothing above did |
+| Printed only | `text`; name suffix rules (`_date` date, `_amount`/`_value` money, `_email` email) apply when nothing above did |
 | Used two incompatible ways (iterated and printed, compared to a string and to a number) | TPL012 error |
 
 - **Reachability.** Each occurrence's `when` is the conjunction of the `effective` conditions of the
@@ -363,16 +366,16 @@ author and written into the job record when it affects a job, **note** is inform
 
 ### 6.2 Registry
 
-`lint/registry.py` holds 100 codes (TPL023–026, DOC022–024 and OUT011–013 were added after the independent verification of the core). Families and what they cover:
+`lint/registry.py` holds 101 codes (TPL023–026, DOC022–024 and OUT011–013 were added after the independent verification of the core; PCK007 after wave 2). Families and what they cover:
 
 | Family | Stage | Covers |
 |---|---|---|
-| PCK001–006 | pack | ENG-9 (file choice, v3 Markdown/HTML refusal, legacy config, old formats) |
-| TPL001–022 | compile | ENG-1, ENG-2 (syntax, `set`, macros, include/import, unknown functions and filters, `items()` loops, for-else, arithmetic, nesting > 3, nested loops, type conflicts, test outside declared choices (error), declared choice never tested (note), unsupported expressions, `loop.*` outside a loop, sandbox refusals, shadowing, unsupported tests, blank-line residue, hidden tags in comments) |
-| DOC001–021 | structure | ENG-15 (endnotes, comments, tracked changes, unsupported objects), ENG-17 lint side (look-alikes incl. full-width braces, anchors in split tags, `{%p%}` emptying a cell, `{%tr%}` wrapping every row, conditional `sectPr`, anchors in loops, REF into optional text, typed cross-references, tags in field results, text boxes, data-bound controls, hidden text, DATE fields, update-fields note), ENG-18 (external attached template, metadata to review) |
+| PCK001–007 | pack | ENG-9 (file choice, v3 Markdown/HTML refusal, legacy config, old formats); GEN-5 (PCK007 warning: pack not `ready`, emitted by find, start, fill and batch instead of a `checks:` line) |
+| TPL001–022 | compile | ENG-1, ENG-2 (syntax, `set`, macros, include/import, unknown functions and filters, `items()` loops, for-else, arithmetic, nesting > 3, nested loops, type conflicts, test outside declared choices (error), declared choice never tested (note), unsupported expressions, `loop.*` outside a loop, sandbox refusals, shadowing, unsupported tests, blank-line residue, hidden tags in comments); TPL023 reserved name as a field (error), TPL024 docxtpl-only tag forms such as `{{r }}`/`{%r %}` subdoc/rich-text (error), TPL025 truth test on a printed text field (warning), TPL026 optional field in an ordered comparison, false when skipped (warning) |
+| DOC001–021 | structure | ENG-15 (endnotes, comments, tracked changes, unsupported objects), ENG-17 lint side (look-alikes incl. full-width braces, anchors in split tags, `{%p%}` emptying a cell, `{%tr%}` wrapping every row, conditional `sectPr`, anchors in loops, REF into optional text, typed cross-references, tags in field results, text boxes, data-bound controls, hidden text, DATE fields, update-fields note), ENG-18 (external attached template, metadata to review); DOC022 text sharing a block-tag paragraph or row, which the renderer deletes (error), DOC023 a condition or loop that can empty a header, footer or footnote (error), DOC024 a bookmark/comment range split by a condition or loop (error). DOC007/DOC008 are not raised for a `for` block over a list that cannot be empty (`min_items` ≥ 1) |
 | OVL001–013 | overlay | ENG-7 (schema, drift W/E per §7.3, structure restated, bad expressions, unknown names, computed collisions, bad defaults, locale, schema version, ready without approval) |
 | NAM001–005 | naming | AUT-14 (positional party names, near-duplicates, style, boolean prefix, party attributes) |
-| OUT001–010 | render | ENG-4 (leftover tags, blank residue, scaffolding residue), ENG-17 check side (empty cell, rowless table, duplicate ids, orphan markers, lost section break, text-box copies), ENG-18 (metadata left) |
+| OUT001–010 | render | ENG-4 (leftover tags, blank residue, scaffolding residue), ENG-17 check side (empty cell, rowless table, duplicate ids, orphan markers, lost section break, text-box copies), ENG-18 (metadata left); OUT011 table row with no cell, OUT012 header/footer/footnote with no paragraph, OUT013 text outside a run (all errors) |
 | RUL001–002 | rule | ENG-2 escalate, ENG-4 rules |
 | SRC001–011 | source | AUT-3 census, AUT-11 different form, AUT-1 instructions treated as data |
 
@@ -719,7 +722,9 @@ workspace **stale** when its last event is more than 14 days old (ENG-21).
 `--in` files: for job commands `output/<job>/inbox/`; for jobless bodies (`start`, `find`, author
 commands, `adopt`) `<root>/.coquill/inbox/`
 (`ProjectPaths.inbox`). The engine deletes a file it ingested from either inbox and never deletes files
-elsewhere. These are the only paths the model writes (T3 allow-list).
+elsewhere. These are the only paths the model writes. The T3 allow-list as tested (D): the engine writes only
+`output/<job>/**`, `templates/<pack>/.coquill/**`, and under `<root>/.coquill/`: `cache/**`,
+`notice.json`, `scratch`, `inbox/**`.
 
 ## 10. Protocol
 
@@ -834,6 +839,7 @@ when empty:
 | `warning:` / `note:` | one finding per line: `CODE location: message` |
 | `error:` / `hint:` | `CODE: message`; one-line advice |
 | `deliver:` | scratch folder: the job file to hand to the user |
+| `open:` / `workspace:` / `damaged:` | `status` list payload: `damaged: <path>: <reason>` for a job or workspace file that could not be read (never hidden) |
 | `next:` | `!turn 5 · end the body with !end · terminator COQUILL_END_7Q3F` |
 
 Collecting (after a `set`):
@@ -893,8 +899,9 @@ records the key set and types per command; a change is a schema bump.
 |---|---|---|
 | find | info | `FindResult` |
 | start, set, skip, undo, explain, cancel, reopen | collecting / review / cancelled | None (`explain`: `ExplainResult`) |
-| status (no job) | info | `StatusList` |
+| status (no job) | info | `StatusList` (jobs, workspaces, damaged files; text lists each newest first, capped with `+N more`) |
 | status <job>, resume | job state | `ResumeCard` |
+| status <job> --table N | job state | None (the page is in `Response.review`) |
 | finish, fill, signoff | done | None (outputs, checks) |
 | batch | info | `BatchSummary` |
 | doctor | info | `DoctorReport` |
@@ -1009,7 +1016,7 @@ YAML documents followed by a final `!end` line, using the same transports and de
 |---|---|---|
 | 0 | OK | Done as asked |
 | 1 | INTERNAL | Bug, or a skeleton stub (`E_NOT_IMPLEMENTED`) |
-| 2 | USAGE | Bad arguments (argparse) |
+| 2 | USAGE | Bad arguments. argparse errors are normal `state: error` responses (`E_USAGE`, hint = usage line), in text and `--json`; `--help`/`--version` still exit 0 |
 | 3 | INCOMPLETE | finish/fill/batch: required values, confirmations or acks missing; gaps listed |
 | 4 | PARTIAL | set/start/author bodies: some lines applied, some rejected |
 | 5 | INPUT_REFUSED | Whole body refused: encoding, truncation, turn conflict, size, grammar; nothing applied |
@@ -1456,3 +1463,57 @@ paths, values, overlay, adapter, ox, parts, structure, scrub; §4.3 choices ruli
 import refusals, store behaviour, stale threshold; §11.2 store exit codes; §12.2 census. Modules that
 must change to match: `paths.discover` (E: unpinning rule), `template/overlay.py` (B: `Overlay.lines`,
 `merge(today=)`), `commands/status.py` stub docstring says ">30 days" (D: use 14).
+
+## 18. Amendments after waves 1–2 (2026-12-02)
+
+Ratifies what was built. Where this section and an earlier one differ, this section governs.
+
+**Formatter and CLI (D0).** Every repeated line family has a cap and a pressed cap (`protocol.budget`):
+`rejected` 10/3, `confirm` 8/3, gate lines 6/3, `changed` 8/3, `rules`/findings 5/3, `gaps` 10/3,
+`checks` 10/3, `outputs` 10/5, and each `status` list family (`open`, `workspace`, `damaged`) 15/5, newest
+first. Step 7 of §10.5 presses all of them. New frozen shapes: `DamagedFile(path, reason)` and
+`StatusList.damaged` (ENG-13 snapshot regenerated; `status` command entry now
+`StatusList | ResumeCard | null`). Registry: PCK007 (§6.2). argparse errors are responses (§11.2).
+
+**§4.3 (A2).** A list's `min_items` is 1 when the list is required (the default) and 0 with
+`required: false`. Type rules as in the §4.3 table above (prefix booleans, TPL025, `join`/`length`).
+
+**§5 (A2, C3).** List items in the context are item objects (attribute access), not dicts. A comparison
+with a skipped value is false in a template condition; an overlay rule that reads a skipped, pending or
+unanswered value is not evaluated. Stored values are validated against the compiled spec before
+rendering. The adapter unescapes `&amp;`, `&quot;`, `&apos;` in tag text once. `render.context`
+exposes `answered(job, compiled=)` and `resolve(...)` (public); `today_for(compiled)` gives the pack's
+date and job code passes `today` as a `YYYY-MM-DD` string from it.
+
+**Record and commands (C3, L).** The record marks an unattended run "no human review" and marks values
+kept in a closed branch as not used. `finish` on a done job exits 12; a gaps response keeps the job's
+state (collecting or review) with exit 3; `batch` exits 3 unless every row rendered.
+
+**Set semantics (F, ratified).** A gate is a field with non-empty `spec.gates` or any name tested in a
+condition. `!confirm` on a gate or choice needs a `!quote`. `!from file:<name>` may set a gate without a
+quote and is recorded with the file as its source. `!from default` is accepted only for the author's
+own default. `invalidated:` means reachable → hidden (unknown); reachable → closed is `closed:`.
+Defaulted fields show as filled in the index.
+
+**Interview commands (D).** T4a holds for a resume in a new session and costs +3 calls mid-conversation.
+`reopen` clears `job.signoff`. `cancel` exits 6 when the template is missing.
+
+**Authoring (G, H, I).** Paragraph ids are `<sid>/<story>/NNNN`, where `story` is the part's file stem
+for headers and footers (`src1/header2/0003`). Workspace API: `handle(paths, id) -> WorkspaceHandle`,
+`open_workspace(...)`, `require_ready(record, stage)`, `mark_stage(..., inputs_sha256=)`,
+`read_yaml_body(ctx, in_file)`, `body_turn(data)`; the workspace keeps its own `check_turn`/`record_turn`
+(same rule as `job.turns`). A refused source makes `author intake` exit 9 with S0 `blocked`; intake,
+extract and propose exit codes are as built (see their command docstrings). The `author decide` body
+may carry `add:` rows: rows the author adds that the model never proposed, stored with
+`proposed_by: "author"` and counted for the miss rate (decision 14). Plan conventions from H: loops are
+`wrap_condition` with `block: p` and loop variable `item`; options are `wrap_variable` carrying
+`wording_origin`. Scaffolding of an accepted bracket row is always removed; a rejected bracket row is
+left untouched. `redline.accept(redline, out, plan, *, base=None)`. `invariant.check` honours
+`plan.scrub`. `ox` gained helpers beyond §2.2 (see `word/ox.py`).
+
+**Follow-ups for other packages (not done here).** D: `tests/replay/test_d_repair.py::
+test_confirming_eighty_copied_values_stays_in_budget` is a strict xfail that now passes (remove the
+marker); `tests/replay/test_d_resume.py::test_status_lists_stale_jobs_and_reports_damaged_files`
+expects oldest-first `open:` lines and `checks: damaged` (update to newest first and
+`StatusList.damaged`); `commands/status.py` must fill `StatusList.damaged`; `commands/start.py` (and
+find/fill/batch) must emit PCK007 instead of `checks: template_status warn`.

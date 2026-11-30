@@ -37,7 +37,9 @@ PAYLOADS: dict[str, str | None] = {
     "cancel": None,
     "reopen": None,
     "explain": "ExplainResult",
-    "status": "StatusList | ResumeCard",
+    # no job: StatusList; a job: ResumeCard; --table N: null (the page is in
+    # Response.review)
+    "status": "StatusList | ResumeCard | null",
     "resume": "ResumeCard",
     "finish": None,
     "fill": None,
@@ -109,7 +111,8 @@ def current_schema() -> dict[str, typing.Any]:
     for spec in PAYLOADS.values():
         if spec:
             for part in spec.replace("list[", "").replace("]", "").split(" | "):
-                _collect(_payload_class(part), types)
+                if part != "null":
+                    _collect(_payload_class(part), types)
     return {
         "envelope": RESPONSE_SCHEMA,
         "envelope_keys": ["coquill", "engine"]

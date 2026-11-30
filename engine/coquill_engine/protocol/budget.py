@@ -47,6 +47,17 @@ MAX_GATE_LINES = 6
 MAX_GATE_PRESSED = 3
 MAX_FINDING_LINES = 5
 MAX_CHANGED_LISTED = 8
+MAX_CHANGED_PRESSED = 3
+MAX_FINDING_PRESSED = 3
+MAX_GAP_LISTED = 10
+MAX_GAP_PRESSED = 3
+MAX_CHECK_LISTED = 10
+MAX_CHECK_PRESSED = 3
+MAX_OUTPUT_LISTED = 10
+MAX_OUTPUT_PRESSED = 5
+#: status (no job): open jobs, workspaces and damaged files, each, newest first.
+MAX_STATUS_LISTED = 15
+MAX_STATUS_PRESSED = 5
 #: Rows of one review-table page must fit this many estimated tokens.
 TABLE_ROWS_BUDGET = 800
 

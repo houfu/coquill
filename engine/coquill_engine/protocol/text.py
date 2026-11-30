@@ -79,6 +79,10 @@ class _Knobs:
     gates: int | None = None
     findings: int | None = None
     changed: int | None = None
+    gaps: int | None = None
+    checks: int | None = None
+    outputs: int | None = None
+    listing: int | None = None  # status list rows per family
     accepted_count: bool = False
     index_limit: int | None = None
     applied: list[str] = field(default_factory=list)
@@ -112,6 +116,10 @@ def format_text_traced(
         knobs.gates = B.MAX_GATE_LINES
         knobs.findings = B.MAX_FINDING_LINES
         knobs.changed = B.MAX_CHANGED_LISTED
+        knobs.gaps = B.MAX_GAP_LISTED
+        knobs.checks = B.MAX_CHECK_LISTED
+        knobs.outputs = B.MAX_OUTPUT_LISTED
+        knobs.listing = B.MAX_STATUS_LISTED
     text = _render(resp, knobs)
     if limit is None:
         return text, []
@@ -199,6 +207,12 @@ def _s7(k: _Knobs) -> None:
     k.rejected = B.MAX_REJECTED_PRESSED
     k.confirm = B.MAX_CONFIRM_PRESSED
     k.gates = B.MAX_GATE_PRESSED
+    k.changed = B.MAX_CHANGED_PRESSED
+    k.findings = B.MAX_FINDING_PRESSED
+    k.gaps = B.MAX_GAP_PRESSED
+    k.checks = B.MAX_CHECK_PRESSED
+    k.outputs = B.MAX_OUTPUT_PRESSED
+    k.listing = B.MAX_STATUS_PRESSED
 
 
 @_step("accepted_count")
@@ -241,7 +255,7 @@ def _render(resp: Response, k: _Knobs) -> str:
     if resp.notice:
         add(f"notice: {resp.notice}")
 
-    _render_payload(resp, out)
+    _render_payload(resp, out, k)
 
     # accepted / confirm / rejected
     accepted = [r for r in resp.lines if r.status == "accepted"]
@@ -354,12 +368,21 @@ def _render(resp: Response, k: _Knobs) -> str:
         if rv.page < rv.pages and resp.job:
             add(f"more: status {resp.job} --table {rv.page + 1}")
 
-    for g in resp.gaps:
+    shown, more = _capped(resp.gaps, k.gaps)
+    for g in shown:
         add(f"gaps: {g.field}: {g.reason}" + (f" ({g.detail})" if g.detail else ""))
-    for o in resp.outputs:
+    if more:
+        add(f"gaps: {_more(more, resp)}")
+    shown, more = _capped(resp.outputs, k.outputs)
+    for o in shown:
         add(f"outputs: {o.kind} {o.path}" + (" (draft)" if o.draft else ""))
-    for c in resp.checks:
+    if more:
+        add(f"outputs: {_more(more, resp)}")
+    shown, more = _capped(resp.checks, k.checks)
+    for c in shown:
         add(f"checks: {c.name} {c.status}" + (f": {c.detail}" if c.detail else ""))
+    if more:
+        add(f"checks: {_more(more, resp)}")
 
     shown, more = _capped(others, k.findings)
     for f in shown:
@@ -463,7 +486,7 @@ def card_plain(card: Card) -> str:
 # payloads
 
 
-def _render_payload(resp: Response, out: list[str]) -> None:
+def _render_payload(resp: Response, out: list[str], k: _Knobs | None = None) -> None:
     p = resp.payload
     add = out.append
     if p is None:
@@ -477,17 +500,31 @@ def _render_payload(resp: Response, out: list[str]) -> None:
                 f"status {c.status} ({c.reason})"
             )
     elif isinstance(p, StatusList):
-        for j in p.jobs:
+        cap = k.listing if k is not None else None
+        jobs = sorted(p.jobs, key=lambda j: j.last_activity, reverse=True)
+        shown, more = _capped(jobs, cap)
+        for j in shown:
             add(
                 f"open: {j.job} {j.pack} {j.status} {j.progress} last {j.last_activity}"
                 + (" stale" if j.stale else "")
             )
-        for w in p.workspaces:
+        if more:
+            add(f"open: +{more} more (status <job> for each)")
+        wss = sorted(p.workspaces, key=lambda w: w.last_activity, reverse=True)
+        shown, more = _capped(wss, cap)
+        for w in shown:
             add(
                 f"workspace: {w.workspace} {w.stage} last {w.last_activity}"
                 + (" stale" if w.stale else "")
             )
-        if not p.jobs and not p.workspaces:
+        if more:
+            add(f"workspace: +{more} more (author status)")
+        shown, more = _capped(list(p.damaged), cap)
+        for d in shown:
+            add(f"damaged: {d.path}: {d.reason}")
+        if more:
+            add(f"damaged: +{more} more (doctor)")
+        if not p.jobs and not p.workspaces and not p.damaged:
             add("open: none")
     elif isinstance(p, ResumeCard):
         add(f"template: {p.template} ({p.template_status})")

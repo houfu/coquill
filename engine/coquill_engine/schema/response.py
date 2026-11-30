@@ -260,9 +260,21 @@ class WorkspaceSummary:
 
 
 @dataclass
+class DamagedFile:
+    """A job or workspace file ``status`` could not read (never hidden)."""
+
+    path: str
+    reason: str
+
+
+@dataclass
 class StatusList:
+    """``status`` with no job. The formatter lists each family newest first
+    (``last_activity`` descending), capped with ``+N more`` in text mode."""
+
     jobs: list[JobSummary] = field(default_factory=list)
     workspaces: list[WorkspaceSummary] = field(default_factory=list)
+    damaged: list[DamagedFile] = field(default_factory=list)
 
 
 @dataclass
