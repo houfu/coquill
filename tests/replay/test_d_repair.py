@@ -86,6 +86,22 @@ def test_retried_start_returns_the_same_job(tmp_path, d_kit):
 
 
 @pytest.mark.req("ENG-19")
+def test_start_body_must_be_turn_one(tmp_path, d_kit):
+    root = d_kit.project(tmp_path, ("small",))
+    eng = d_kit.Engine(root)
+    body = "!turn 2\nclient_name: X\n!end\n"
+    for _ in range(2):  # retried: refused both times, nothing created
+        r = eng("start", "small", body=body, expect=5)
+        assert r.line("error").startswith("E_GRAMMAR: a start body is turn 1")
+    assert list((root / "output").iterdir()) == []
+    ok = "!turn 1\nclient_name: X\n!end\n"
+    a = eng("start", "small", body=ok)
+    b = eng("start", "small", body=ok)
+    assert b.job == a.job and b.line("replayed")
+    assert [p.name for p in (root / "output").iterdir()] == [a.job]
+
+
+@pytest.mark.req("ENG-19")
 def test_undo_last_turn_and_retried_undo_turn_n(tmp_path, d_kit):
     root = d_kit.project(tmp_path, ("small",))
     eng = d_kit.Engine(root)
@@ -285,12 +301,6 @@ def test_from_job_on_eighty_fields_stays_in_budget(tmp_path, d_kit):
     assert card.line("unconfirmed").endswith(f"+74 more (status {b.job} --table 1)")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="bug in F + D0: a !confirm is reported as `changed: x -> x`, and the "
-    "formatter's shrink order never presses `changed:` lines, so a review "
-    "response with a full table page and 8 changed lines is ~1,157 tokens",
-)
 @pytest.mark.req("T2")
 def test_confirming_eighty_copied_values_stays_in_budget(tmp_path, d_kit):
     root = d_kit.project(tmp_path, ("big80",))

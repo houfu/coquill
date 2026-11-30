@@ -47,5 +47,12 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     setgrammar.consume_inbox_file(in_file, paths.inbox)
     if not request:
         request = (args.request or "").strip()
+    from coquill_engine.commands.start import not_ready
+
     result = find(request, paths.template_search, limit=max(1, args.limit or 5))
-    return Response(state=State.INFO, mode=Mode.ADMIN, command="find", payload=result)
+    resp = Response(state=State.INFO, mode=Mode.ADMIN, command="find", payload=result)
+    for c in result.candidates:  # GEN-5: offered only with a warning
+        warn = not_ready(c.pack, c.status)
+        if warn is not None:
+            resp.findings.append(warn)
+    return resp

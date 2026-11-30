@@ -1,14 +1,13 @@
 """``start`` (interview mode). Owner: WP-D.
 
-``start <template> [--from-job JOB] [--in FILE]``. Body optional (empty = no values; ``!turn`` optional, default 1). Retried identical start returns the same job (replayed). Warns on non-ready packs (GEN-5). Shows the first-run notice when no acknowledgement exists. Exit 0 / 4 (some lines rejected) / 9 (template invalid).
+``start <template> [--from-job JOB] [--in FILE]``. Body optional (empty = no values; ``!turn`` optional, default 1). Retried identical start returns the same job (replayed). Warns on non-ready packs (GEN-5). Shows the first-run notice when no acknowledgement exists. Exit 0 / 4 (some lines rejected) / 5 (body refused, including a ``!turn`` other than 1: start is turn 1) / 9 (template invalid).
 
 Order (nothing is created before every refusal had its chance): read and
 parse the body, load and compile the pack, compute the start fingerprint and
 look for a replayable start, then ``store.create`` (which reserves the job
 folder), fill in the pack identity, take the lock, copy from ``--from-job``,
 apply the body as turn 1 (or its ``!turn``), build the response, record the
-turn, save. The non-ready warning travels as a ``checks:`` line
-(``template_status warn``), since the registry has no code for it.
+turn, save. A pack that is not ready carries PCK007 (a warning finding).
 """
 
 from __future__ import annotations
@@ -19,21 +18,13 @@ from coquill_engine.context import RunContext
 from coquill_engine.schema.response import Response
 
 
-def _status_check(compiled):
-    from coquill_engine.schema.response import CheckResult
+def not_ready(pack: str, status: str):
+    """PCK007 (warning, GEN-5) for any effective status other than ready."""
+    from coquill_engine.lint.registry import make
 
-    status = compiled.overlay.status.value
     if status == "ready":
         return None
-    why = {
-        "needs_review": "the template changed after it was approved",
-        "draft": "the template has not been approved for use",
-    }.get(status, "the template is not marked ready")
-    return CheckResult(
-        name="template_status",
-        status="warn",
-        detail=f"{status}: {why}; tell the user before relying on the document",
-    )
+    return make("PCK007", subject=pack, pack=pack, status=status)
 
 
 def run(args: argparse.Namespace, ctx: RunContext) -> Response:
@@ -51,7 +42,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         require_paths,
         today_str,
     )
-    from coquill_engine.errors import ModeError
+    from coquill_engine.errors import GrammarError, ModeError
     from coquill_engine.job import apply, notices, state, store, turns
     from coquill_engine.paths import classify_id, job_file
     from coquill_engine.schema._base import to_jsonable
@@ -69,6 +60,12 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     consume(args.in_file, paths.inbox)
     if body.turn is None:
         body.turn = 1
+    elif body.turn != 1:
+        raise GrammarError(
+            f"a start body is turn 1, but it says !turn {body.turn}; nothing was created",
+            hint="leave !turn out of the start body (or write !turn 1); "
+            "later messages go to set <job>",
+        )
 
     pack = load_pack(args.template, paths.template_search)
     compiled = compile_pack(pack, cache_dirs=cache_dirs(paths))
@@ -106,9 +103,9 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         resp = job_response("start", paths, job, view, out=out, recording=body.turn)
         if job.notice is None:
             resp.notice = notices.notice_text(None)
-        check = _status_check(compiled)
-        if check is not None:
-            resp.checks.append(check)
+        warn = not_ready(pack.name, compiled.overlay.status.value)
+        if warn is not None:
+            resp.findings.append(warn)
         turns.record_turn(
             job,
             body.turn,

@@ -140,16 +140,25 @@ def test_find_confirms_inexact_stops_on_none_and_warns_on_non_ready(tmp_path, d_
     assert arg.data["payload"]["match"] == "exact"
     assert arg.data["payload"]["candidates"][0]["pack"] == "big80"
 
-    # a ready pack starts without a warning; a draft one carries it
+    # find offers a non-ready pack only with the warning
+    warned = eng("find", body="services agreement\n!end\n")
+    assert warned.lines("warning")[0] == (
+        "PCK007: small is draft, not ready: it has not been approved, "
+        "or changed after approval."
+    )  # one per candidate that is not ready
+
+    # a ready pack starts without a warning; a draft one carries PCK007
     ready = eng("start", "big80")
-    assert ready.lines("checks") == []
+    assert ready.lines("warning") == []
     draft = eng("start", "small")
-    assert draft.lines("checks") == [
-        "template_status warn: draft: the template has not been approved for use; "
-        "tell the user before relying on the document"
+    assert draft.lines("warning") == [
+        "PCK007: small is draft, not ready: it has not been approved, "
+        "or changed after approval."
     ]
     spike = eng("start", "consulting_agreement", json=True)
-    assert spike.data["checks"][0]["name"] == "template_status"
+    codes = [f["code"] for f in spike.data["findings"]]
+    assert "PCK007" in codes
+    assert spike.data["findings"][codes.index("PCK007")]["severity"] == "warning"
 
 
 @pytest.mark.req("GEN-1")

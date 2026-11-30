@@ -7,9 +7,8 @@ review table).
 
 Read-only: it never takes a lock and never saves. The list shows open jobs
 (collecting, review) and every stale job or workspace whatever its state
-(the ones ``purge`` is for). Damaged job files are reported, never hidden:
-one ``checks: damaged fail: <path>: <reason>`` line each, because
-``StatusList`` has no slot for them (reported as a contract change).
+(the ones ``purge`` is for). Damaged job files are reported, never hidden,
+in ``StatusList.damaged`` (printed ``damaged: <path>: <reason>``).
 A table page carries no ``ResumeCard`` (which would hold it to 400 tokens).
 """
 
@@ -184,7 +183,7 @@ def _list(ctx, paths) -> Response:
     from coquill_engine.job import store
     from coquill_engine.schema.common import Mode
     from coquill_engine.schema.response import (
-        CheckResult,
+        DamagedFile,
         JobSummary,
         State,
         StatusList,
@@ -230,10 +229,7 @@ def _list(ctx, paths) -> Response:
     resp = Response(
         state=State.INFO, mode=Mode.INTERVIEW, command="status", payload=payload
     )
-    for path, reason in _damaged(paths):
-        resp.checks.append(
-            CheckResult(name="damaged", status="fail", detail=f"{path}: {reason}")
-        )
+    payload.damaged = [DamagedFile(path=p, reason=r) for p, r in _damaged(paths)]
     return resp
 
 

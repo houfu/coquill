@@ -158,18 +158,40 @@ def test_status_lists_stale_jobs_and_reports_damaged_files(tmp_path, d_kit):
     assert jobs[fresh]["stale"] is False
 
     day15 = eng("status", now="2026-12-16T01:31:00Z")
-    lines = day15.lines("open")
-    assert f"{old} small cancelled" in lines[0] and lines[0].endswith(" stale")
-    assert lines[1].startswith(f"{fresh} small collecting") and not lines[1].endswith(
-        "stale"
-    )
-    damaged = day15.lines("checks")
+    lines = day15.lines("open")  # newest first
+    assert lines[0].startswith(f"{fresh} small collecting")
+    assert not lines[0].endswith("stale")
+    assert f"{old} small cancelled" in lines[1] and lines[1].endswith(" stale")
+    path = broken / "small_2026-11-01_01.job.json"
+    damaged = day15.lines("damaged")
     assert len(damaged) == 1
-    assert damaged[0].startswith(
-        f"damaged fail: {broken / 'small_2026-11-01_01.job.json'}: "
-    )
+    assert damaged[0].startswith(f"{path}: ")
     assert "not a CoQuill job file" in damaged[0]
+    assert day15.lines("checks") == []
 
     later = eng("status", now="2026-12-25T01:01:00Z", json=True)
     assert all(j["stale"] for j in later.data["payload"]["jobs"])
-    assert later.data["checks"][0]["name"] == "damaged"
+    assert later.data["payload"]["damaged"][0]["path"] == str(path)
+    assert later.data["checks"] == []
+
+
+@pytest.mark.req("ENG-21", "T2")
+def test_status_with_sixty_open_jobs_stays_in_budget(tmp_path, d_kit):
+    root = d_kit.project(tmp_path, ("small",))
+    eng = d_kit.Engine(root)
+    for i in range(60):
+        eng(
+            "start",
+            "small",
+            body=f"!from user\nclient_name: Client {i:02d}\n!end\n",
+            now=f"2026-12-01T{i // 60:02d}:{i % 60:02d}:00Z",
+        )
+    r = eng("status", now="2026-12-02T01:00:00Z")  # the kit asserts <= 1,100
+    lines = r.lines("open")
+    assert r.tokens <= 1100
+    assert lines[-1] == "+45 more (status <job> for each)"
+    shown = lines[:-1]
+    assert len(shown) == 15
+    assert shown[0].startswith("small_2026-12-01_60 ")  # newest first
+    j = eng("status", now="2026-12-02T01:00:00Z", json=True)
+    assert len(j.data["payload"]["jobs"]) == 60  # JSON is not budgeted
