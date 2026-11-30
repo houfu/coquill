@@ -324,6 +324,15 @@ _CODES: tuple[LintCode, ...] = (
         "Make the field required, or test that it is present first.",
         ("ENG-4",),
     ),
+    LintCode(
+        "TPL027",
+        E,
+        "compile",
+        "Comparison between different types",
+        "`{left}` ({left_type}) is compared with `{right}` ({right_type}); the comparison can never hold.",
+        "Give both fields the same type in the overlay, or compare like with like.",
+        ("ENG-1", "ENG-3"),
+    ),
     # ---- DOC: Word structure at compile time --------------------------------
     LintCode(
         "DOC001",
@@ -539,6 +548,15 @@ _CODES: tuple[LintCode, ...] = (
         "Range marker split by a condition",
         "The start and end of {kind} '{name}' fall on different sides of a condition or loop.",
         "Move both markers inside the block, or both outside it.",
+        ("ENG-17",),
+    ),
+    LintCode(
+        "DOC025",
+        E,
+        "structure",
+        "Block opens and closes at different depths",
+        "`{open}` and its closing tag sit at different levels of the document ({open_scope} and {close_scope}).",
+        "Put the opening and closing tags in the same paragraph, cell or level.",
         ("ENG-17",),
     ),
     # ---- OVL: overlay (ENG-7) -----------------------------------------------
@@ -820,6 +838,15 @@ _CODES: tuple[LintCode, ...] = (
         "render",
         "Text outside a run",
         "Text was written outside any run and would not be shown: '{excerpt}'.",
+        None,
+        ("ENG-17",),
+    ),
+    LintCode(
+        "OUT014",
+        E,
+        "render",
+        "Section properties out of place",
+        "The section properties are no longer the last element of the body.",
         None,
         ("ENG-17",),
     ),
