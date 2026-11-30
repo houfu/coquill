@@ -363,7 +363,7 @@ author and written into the job record when it affects a job, **note** is inform
 
 ### 6.2 Registry
 
-`lint/registry.py` holds 90 codes. Families and what they cover:
+`lint/registry.py` holds 100 codes (TPL023–026, DOC022–024 and OUT011–013 were added after the independent verification of the core). Families and what they cover:
 
 | Family | Stage | Covers |
 |---|---|---|
