@@ -1,0 +1,525 @@
+"""Applying ``set`` bodies to a job (ENG-19, GEN-2, GEN-4, GEN-15, GEN-17).
+
+Every test compiles a real template (``test_apply_fixtures.nda``) and runs
+bodies through decode -> parse -> check_turn -> apply_body -> record_turn.
+After every apply the state rebuilt from the event log alone must equal the
+live state (that is what ``undo`` relies on).
+"""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+import test_apply_fixtures as F
+
+from coquill_engine.errors import StateConflict
+from coquill_engine.job.apply import apply_body, copy_from_job, rebuild, undo_last_turn
+from coquill_engine.render.checks import completeness
+from coquill_engine.render.context import build_context, resolve
+from coquill_engine.schema.job import JobStatus, SourceKind, ValueState
+
+BASE = (
+    "!turn 1\n"
+    "counterparty_name: Baker & Finch Energy LLP\n"
+    "counterparty_address: 1 Raffles Place\n"
+    "purpose: Evaluating a joint venture\n"
+    "!quote governing_law: Singapore law, please\n"
+    "governing_law: singapore\n"
+    "seat_city: Singapore\n"
+    "!quote include_non_solicit: yes, add the non-solicit\n"
+    "include_non_solicit: yes\n"
+    "term_of_nda: 2 years\n"
+    "fee: SGD 5,000\n"
+    "!end\n"
+)
+
+
+def setv(job, text):
+    out, rec = F.run_set(job, text)
+    assert out is not None, "unexpected replay"
+    live = F.state_of(job)
+    clone = copy.deepcopy(job)
+    rebuild(clone)
+    assert F.state_of(clone) == live, "rebuild from events differs from live state"
+    return out
+
+
+def status(out, path):
+    rows = F.by_path(out, path)
+    assert rows, f"no result for {path}: {out.lines}"
+    return rows[-1].status
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch):
+    monkeypatch.setenv("COQUILL_NOW", F.NOW)
+
+
+@pytest.fixture
+def job():
+    return F.new_job()
+
+
+# --- GEN-2 / ENG-19: several answers, any order, each line on its own ----------
+
+
+@pytest.mark.req("GEN-2", "ENG-19")
+def test_several_answers_any_order_and_bad_lines_do_not_block_good(job):
+    out = setv(
+        job,
+        "!turn 1\n"
+        "fee: SGD 48,000\n"
+        "counterparty_adress: 1 Raffles Place\n"
+        "counterparty_name: Müller 東京 GmbH\n"
+        "no colon at all\n"
+        "term_of_nda: 2 years\n"
+        "fee_amount: 3\n"
+        "!end\n",
+    )
+    assert [r.lineno for r in out.lines] == [2, 3, 4, 5, 6, 7]  # every line
+    assert status(out, "fee") == "accepted"
+    assert status(out, "counterparty_name") == "accepted"
+    assert status(out, "term_of_nda") == "accepted"
+    bad = F.by_path(out, "counterparty_adress")[0]
+    assert bad.status == "rejected" and bad.reason == "unknown field"
+    assert bad.suggestions[0] == "counterparty_address"
+    assert out.rejected == 3
+    # unknown fields are never created
+    assert "counterparty_adress" not in job.scalars and "fee_amount" not in job.scalars
+    assert job.scalars["counterparty_name"].value == "Müller 東京 GmbH"
+    assert job.scalars["fee"].value == {"amount": "48000.00", "currency": "SGD"}
+    assert [e.kind for e in job.events].count("line_rejected") == 3
+
+
+@pytest.mark.req("GEN-2")
+def test_correction_reports_change_and_closed_branch_keeps_value(job):
+    setv(job, BASE)
+    out = setv(
+        job,
+        "!turn 2\n!quote governing_law: actually English law\ngoverning_law: england\n!end\n",
+    )
+    assert [(c.path, c.before, c.after) for c in out.changes] == [
+        ("governing_law", "singapore", "england")
+    ]
+    assert [(g.kind, g.fields, g.because) for g in out.gates] == [
+        ("closed", ["seat_city"], "governing_law = england")
+    ]
+    # kept in the job, excluded from the document
+    assert job.scalars["seat_city"].value == "Singapore"
+    assert "seat_city" not in build_context(job, F.nda(), mode="draft")
+    assert any(e.kind == "gate_closed" for e in job.events)
+    out = setv(
+        job,
+        "!turn 3\n!quote governing_law: back to Singapore\ngoverning_law: singapore\n!end\n",
+    )
+    assert [(g.kind, g.fields) for g in out.gates] == [("opened", ["seat_city*"])]
+    assert build_context(job, F.nda(), mode="draft")["seat_city"] == "Singapore"
+
+
+@pytest.mark.req("GEN-2")
+def test_i_dont_know_yet_and_pending_gate_hides_dependants(job):
+    setv(job, BASE)
+    out = setv(
+        job,
+        "!turn 2\n!pending term_of_nda: client to confirm\n!pending governing_law\n!end\n",
+    )
+    assert job.scalars["term_of_nda"].state is ValueState.PENDING
+    assert job.scalars["term_of_nda"].reason == "client to confirm"
+    assert [(g.kind, g.fields) for g in out.gates] == [("invalidated", ["seat_city"])]
+    assert "pending" in out.gates[0].because
+    assert job.scalars["seat_city"].value == "Singapore"  # kept
+    assert status(out, "term_of_nda") == "accepted"
+    assert F.by_path(out, "term_of_nda")[0].display == "pending"
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_dependant_before_its_gate_is_retried(job):
+    out = setv(
+        job,
+        "!turn 1\nseat_city: Singapore\n!quote governing_law: Singapore\n"
+        "governing_law: singapore\n!end\n",
+    )
+    assert status(out, "seat_city") == "accepted"
+    assert job.scalars["seat_city"].value == "Singapore"
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_closed_dependant_before_its_gate_is_retried(job):
+    setv(job, BASE)  # include_non_solicit yes -> contact_person closed
+    out = setv(
+        job,
+        "!turn 2\ncontact_person: Ann Tan\n"
+        "!quote include_non_solicit: drop the non-solicit\n"
+        "include_non_solicit: no\n!end\n",
+    )
+    assert status(out, "contact_person") == "accepted"
+    assert ("opened", ["contact_person*"]) in [(g.kind, g.fields) for g in out.gates]
+
+
+@pytest.mark.req("ENG-19")
+def test_hidden_field_without_its_gate_is_rejected(job):
+    out = setv(job, "!turn 1\nseat_city: Singapore\n!end\n")
+    r = F.by_path(out, "seat_city")[0]
+    assert r.status == "rejected" and "hidden until" in r.reason
+    assert "governing_law == 'singapore'" in r.reason
+    assert "seat_city" not in job.scalars
+
+
+# --- GEN-15: gates and choices -------------------------------------------------
+
+
+@pytest.mark.req("GEN-15")
+def test_gate_from_user_needs_a_quote(job):
+    out = setv(
+        job, "!turn 1\ngoverning_law: singapore\ninclude_non_solicit: yes\n!end\n"
+    )
+    assert [r.status for r in out.lines] == ["rejected", "rejected"]
+    assert all("!quote" in r.reason for r in out.lines)
+    assert not job.scalars
+    out = setv(
+        job,
+        "!turn 2\n!quote include_non_solicit: yes please\ninclude_non_solicit: yes\n!end\n",
+    )
+    entry = job.scalars["include_non_solicit"]
+    assert entry.state is ValueState.SET and entry.source.quote == "yes please"
+
+
+@pytest.mark.req("GEN-15")
+def test_suggested_value_refused_on_gate_and_choice_without_default(job):
+    out = setv(
+        job,
+        "!turn 1\n!from suggested\ngoverning_law: singapore\n"
+        "include_non_solicit: no\ncounterparty_name: Baker\n!end\n",
+    )
+    assert status(out, "governing_law") == "rejected"
+    assert status(out, "include_non_solicit") == "rejected"
+    assert status(out, "counterparty_name") == "confirm"  # plain text: allowed
+
+
+@pytest.mark.req("GEN-15")
+def test_suggested_value_allowed_on_a_choice_with_an_author_default():
+    c = F.compiled_for(
+        ["{%p if seat == 'siac' %}", "SIAC rules apply.", "{%p endif %}"],
+        "coquill: 3\nfields:\n  seat:\n    choices:\n      siac: {label: SIAC}\n"
+        "      icc: {label: ICC}\n    default: siac\n",
+        name="arb",
+    )
+    job = F.new_job("arb_2026-12-01_01")
+    out, _ = F.run_set(job, "!turn 1\n!from suggested\nseat: icc\n!end\n", c)
+    assert out.lines[0].status == "confirm"
+    assert job.scalars["seat"].state is ValueState.NEEDS_CONFIRM
+    # !from default only for the author's own default value
+    out, _ = F.run_set(job, "!turn 2\n!from default\nseat: icc\n!end\n", c)
+    assert out.lines[0].status == "rejected"
+    out, _ = F.run_set(job, "!turn 3\n!from default\nseat: siac\n!end\n", c)
+    assert out.lines[0].status == "accepted"
+    assert job.scalars["seat"].source.kind is SourceKind.DEFAULT
+
+
+@pytest.mark.req("GEN-15")
+def test_quote_without_value_line_is_rejected(job):
+    out = setv(job, "!turn 1\n!quote governing_law: Singapore\n!end\n")
+    assert [(r.status, r.path) for r in out.lines] == [("rejected", "governing_law")]
+
+
+# --- GEN-4 / GEN-17: confirmations ---------------------------------------------
+
+
+@pytest.mark.req("GEN-4", "GEN-17")
+def test_suggested_and_tool_values_block_finish_until_confirmed(job):
+    setv(job, BASE)
+    out = setv(
+        job,
+        "!turn 2\n!from suggested\ncounterparty_address: 2 Shenton Way\n"
+        "!from tool:crm\nterm_of_nda: 3 years\n!end\n",
+    )
+    assert [r.status for r in out.lines] == ["confirm", "confirm"]
+    assert "supplied by another tool" in F.by_path(out, "term_of_nda")[0].reason
+    gaps = {(g.field, g.reason) for g in completeness(job, F.nda())}
+    assert {("counterparty_address", "confirm"), ("term_of_nda", "confirm")} <= gaps
+    assert job.status is JobStatus.COLLECTING
+    out = setv(
+        job,
+        "!turn 3\n!confirm counterparty_address\n!confirm term_of_nda\n!end\n",
+    )
+    assert [r.status for r in out.lines] == ["accepted", "accepted"]
+    e = job.scalars["term_of_nda"]
+    assert e.state is ValueState.SET and e.source.kind is SourceKind.TOOL
+    assert completeness(job, F.nda()) == []
+    assert job.status is JobStatus.REVIEW
+
+
+@pytest.mark.req("GEN-4")
+def test_resend_from_user_promotes_and_ambiguous_date_needs_confirming(job):
+    setv(job, "!turn 1\n!from suggested\ncounterparty_name: Baker\n!end\n")
+    out = setv(job, "!turn 2\ncounterparty_name: Baker\n!end\n")
+    assert out.lines[0].status == "accepted"
+    assert job.scalars["counterparty_name"].state is ValueState.SET
+    out = setv(job, "!turn 3\nmilestones[+].due_date: 5/12\n!end\n")
+    assert out.lines[0].status == "confirm"
+    assert out.lines[0].display == "5 December 2026"
+
+
+@pytest.mark.req("GEN-15", "GEN-4")
+def test_confirming_a_gate_needs_the_users_words(job):
+    job2 = F.new_job("nda_2026-12-01_02")
+    src = F.new_job("nda_2026-11-30_01")
+    setv(src, BASE)
+    copy_from_job(job2, src, F.nda(), now=F.NOW)
+    out = setv(job2, "!turn 1\n!confirm include_non_solicit\n!end\n")
+    assert out.lines[0].status == "rejected"
+    out = setv(
+        job2,
+        "!turn 2\n!quote include_non_solicit: yes keep it\n"
+        "!confirm include_non_solicit\n!end\n",
+    )
+    assert out.lines[0].status == "accepted"
+    assert job2.scalars["include_non_solicit"].source.quote == "yes keep it"
+
+
+# --- skip, unset, lists --------------------------------------------------------
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_skip_only_on_optional_fields(job):
+    out = setv(job, "!turn 1\n!skip notes\n!skip fee\n!end\n")
+    assert [r.status for r in out.lines] == ["accepted", "rejected"]
+    assert job.scalars["notes"].state is ValueState.SKIPPED
+    out = setv(job, "!turn 2\n!unset notes\n!end\n")
+    assert "notes" not in job.scalars
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_list_items_append_last_index_remove(job):
+    out = setv(
+        job,
+        "!turn 1\n"
+        "milestones[+].title: Survey\n"
+        "milestones[-1].due_date: 2026-12-05\n"
+        "!quote milestones[-1].kind: that one is free\n"
+        "milestones[-1].kind: free\n"
+        "milestones[+].title: Build\n"
+        "milestones[2].due_date: 2027-01-10\n"
+        "milestones[3].title: nope\n"
+        "!end\n",
+    )
+    assert [r.status for r in out.lines] == [
+        "accepted",
+        "accepted",
+        "accepted",
+        "accepted",
+        "accepted",
+        "rejected",
+    ]
+    assert [r.path for r in out.lines[:2]] == [
+        "milestones[1].title",
+        "milestones[1].due_date",
+    ]
+    rows = job.lists["milestones"]
+    assert [it.fields["title"].value for it in rows] == ["Survey", "Build"]
+    uid2 = rows[1].uid
+    out = setv(job, "!turn 2\n!remove milestones[1]\n!end\n")
+    assert [it.uid for it in job.lists["milestones"]] == [uid2]
+
+
+@pytest.mark.req("ENG-19")
+def test_refused_append_never_writes_into_the_previous_item(job):
+    setv(job, "!turn 1\nmilestones[+].title: Survey\n!end\n")
+    out = setv(
+        job,
+        "!turn 2\nmilestones[+].due_date: not a date\nmilestones[-1].title: Oops\n!end\n",
+    )
+    assert [r.status for r in out.lines] == ["rejected", "rejected"]
+    assert len(job.lists["milestones"]) == 1
+    assert job.lists["milestones"][0].fields["title"].value == "Survey"
+
+
+@pytest.mark.req("ENG-19")
+def test_item_level_gate(job):
+    out = setv(
+        job,
+        "!turn 1\nmilestones[+].title: Survey\nmilestones[-1].amount: SGD 100\n"
+        "!quote milestones[-1].kind: it is paid\nmilestones[-1].kind: paid\n!end\n",
+    )
+    # amount came before its item gate: retried after kind, accepted
+    assert status(out, "milestones[1].amount") == "accepted"
+    out = setv(
+        job,
+        "!turn 2\n!quote milestones[1].kind: make it free\nmilestones[1].kind: free\n!end\n",
+    )
+    assert [(g.kind, g.fields) for g in out.gates] == [
+        ("closed", ["milestones[1].amount"])
+    ]
+    res = resolve(job, F.nda(), mode="gate")
+    assert res.item_reach["milestones[1].amount"] == "false"
+
+
+@pytest.mark.req("ENG-19")
+def test_list_must_be_filled_item_by_item(job):
+    out = setv(job, "!turn 1\nmilestones: Survey\nfee[1].x: 1\n!end\n")
+    assert [r.status for r in out.lines] == ["rejected", "rejected"]
+    assert out.lines[0].suggestions[0].startswith("milestones[+].")
+
+
+# --- idempotency, undo ----------------------------------------------------------
+
+
+@pytest.mark.req("ENG-19")
+def test_retry_of_same_turn_is_a_replay_and_appends_once(job):
+    text = "!turn 1\nmilestones[+].title: Survey\n!end\n"
+    out, rec = F.run_set(job, text)
+    n_events = len(job.events)
+    again, rec2 = F.run_set(job, text.replace("\n", "\r\n"))
+    assert again is None and rec2 is rec
+    assert len(job.events) == n_events
+    assert len(job.lists["milestones"]) == 1
+
+
+@pytest.mark.req("ENG-19")
+def test_undo_latest_turn_rebuilds_values(job):
+    setv(job, BASE)
+    setv(
+        job,
+        "!turn 2\n!quote governing_law: English\ngoverning_law: england\n"
+        "milestones[+].title: Survey\n!end\n",
+    )
+    with pytest.raises(StateConflict):
+        undo_last_turn(job, F.nda(), turn=1, now=F.NOW)
+    out = undo_last_turn(job, F.nda(), turn=2, now=F.NOW)
+    assert job.turns["2"].undone
+    assert job.scalars["governing_law"].value == "singapore"
+    assert "milestones" not in job.lists
+    assert ("governing_law", "england", "singapore") in [
+        (c.path, c.before, c.after) for c in out.changes
+    ]
+    assert [(g.kind, g.fields) for g in out.gates] == [("opened", ["seat_city*"])]
+    assert job.events[out.first_seq - 1].kind == "undo"
+    # repeat: idempotent, nothing appended
+    n = len(job.events)
+    again = undo_last_turn(job, F.nda(), turn=2, now=F.NOW)
+    assert again.lines == [] and again.changes == [] and len(job.events) == n
+    # without --turn: the latest remaining
+    undo_last_turn(job, F.nda(), turn=None, now=F.NOW)
+    assert not job.scalars
+    with pytest.raises(StateConflict):
+        undo_last_turn(job, F.nda(), turn=None, now=F.NOW)
+
+
+# --- review: defaults, auto-skip, acks -----------------------------------------
+
+
+@pytest.mark.req("GEN-4", "ENG-19")
+def test_reaching_review_writes_defaults_and_skips_in_the_turn(job):
+    out = setv(job, BASE)
+    assert job.status is JobStatus.REVIEW
+    eff = job.scalars["effective_date"]
+    assert (eff.value, eff.source.kind, eff.state) == (
+        "2026-12-01",
+        SourceKind.DEFAULT,
+        ValueState.SET,
+    )
+    assert job.scalars["notes"].state is ValueState.SKIPPED
+    assert job.scalars["milestones"].state is ValueState.SKIPPED
+    assert eff.turn == 1 and eff.seq <= out.last_seq
+    # undoing the turn takes them away again
+    undo_last_turn(job, F.nda(), turn=1, now=F.NOW)
+    assert not job.scalars and job.status is JobStatus.COLLECTING
+
+
+@pytest.mark.req("ENG-19")
+def test_escalation_needs_ack_before_review(job):
+    setv(job, BASE.replace("SGD 5,000", "SGD 2,000,000"))
+    assert job.status is JobStatus.COLLECTING
+    out = setv(job, "!turn 2\n!ack nope\n!ack big_fee: the partner signed off\n!end\n")
+    assert [r.status for r in out.lines] == ["rejected", "accepted"]
+    assert job.acks[0].quote == "the partner signed off"
+    assert job.status is JobStatus.REVIEW
+
+
+@pytest.mark.req("ENG-19")
+def test_done_job_refuses_changes(job):
+    job.status = JobStatus.DONE
+    with pytest.raises(StateConflict):
+        apply_body(
+            job, F.nda(), F.body("!turn 1\nfee: 1\n!end\n"), now=F.NOW, today=F.TODAY
+        )
+
+
+# --- start --from-job -------------------------------------------------------------
+
+
+@pytest.mark.req("ENG-19", "GEN-4")
+def test_copy_from_job_needs_confirming():
+    src = F.new_job("nda_2026-11-30_01")
+    setv(src, BASE)
+    setv(src, "!turn 2\nmilestones[+].title: Survey\n!end\n")
+    c = F.compiled_for(
+        [
+            "{{ counterparty_name }} {{ fee }} {{ purpose }}",
+            "{%p for m in milestones %}",
+            "{{ m.title }}",
+            "{%p endfor %}",
+        ],
+        "coquill: 3\nfields:\n  fee: {type: date}\n",
+        name="other",
+    )
+    job = F.new_job("other_2026-12-01_01")
+    out = copy_from_job(job, src, c, now=F.NOW)
+    got = {(r.path, r.status) for r in out.lines}
+    assert ("counterparty_name", "confirm") in got
+    assert ("purpose", "confirm") in got
+    assert ("milestones[1].title", "confirm") in got
+    assert ("fee", "rejected") in got  # money cannot fill a date
+    e = job.scalars["counterparty_name"]
+    assert e.state is ValueState.NEEDS_CONFIRM
+    assert (e.source.kind, e.source.ref) == (SourceKind.JOB, src.job_id)
+    assert job.from_job == src.job_id
+    clone = copy.deepcopy(job)
+    rebuild(clone)
+    assert F.state_of(clone) == F.state_of(job)
+
+
+@pytest.mark.req("GEN-15")
+def test_quotes_on_last_item_bind_to_one_value_line_each(job):
+    out = setv(
+        job,
+        "!turn 1\n"
+        "milestones[+].title: A\n"
+        "!quote milestones[-1].kind: the first is paid\n"
+        "milestones[-1].kind: paid\n"
+        "milestones[+].title: B\n"
+        "!quote milestones[-1].kind: the second is free\n"
+        "milestones[-1].kind: free\n"
+        "milestones[+].title: C\n"
+        "milestones[-1].kind: paid\n"
+        "!end\n",
+    )
+    rows = job.lists["milestones"]
+    assert rows[0].fields["kind"].source.quote == "the first is paid"
+    assert rows[1].fields["kind"].source.quote == "the second is free"
+    # the third has no words of its own: refused, not given someone else's
+    assert out.lines[-1].status == "rejected" and "!quote" in out.lines[-1].reason
+    assert "kind" not in rows[2].fields
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_pending_on_a_new_item_then_last_targets_that_item(job):
+    setv(
+        job,
+        "!turn 1\nmilestones[+].title: A\n!pending milestones[+].due_date\n"
+        "milestones[-1].title: B\n!end\n",
+    )
+    rows = job.lists["milestones"]
+    assert [it.fields["title"].value for it in rows] == ["A", "B"]
+    assert rows[1].fields["due_date"].state is ValueState.PENDING
+
+
+@pytest.mark.req("ENG-19")
+def test_refused_skip_on_new_item_never_reaches_previous_item(job):
+    setv(job, "!turn 1\nmilestones[+].title: A\n!end\n")
+    out = setv(
+        job, "!turn 2\n!skip milestones[+].title\nmilestones[-1].title: Oops\n!end\n"
+    )
+    assert [r.status for r in out.lines] == ["rejected", "rejected"]
+    assert [it.fields["title"].value for it in job.lists["milestones"]] == ["A"]

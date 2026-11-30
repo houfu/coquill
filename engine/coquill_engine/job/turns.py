@@ -9,15 +9,28 @@ from __future__ import annotations
 
 from typing import Any
 
-from coquill_engine.errors import not_implemented
+from coquill_engine.errors import TurnConflict
 from coquill_engine.schema.job import JobFile, TurnRecord
 
 
 def check_turn(job: JobFile, n: int, body_sha256: str) -> TurnRecord | None:
     """The stored TurnRecord when ``(n, body_sha256)`` was seen (caller
     re-emits its response with ``replayed=True``); None when ``n`` is new;
-    TurnConflict when ``n`` was seen with another body."""
-    raise not_implemented("check_turn")
+    TurnConflict when ``n`` was seen with another body.
+
+    A turn that was undone keeps its number: the same body again is still a
+    replay (nothing is re-applied), another body is a conflict."""
+    rec = job.turns.get(str(n))
+    if rec is None:
+        return None
+    if rec.body_sha256 == body_sha256:
+        return rec
+    nxt = next_turn(job)
+    raise TurnConflict(
+        f"turn {n} was already sent with a different body; nothing was applied",
+        hint=f"a new user message is a new turn: use !turn {nxt}",
+        details={"turn": n, "next_turn": nxt, "undone": rec.undone},
+    )
 
 
 def record_turn(
@@ -29,9 +42,20 @@ def record_turn(
     last_seq: int,
     response: dict[str, Any],
 ) -> TurnRecord:
-    raise not_implemented("record_turn")
+    """Store the turn's idempotency record (``response`` is
+    ``to_jsonable(Response)`` as first returned)."""
+    rec = TurnRecord(
+        n=n,
+        body_sha256=body_sha256,
+        first_seq=first_seq,
+        last_seq=last_seq,
+        response=response,
+    )
+    job.turns[str(n)] = rec
+    return rec
 
 
 def next_turn(job: JobFile) -> int:
     """max(n) + 1 over all turns, undone included."""
-    raise not_implemented("next_turn")
+    nums = [int(k) for k in job.turns if k.lstrip("-").isdigit()]
+    return max(nums, default=0) + 1
