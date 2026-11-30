@@ -237,9 +237,6 @@ def test_f12_optional_field_in_ordered_comparison_warns():
 
 
 @pytest.mark.req("ENG-1", "ENG-2", "D4")
-@pytest.mark.xfail(
-    reason="waits for the adapter (C1) to unescape &amp; inside tag text", strict=False
-)
 def test_f3_ampersand_in_a_tested_literal(tmp_path):
     path = F.make_docx(tmp_path / "t.docx", ["{% if dept == 'R&D' %}x{% endif %}"])
     c = compile_docx(path)
