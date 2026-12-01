@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.11 is the floor (PKG-3); CI is the first place it runs.
+        # 3.11 is the floor (PKG-3); run locally on macOS, first run on Ubuntu here.
         python-version: ["3.11", "3.12", "3.13"]
     env:
       UV_PYTHON: ${{ matrix.python-version }}
