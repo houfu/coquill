@@ -741,3 +741,48 @@ def test_ack_over_list_and_computed_lapses_when_what_it_reads_changes():
     assert not holds(job, c, "few_ms") and holds(job, c, "big_total")
     F.run_set(job, "!turn 3\nfee: SGD 700\n!end\n", c)
     assert not holds(job, c, "big_total")
+
+
+@pytest.mark.req("ENG-19")
+def test_ack_over_list_survives_settling_of_optional_item_fields():
+    """The ack arrives when the job is otherwise complete; reaching review then
+    auto-skips each item's optional ``note``. That bookkeeping must not lapse
+    the acknowledgement (only a change to a value the rule reads may)."""
+    from coquill_engine.job.apply import ack_holds
+    from coquill_engine.job.state import review_ready
+
+    c = F.compiled_for(
+        [
+            "{%p for r in repayments %}",
+            "{{ r.amount }} on {{ r.due_date }} {{ r.note }}",
+            "{%p endfor %}",
+        ],
+        "coquill: 3\nfields:\n  repayments:\n    fields:\n"
+        "      amount: {type: money, currency: SGD}\n"
+        "      due_date: {type: date}\n"
+        "      note: {required: false}\n"
+        "rules:\n  - id: many_instalments\n"
+        '    check: "repayments|length < 3"\n'
+        "    message: Three or more instalments need credit approval.\n"
+        "    severity: escalate\n",
+        name="loan",
+    )
+    job = F.new_job("loan_2026-12-01_01")
+    rows = "".join(
+        f"repayments[+].amount: SGD {n}00\nrepayments[-1].due_date: 2027-0{n}-01\n"
+        for n in (1, 2, 3)
+    )
+    F.run_set(job, "!turn 1\n" + rows + "!end\n", c)
+    assert job.status is JobStatus.COLLECTING and not review_ready(job, c)
+    out, _ = F.run_set(
+        job, "!turn 2\n!ack many_instalments: credit approved for three\n!end\n", c
+    )
+    assert out.lines[0].status == "accepted"
+    assert all(
+        it.fields["note"].state is ValueState.SKIPPED for it in job.lists["repayments"]
+    )
+    assert ack_holds(job, c, "many_instalments")
+    assert review_ready(job, c) and job.status is JobStatus.REVIEW
+    assert completeness(job, c) == []
+    F.run_set(job, "!turn 3\nrepayments[+].amount: SGD 400\n!end\n", c)
+    assert not ack_holds(job, c, "many_instalments")

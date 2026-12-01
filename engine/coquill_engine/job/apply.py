@@ -1088,11 +1088,17 @@ def undone_events(job: JobFile) -> Any:
 def _basis_of(spec: FieldSpec, entry: ValueEntry | None, today: Any) -> Any:
     from coquill_engine.values.parse import resolve_default
 
+    # Engine bookkeeping must not change the basis: a default written at
+    # review equals "no entry, default", and an optional field auto-skipped
+    # at review equals "optional, no entry" (completeness reads it as
+    # skipped too).
     if entry is None:
-        try:
-            return resolve_default(spec, today=today)
-        except ValueError:
-            return None
+        if spec.default is not None:
+            try:
+                return resolve_default(spec, today=today)
+            except ValueError:
+                return None
+        return None if spec.required else {"skipped": True}
     if entry.state is ValueState.SKIPPED:
         return {"skipped": True}
     if entry.state is ValueState.SET:

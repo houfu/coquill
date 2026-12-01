@@ -433,10 +433,6 @@ _COMPUTED_RULE = """  - id: total_cap
 """
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="PO1: an acknowledgement given with words does not clear an escalate rule over a list",
-)
 @pytest.mark.req("ENG-5", "GEN-5")
 def test_po1_an_escalate_rule_over_a_list_can_be_acknowledged_with_words(tmp_path):
     """PO1 An escalate rule over a list (check: "repayments|length < 3") can be acknowledged with words, after which `finish` succeeds."""
