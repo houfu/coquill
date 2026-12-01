@@ -398,10 +398,6 @@ WHEN_BODY = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD9: a rule whose `when` compares a skipped value with '' is not evaluated, so it never fires",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rd9_a_rule_with_a_skipped_note_in_its_when_is_evaluated(tmp_path):
     """RD9 rule `check: tier == 'gold'`, `when: note == ''`, note skipped, tier silver: the rule fires and fill is refused (exit 3)."""

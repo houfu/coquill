@@ -250,18 +250,64 @@ def invalid_value(spec: Any, entry: ValueEntry | None) -> str | None:
     return None
 
 
-def _not_evaluable(names: list[str], res: Any) -> bool:
-    """A rule reading a skipped, pending, unanswered or closed value is not
-    evaluated yet (it neither fails nor passes)."""
-    from coquill_engine.values.display import SkippedValue
-
-    for n in names:
-        root = n.split(".", 1)[0].split("[", 1)[0]
-        if root not in res.answered or root not in res.context:
-            return True
-        if isinstance(res.context[root], SkippedValue):
+def _is_empty_test(node: Any, skipped: set[str]) -> bool:
+    """``x == ''`` / ``x != ''`` (either order) with ``x`` a skipped value:
+    the one comparison with a skipped value that is decided (DESIGN §25)."""
+    if node.op != "cmp" or node.value not in ("==", "!=") or len(node.args) != 2:
+        return False
+    a, b = node.args
+    for name, other in ((a, b), (b, a)):
+        if (
+            name.op == "name"
+            and name.value in skipped
+            and other.op == "const"
+            and other.value == ""
+        ):
             return True
     return False
+
+
+def rule_truth(ref: ExprRef, res: Any) -> Any:
+    """Three-valued truth of a rule's ``check`` or ``when`` (DESIGN §4.3a,
+    §25). A leaf reading an unanswered, pending or closed value is UNKNOWN; a
+    leaf reading a skipped value is UNKNOWN too, except ``x == ''`` /
+    ``x != ''``, which is evaluated as the template evaluates it.
+    ``and``/``or``/``not`` follow Kleene logic. A leaf that cannot be
+    evaluated raises (the caller turns that into a refusal)."""
+    from coquill_engine.expr import model
+    from coquill_engine.expr.evaluate import Truth, value
+    from coquill_engine.values.display import SkippedValue
+
+    skipped = {n for n, v in res.context.items() if isinstance(v, SkippedValue)}
+    tree = model.parse(ref.src, loop_vars=frozenset(), allow_arith=True)
+
+    def tri(node: Any) -> Any:
+        if node.op in ("and", "or"):
+            seen_unknown = False
+            stop = Truth.FALSE if node.op == "and" else Truth.TRUE
+            for arg in node.args:
+                t = tri(arg)
+                if t is stop:
+                    return stop
+                seen_unknown |= t is Truth.UNKNOWN
+            if seen_unknown:
+                return Truth.UNKNOWN
+            return Truth.TRUE if node.op == "and" else Truth.FALSE
+        if node.op == "not":
+            t = tri(node.args[0])
+            if t is Truth.UNKNOWN:
+                return t
+            return Truth.FALSE if t is Truth.TRUE else Truth.TRUE
+        roots = {n.split(".", 1)[0].split("[", 1)[0] for n in model.names(node)}
+        if any(r not in res.answered or r not in res.context for r in roots):
+            return Truth.UNKNOWN
+        if roots & skipped and not _is_empty_test(node, skipped):
+            return Truth.UNKNOWN
+        src = model.to_source(node)
+        result = value(ExprRef(src, sorted(roots)), res.context)
+        return Truth.TRUE if result else Truth.FALSE
+
+    return tri(tree)
 
 
 def _type_name(name: str, compiled: CompiledTemplate) -> str:
@@ -292,10 +338,10 @@ def evaluate_rules(
     unacknowledged failed escalate rule.
 
     A rule is evaluated only when its ``when`` is TRUE and its ``check`` is
-    TRUE or FALSE over the gate context (DESIGN.md §5.3); a check that reads
-    an unanswered, pending, closed or skipped value is not evaluated yet:
-    that is decided from the names it reads, before evaluating."""
-    from coquill_engine.expr.evaluate import Truth, truth
+    TRUE or FALSE over the gate context (:func:`rule_truth`): a leaf that
+    reads an unanswered, pending, closed or skipped value is unknown, except
+    a skipped value compared with ``''`` (DESIGN §25)."""
+    from coquill_engine.expr.evaluate import Truth
     from coquill_engine.lint.registry import make
     from coquill_engine.render.context import resolve
     from coquill_engine.values.display import PendingGate
@@ -304,15 +350,11 @@ def evaluate_rules(
     findings: list[Finding] = []
     for rule in compiled.rules:
         names = list(rule.check.names) + (list(rule.when.names) if rule.when else [])
-        if _not_evaluable(names, res):
-            continue
         try:
             if rule.when is not None:
-                if truth(rule.when, res.context, answered=res.answered) is not (
-                    Truth.TRUE
-                ):
+                if rule_truth(rule.when, res) is not Truth.TRUE:
                     continue
-            t = truth(rule.check, res.context, answered=res.answered)
+            t = rule_truth(rule.check, res)
         except PendingGate:
             continue  # a pending value: not evaluated yet
         except (TypeError, ArithmeticError, ValueError) as exc:

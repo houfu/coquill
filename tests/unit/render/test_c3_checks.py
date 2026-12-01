@@ -240,3 +240,64 @@ def test_a_well_typed_rule_still_passes_and_fails(compiled):
     assert [(f.subject, f.severity) for f in failed] == [
         ("end_after_start", Severity.ERROR)
     ]
+
+
+# --- rules and the empty string (DESIGN §25, RD9) -------------------------------
+
+EMPTY = """coquill: 3
+fields:
+  note: {required: false}
+rules:
+  - id: gold_without_note
+    check: "tier == 'gold'"
+    when: "note == ''"
+    message: "Only gold tiers may leave the note out."
+  - id: mixed
+    check: "note == '' and code == 'x'"
+    message: "Mixed."
+  - id: ordered
+    check: "note > 'a'"
+    message: "Never evaluated while note is skipped."
+"""
+EMPTY_PARAS = [
+    "{% if note == '' %}No note.{% else %}Note: {{ note }}{% endif %}",
+    "Tier {{ tier }} code {{ code }}",
+]
+
+
+@pytest.fixture
+def empty(tmp_path):
+    return compile_docx(
+        make_docx(tmp_path / "e.docx", EMPTY_PARAS), EMPTY, tmp=tmp_path
+    )
+
+
+def subjects(job, compiled):
+    return {f.subject for f in evaluate_rules(job, compiled)}
+
+
+@pytest.mark.req("ENG-4", "ENG-2")
+def test_a_skipped_value_compared_with_empty_is_evaluated_like_the_template(empty):
+    skip = entry(None, state=ValueState.SKIPPED)
+    job = job_with({"note": skip, "tier": "silver", "code": "y"})
+    got = subjects(job, empty)
+    assert "gold_without_note" in got  # the "no note" branch, and the rule fires
+    assert "mixed" in got  # note == '' is TRUE, code == 'x' is FALSE
+    assert "ordered" not in got  # any other read of a skipped value waits
+    job.scalars["tier"] = entry("gold")
+    assert "gold_without_note" not in subjects(job, empty)
+
+
+@pytest.mark.req("ENG-4", "ENG-2")
+def test_a_given_note_or_an_unknown_operand_keeps_the_old_behaviour(empty):
+    job = job_with({"note": "see annex", "tier": "silver", "code": "x"})
+    got = subjects(job, empty)
+    assert "gold_without_note" not in got  # when is FALSE
+    assert "ordered" not in got  # 'see annex' > 'a' passes
+    # Kleene: note == '' TRUE and code unanswered -> unknown, not evaluated
+    skip = entry(None, state=ValueState.SKIPPED)
+    job = job_with({"note": skip, "tier": "gold"})
+    assert "mixed" not in subjects(job, empty)
+    # and with code skipped: code == 'x' is unknown, so is the whole check
+    job = job_with({"note": skip, "tier": "gold", "code": skip})
+    assert "mixed" not in subjects(job, empty)
