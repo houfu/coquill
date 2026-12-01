@@ -296,4 +296,24 @@ FILTERS: dict[str, Callable[..., Any]] = {
 }
 
 #: Filters whose use implies a type (compiler type inference).
+#: Result class of every filter (DESIGN §23 RB3): ``text``, ``number``,
+#: ``list`` or ``same`` (as its input). The compiler classes a filtered
+#: comparison side from here; every key of :data:`FILTERS` must be present.
+RESULT_CLASS: dict[str, str] = {
+    "date": "text",
+    "iso": "text",
+    "money": "text",
+    "in_words": "text",
+    "ordinal": "text",
+    "plural": "text",
+    "join": "text",
+    "length": "number",
+    "slug": "text",
+    "upper": "text",
+    "lower": "text",
+    "title": "text",
+    "capitalize": "text",
+    "trim": "text",
+}
+
 TYPE_FILTERS = {"date": "date", "iso": "date", "money": "money", "in_words": "number"}

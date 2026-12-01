@@ -219,9 +219,6 @@ def test_rb1g_a_two_item_list_with_different_values_survives_every_order(tmp_pat
 SUM_BODY = ["A {{ alpha }} B {{ beta }}; total {{ total }}."]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RB2: untyped operands of + join as text; lint is clean"
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rb2_a_sum_of_untyped_fields_is_ovl017(tmp_path):
     """RB2 `total: "alpha + beta"` with no types declared: lint reports OVL017 (not a silent text join)."""
@@ -232,18 +229,20 @@ def test_rb2_a_sum_of_untyped_fields_is_ovl017(tmp_path):
     assert "OVL017" in out, out[:500]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RB2: untyped operands under * lint clean and crash at render"
-)
 @pytest.mark.req("ENG-3", "ENG-4")
-def test_rb2_a_nested_sum_under_a_product_is_a_lint_error_not_a_crash(tmp_path):
-    """RB2 `(base_fee + disbursements) * 1.09` with no types: a lint error, not a render crash."""
+def test_rb2_a_nested_sum_under_a_product_is_numeric_not_a_crash(tmp_path):
+    """RB2 `(base_fee + disbursements) * 1.09` with no types: the operands are numeric (DESIGN 23), so it renders the product and never crashes or joins text."""
     body = ["Fee {{ base_fee }} and {{ disbursements }}; total {{ total }}."]
     ov = DRAFT + 'computed:\n  total: "(base_fee + disbursements) * 1.09"\n'
     root = project(tmp_path, "rb2n", body, ov)
     rc, out = lint(root)
-    assert "OVL017" in out or "error" in out.lower().replace("0 errors", ""), out[:500]
-    assert "E_INTERNAL" not in out
+    assert "E_INTERNAL" not in out and "OVL017" not in out, out[:500]
+    rc, out, err = fill(root, "base_fee: 100\ndisbursements: 50\n")
+    assert rc == 0, out[:400]
+    text = "\n".join(final_paras(root))
+    assert "163.5" in text and "10050" not in text, text
+    rc, out, err = fill(root, "base_fee: abc\ndisbursements: 50\n")
+    assert rc != 0, "a non-number operand must be refused"
 
 
 @pytest.mark.req("ENG-3", "ENG-4")
@@ -283,9 +282,6 @@ def _filter_body(cond: str, names: str) -> list[str]:
     return [f"Vals: {names}", f"{{%p if {cond} %}}", "HIT.", "{%p endif %}", "End."]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RB3: date, iso and ordinal results are not classed as text"
-)
 @pytest.mark.req("ENG-4", "ENG-10")
 @pytest.mark.parametrize(
     "name,cond,names",
@@ -347,23 +343,7 @@ def test_rb3_the_walk_covers_every_registered_filter():
 
 
 @pytest.mark.req("ENG-4", "ENG-10")
-@pytest.mark.parametrize(
-    "fname",
-    [
-        (
-            pytest.param(
-                f,
-                marks=pytest.mark.xfail(
-                    strict=True, reason="RB3: the filter's result class is not text"
-                ),
-            )
-            if f
-            in ["date", "in_words", "iso", "join", "money", "ordinal", "plural", "slug"]
-            else f
-        )
-        for f in sorted(FILTER_CASES)
-    ],
-)
+@pytest.mark.parametrize("fname", sorted(FILTER_CASES))
 def test_rb3_every_text_filter_against_a_number_literal_is_tpl027(tmp_path, fname):
     """RB3 For each filter whose result is text, `x|f == 5` is TPL027."""
     call, field = FILTER_CASES[fname]
@@ -495,10 +475,6 @@ def _plan_body(literal: str) -> list[str]:
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB6: TPL013 is skipped when the field is also compared with another field",
-)
 @pytest.mark.req("ENG-4", "AUT-6")
 def test_rb6_a_misspelt_literal_against_declared_choices_is_tpl013(tmp_path):
     """RB6 With gold/silver declared for plan and previous_plan, `plan == 'glod'` is TPL013 even beside a field-to-field comparison."""
@@ -521,10 +497,6 @@ def test_rb6_twin_the_right_spelling_lints_clean_and_prints(tmp_path):
 # ----------------------------------------------------------------------- RB7
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB7: lint raises StopIteration (E_INTERNAL) on a three-way clash",
-)
 @pytest.mark.req("ENG-4")
 def test_rb7_a_three_way_type_clash_is_reported_not_raised(tmp_path):
     """RB7 `count: number`, `qty > 5`, `qty == fee_amount`, `qty == count`: lint reports TPL027 and does not fail with E_INTERNAL."""
@@ -552,10 +524,6 @@ NOTES_BODY = ["Order.{% if notes != '' %} Notes: {{ notes }}{% endif %}"]
 NOTES_OV = DRAFT + "fields:\n  notes: {required: false}\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB8: `!= ''` makes the field a choice and the answer is rejected",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rb8_an_answer_is_accepted_when_the_template_tests_against_empty(tmp_path):
     """RB8 `{% if notes != '' %}`: `notes` is not a choice; the answer "Deliver by hand" is accepted and prints."""
@@ -643,10 +611,6 @@ def test_rb11_a_retried_item_line_is_not_counted_against_max_items(tmp_path):
 # ----------------------------------------------------------------------- RB9
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="RB9 residual: a computed value over a field behind a condition draws OVL018",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rb9_a_computed_value_over_a_conditional_field_warns_ovl018(tmp_path):
     """RB9 `total: "fee + extra"` with `extra` only inside `{% if has_extra %}`: lint warns OVL018."""
@@ -667,9 +631,6 @@ def test_rb9_a_computed_value_over_a_conditional_field_warns_ovl018(tmp_path):
     assert "OVL018" in out, out[:500]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RB6: TPL014 reports a tested declared choice as untested"
-)
 @pytest.mark.req("ENG-4", "AUT-6")
 def test_rb6_a_tested_choice_is_not_reported_untested(tmp_path):
     """RB6 spelt 'gold', lint has no TPL014 "untested" for gold (the literal counts as tested)."""

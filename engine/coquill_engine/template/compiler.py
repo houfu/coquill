@@ -218,6 +218,8 @@ class _Compiler:
         self.edges: list[tuple[str, str]] = []
         self.final: dict[str, tuple[FieldType, str]] = {}
         self.ordered_keys: set[str] = set()
+        self.arith_operands: list[tuple[str, str]] = []  # (computed, field)
+        self.class_of: dict[str, list[str]] = {}  # node key -> its class
 
     # -- locations and findings ---------------------------------------------
 
@@ -249,7 +251,7 @@ class _Compiler:
             loc.paragraph if loc else None,
             loc.part if loc else "",
             str(data.get("expr", "")),
-            str(data.get("value", "")),
+            str(data.get("value", "")) + "\0" + str(data.get("field", "")),
         )
         if key in self._noted:
             return
@@ -756,10 +758,16 @@ class _Compiler:
             if n.value in ("first", "last"):
                 return None
             return ("number", None, model.to_source(n))
-        if n.op == "filter" and n.value == "length":
-            return ("number", None, model.to_source(n))
-        if n.op == "filter" and n.value in _TEXT_FILTERS:
-            return ("text", None, model.to_source(n))
+        if n.op == "filter":
+            from coquill_engine.values.filters import RESULT_CLASS
+
+            cls = RESULT_CLASS[n.value]
+            if cls == "same":
+                inner = n.args[0]
+                return self.term(inner, u) if inner.op == "filter" else None
+            if cls in ("number", "text"):
+                return (cls, None, model.to_source(n))
+            return None  # list: compared with nothing meaningful
         if n.op in ("name", "attr") and u is not None:
             return ("node", u)
         return None
@@ -802,6 +810,9 @@ class _Compiler:
         for x, y in ((a, b), (b, a)):
             if y is not None and y[0] == "const":
                 self.literal_vs_term(x, y[1], loc)
+                if y[1] == "" and op in ("==", "!=") and x and x[0] == "node":
+                    x[1].truth = True  # §23 RB8: a truth test, never a choice
+                    continue
             if x is None or x[0] != "node":
                 continue
             u = x[1]
@@ -849,7 +860,8 @@ class _Compiler:
                 u.bool_lit = True
                 u.cmp_other = True
             elif isinstance(v, str):
-                u.str_lits.setdefault(v, []).append(loc)
+                if v != "":  # §23 RB8: never a choice key
+                    u.str_lits.setdefault(v, []).append(loc)
             elif isinstance(v, (int, float)):
                 u.numeric = True
                 u.cmp_other = True
@@ -886,26 +898,61 @@ class _Compiler:
             elif n.op == "filter":
                 term(n)
 
-        def arith(n: Any, owner: _Usage | None) -> None:
+        def chain(n: Any) -> list[Any]:
+            """The operands of a ``+``/``-`` chain."""
             if n.op == "arith" and n.value in ("+", "-"):
-                for a in n.args:
-                    arith(a, owner)
+                return [x for a in n.args for x in chain(a)]
+            return [n]
+
+        def arith(n: Any, owner: _Usage | None, numeric: bool = False) -> None:
+            """§23 RB2: ``+``/``-`` join their operands' class (and the
+            computed value's); with a quoted string among them it joins text
+            and claims nothing; under ``*`` or ``/`` every operand is numeric.
+            Field operands of a numeric ``+``/``-`` are checked after typing
+            (OVL017)."""
+            if n.op == "arith" and n.value in ("+", "-"):
+                ops = chain(n)
+                if any(o.op == "const" and isinstance(o.value, str) for o in ops):
+                    return  # text join (designed)
+                for o in ops:
+                    if o.op == "arith":
+                        arith(o, owner, numeric)
+                        continue
+                    t = term(o)
+                    if t is None:
+                        continue
+                    if t[0] == "node":
+                        if numeric:
+                            t[1].numeric = True
+                        elif owner is not None:
+                            self.edges.append((owner.key, t[1].key))
+                        if owner is not None:
+                            self.arith_operands.append((owner.key, t[1].key))
+                    elif owner is not None and (
+                        t[0] == "number"
+                        or (t[0] == "const" and isinstance(t[1], (int, float)))
+                    ):
+                        owner.numeric = True
                 return
             if n.op == "arith":  # * and /: numeric, no edge
                 if owner is not None:
                     owner.numeric = True
                 for a in n.args:
-                    t = term(a) if a.op != "arith" else None
+                    if a.op == "arith":
+                        arith(a, owner, True)
+                        continue
+                    t = term(a)
                     if t and t[0] == "node":
                         t[1].numeric = True
-                    elif a.op == "arith":
-                        arith(a, None)
                 return
             t = term(n)
             if t is None or owner is None:
                 return
             if t[0] == "node":
-                self.edges.append((owner.key, t[1].key))
+                if numeric:
+                    t[1].numeric = True
+                else:
+                    self.edges.append((owner.key, t[1].key))
             elif t[0] == "number" or (
                 t[0] == "const" and isinstance(t[1], (int, float))
             ):
@@ -1009,7 +1056,6 @@ _EVIDENCE_WORDS = {
     "boolean": "a yes/no value",
 }
 _NUMERIC_OK = (FieldType.NUMBER, FieldType.MONEY)
-_TEXT_FILTERS = ("upper", "lower", "trim", "title", "capitalize")
 
 
 def _iso_date(v: str) -> bool:
@@ -1067,6 +1113,17 @@ def _agree(types: list[str]) -> str | None | bool:
             return "numeric"
         return concrete[0] if concrete[0] in ("number", "money") else False
     return concrete[0] if concrete else None
+
+
+def _clash(items: list[Any], key=lambda x: x) -> tuple[Any, Any]:
+    """The first pair that does not agree (§23 RB7: never raises; numeric
+    agrees with number and with money, so the pair may not involve the
+    first item)."""
+    for i, a in enumerate(items):
+        for b in items[i + 1 :]:
+            if _agree([key(a), key(b)]) is False:
+                return a, b
+    return items[0], items[-1]
 
 
 def _declared_types(overlay: Overlay | None) -> dict[str, FieldType]:
@@ -1130,9 +1187,7 @@ def _resolve_types(comp: _Compiler, overlay: Overlay | None) -> None:
         if fixed:
             t = _agree(fixed)
             if t is False:
-                a, b = fixed[0], next(
-                    x for x in fixed[1:] if _agree([fixed[0], x]) is False
-                )
+                a, b = _clash(fixed)
                 comp.find(
                     "TPL012",
                     u.first,
@@ -1169,13 +1224,15 @@ def _resolve_types(comp: _Compiler, overlay: Overlay | None) -> None:
     classes: dict[str, list[str]] = {}
     for k in nodes:
         classes.setdefault(root(k), []).append(k)
+    for members in classes.values():
+        for k in members:
+            comp.class_of[k] = members
 
     for members in classes.values():
         claimed = [(k, own[k][0]) for k in members if own[k][0] is not None]
         t = _agree([c for _, c in claimed])
         if t is False:
-            first = claimed[0]
-            other = next(c for c in claimed if _agree([first[1], c[1]]) is False)
+            first, other = _clash(claimed, key=lambda c: c[1])
             rest = [k for k in members if k not in (first[0], other[0])]
             left = first[0] + (f" (with {', '.join(rest)})" if rest else "")
             comp.find(
@@ -1283,14 +1340,52 @@ def _spec(u: _Usage, comp: _Compiler, *, item: bool, declared: Any = None) -> Fi
     return spec
 
 
-def _gates(fields: dict[str, FieldSpec]) -> None:
+def _computed_reads(overlay: Overlay | None) -> dict[str, set[str]]:
+    """Computed name -> every name it reads, through other computed values."""
+    from coquill_engine.expr import model
+
+    direct: dict[str, list[str]] = {}
+    for name, oc in (overlay.computed if overlay is not None else {}).items():
+        try:
+            direct[name] = model.names(model.parse(oc.expr, allow_arith=True))
+        except model.UnsupportedExpression:
+            direct[name] = []
+    out: dict[str, set[str]] = {}
+    for name in direct:
+        seen: set[str] = set()
+        todo = list(direct[name])
+        while todo:
+            n = todo.pop()
+            if n in seen or n == name:
+                continue
+            seen.add(n)
+            todo.extend(direct.get(n, []))
+        out[name] = seen
+    return out
+
+
+def _gates(
+    fields: dict[str, FieldSpec], computed_reads: dict[str, set[str]] | None = None
+) -> None:
+    """``gates`` of each field. A computed name in a condition stands for the
+    fields it reads (§23 RB10): they are gates too."""
+    reads = computed_reads or {}
+
     def add(target: FieldSpec | None, who: str) -> None:
         if target is not None and who not in target.gates:
             target.gates.append(who)
 
+    def expand(names: list[str]) -> list[str]:
+        out: list[str] = []
+        for n in names:
+            for m in [n, *sorted(reads.get(n, ()))]:
+                if m not in out:
+                    out.append(m)
+        return out
+
     for name, spec in fields.items():
         if spec.when is not None:
-            for n in spec.when.names:
+            for n in expand(spec.when.names):
                 if "." not in n:
                     add(fields.get(n), name)
         if spec.type is FieldType.LIST:
@@ -1298,7 +1393,7 @@ def _gates(fields: dict[str, FieldSpec]) -> None:
             for attr, item in spec.item_fields.items():
                 if item.when is None:
                     continue
-                for n in item.when.names:
+                for n in expand(item.when.names):
                     if n.startswith(prefix):
                         add(spec.item_fields.get(n[len(prefix) :]), attr)
                     elif "." not in n:
@@ -1345,10 +1440,20 @@ def _choice_findings(
     fields: dict[str, FieldSpec], overlay: Overlay, comp: _Compiler
 ) -> None:
     def check(spec: FieldSpec, ofield: Any, path: str) -> None:
-        if ofield is None or not ofield.choices or spec.type is not FieldType.CHOICE:
+        # §23 RB6: every string literal the template compares the field with,
+        # whatever type the template side would derive
+        if ofield is None or not ofield.choices:
             return
+        u = comp.nodes.get(path)
         declared = list(ofield.choices)
-        tested = {c.key: c.tested_at for c in spec.choices if c.derived and c.tested_at}
+        tested = {k: v for k, v in (u.str_lits if u else {}).items() if k != ""}
+        # a key is tested when any field compared with this one tests it
+        # (`plan == previous_plan` beside `plan == 'gold'`)
+        in_class = set(tested)
+        for k in comp.class_of.get(path, [path]):
+            other = comp.nodes.get(k)
+            if other is not None:
+                in_class |= {v for v in other.str_lits if v != ""}
         for key, locs in tested.items():
             if key not in declared:
                 for loc in locs:
@@ -1361,7 +1466,7 @@ def _choice_findings(
                         choices=", ".join(declared),
                     )
         for key in declared:
-            if key not in tested:
+            if key not in in_class:
                 comp.find(
                     "TPL014",
                     SourceLocation(part="coquill.yaml", story=Story.OVERLAY),
@@ -1460,7 +1565,7 @@ def compile_source(
     for var, loc in comp.loop_vars.items():
         if var in fields:
             comp.find("TPL019", loc, subject=var, name=var)
-    _gates(fields)
+    _gates(fields, _computed_reads(overlay))
     groups = _groups(comp, comp.order)
     in_group = {n: g.id for g in groups for n in g.fields}
     for i, name in enumerate(comp.order):
@@ -1601,6 +1706,15 @@ def _computed_gates(compiled: CompiledTemplate, comp: _Compiler) -> None:
     occurrences sits behind a condition reading that same computed value.
     The field can never be asked."""
     computed = compiled.computed
+    overlay_loc = SourceLocation(part="coquill.yaml", story=Story.OVERLAY)
+    # OVL017 (§23 RB2): a field operand of a numeric + or - needs a number,
+    # money or date type; text (or no claim) would be joined as text
+    for cname, key in comp.arith_operands:
+        ftype = comp.final.get(key, (None, ""))[0]
+        if ftype is None and key not in comp.nodes:
+            continue
+        if ftype not in (FieldType.NUMBER, FieldType.MONEY, FieldType.DATE):
+            comp.find("OVL017", overlay_loc, subject=cname, name=cname, field=key)
     if not computed:
         return
 
@@ -1634,6 +1748,9 @@ def _computed_gates(compiled: CompiledTemplate, comp: _Compiler) -> None:
                     name=cname,
                     field=fname,
                 )
+            elif not spec.required or spec.when is not None:
+                # OVL018 (§23 RB2): may be absent, so the value may not exist
+                comp.find("OVL018", overlay_loc, subject=cname, name=cname, field=fname)
 
 
 def _natural(s: str) -> list[Any]:

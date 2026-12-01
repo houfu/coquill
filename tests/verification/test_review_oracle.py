@@ -170,7 +170,12 @@ COMPUTED_BODY = [
 def test_rv3_a_field_behind_a_computed_condition_is_asked_and_printed(tmp_path):
     """RV3 with fee 50 and qty 5 the interview asks for approver, accepts it, and the document names the approver."""
     root = project(tmp_path, "rv3", COMPUTED_BODY, COMPUTED_OV)
-    job, rc, out = start(root, "p", "!turn 1\nfee: 50\nqty: 5\n!end\n")
+    job, rc, out = start(
+        root,
+        "p",
+        # fee and qty decide a branch through `total`, so they are gates (GEN-15)
+        "!turn 1\n!quote fee: fifty each\nfee: 50\n!quote qty: five of them\nqty: 5\n!end\n",
+    )
     assert job, out
     assert "approver" in "\n".join(lines(out, "fields (") + lines(out, "ask:")), out[
         :900
@@ -186,7 +191,11 @@ def test_rv3_a_field_behind_a_computed_condition_is_asked_and_printed(tmp_path):
 def test_rv3_a_small_order_never_asks_for_the_approver(tmp_path):
     """RV3 with fee 1 and qty 1 approver is not asked and sending it is rejected as not used."""
     root = project(tmp_path, "rv3s", COMPUTED_BODY, COMPUTED_OV)
-    job, rc, out = start(root, "p", "!turn 1\nfee: 1\nqty: 1\n!end\n")
+    job, rc, out = start(
+        root,
+        "p",
+        "!turn 1\n!quote fee: one dollar\nfee: 1\n!quote qty: just one\nqty: 1\n!end\n",
+    )
     assert job, out
     assert "approver" not in "\n".join(lines(out, "ask:")), out[:600]
     rc, out = set_(root, job, "!turn 2\napprover: Bob Lim\n!end\n")
