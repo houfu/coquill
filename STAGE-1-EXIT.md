@@ -105,6 +105,7 @@ Jobs and files:
 - A hand-edited job file is not detected as such; its values are validated against the template before rendering.
 - A hand-edited compiled cache with its key left intact is trusted. A cache written by a different compiler is not.
 - A boolean copied from another job into a text field is accepted as "needs confirming" and refused at `finish`.
+- `doctor` checks the whole library; there is no per-pack form.
 - A resume in the middle of one conversation costs three engine calls beyond T4a's bound.
 - T2 and T4a are measured with a bytes ÷ 3 estimator, not a tokenizer.
 
@@ -128,8 +129,33 @@ Read by black-box verification and tests only, not by a code reviewer: `word/par
 (numbering), `authoring/align.py`, `authoring/brackets.py`, `lint/naming.py` outside lines 100 to 300,
 `template/overlay.py` (`groups`, `hints`, `computed`, `rules`, `naming` in the merge), `upgrade/migrate.py`
 apart from its entry path, and the commands not named in the history below. The three patches of §26
-were not read by a reviewer after they were applied; two are byte-identical to patches the reviewer
-trialled.
+were not read by a reviewer after they were applied. Two are byte-identical to patches the reviewer
+trialled; the third (paragraphs with no container) was checked by running the reviewer's probes on the
+tree before the patch and after it: every table-cell and body case is unchanged, and only the footnote
+case differs, back to what it was before the round. The engine compiles and every module imports under
+Python 3.11; the suite itself has only run under 3.13 here.
+
+## Suspected, not confirmed
+
+Reviewers reported these from reading the code and could not reproduce them without a hand-edited
+file, or did not try. They are not fixed and not tested. They belong with decision 2.
+
+- The plan binding covers `plan.json` and `proposal.json` by hash, but not `candidates.json` or the
+  extract files, which the plan is also computed from.
+- The invariant check blanks planned and control paragraphs before its canonical comparison, so a
+  bookmark, drawing or field instruction lost from a planned paragraph is checked only as text, run
+  formatting and paragraph properties. The tagger refuses spans that touch such elements.
+- A block condition on a paragraph never compares the plan's literal with the paragraph's text; the
+  paragraph index was found to agree between extract and the tagger.
+- S6 treats any difference in a relationship part, `settings.xml` or the content-types part as format
+  noise, and a hyperlink's target lives in a relationship part. It compares formatting, numbering and
+  paragraph properties only where the paragraph text is equal.
+- In the leak check, item field names share one type map with top-level names, so a name collision
+  could exempt a value from guarding.
+- A pending value in a closed branch at a final `finish`, and a field whose condition reads a computed
+  value built from that same field, were reasoned about and not run.
+- A boolean copied between jobs reaches a text field as "needs confirming" (recorded above as a
+  residual because `finish` refuses it).
 
 ## Owed outside this machine
 

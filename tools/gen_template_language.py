@@ -85,6 +85,13 @@ when no else-branch value is declared); iterated, a list; a date or money filter
 money; a name starting `is_`, `has_` or `include_` is yes/no; a field used only as a yes/no test is
 yes/no; anything else is text. `coquill.yaml` can narrow a type (text to date, say) but not contradict
 the template.
+
+Three rules that surprise. An optional field the user leaves out compares false with everything
+except the empty string, so `{% if x == '' %}` is the test for "not given" and `{% if x != '' %}` for
+"given"; neither says anything about the type of `x`. A filter's result is text (only `length` is a
+number), so compare `x|date('yyyy')` with `'2026'`, not `2026`. In a computed value, `+` joins text
+only when a quoted string is among its parts; otherwise every field in it needs a number, money or
+date type in `coquill.yaml` (OVL017).
 """
 
 

@@ -1746,7 +1746,7 @@ Where this section and an earlier one differ, this section governs.
 - **find:** no match returns `match: none` with `confirm: false`, and the skill says stop.
 - **Acknowledgements:** an `!ack` carries the user's words, and it lapses when a value its rule reads
   changes. The rule must then be acknowledged again.
-- **doctor <pack>** exits 9 for a pack v4 refuses.
+- **doctor** exits 9 when the library holds a pack v4 refuses (there is no per-pack form).
 - **Expressions (core re-verification).** `==` and `!=` between two fields unify types as ordered
   comparisons do, and a real mismatch is a lint error. Every comparison involving a skipped value is
   false, including one between two skipped values. Block tags at different nesting depths are a lint
@@ -1772,7 +1772,7 @@ Ratified as built by J, C2/I, C3/L and D; this section governs where it differs 
   of it, at least 8 characters together and including one uncommon word, appear in a pack file.
 - **Tagging (I).** A rejected bracket row is left untouched; an accepted one loses its scaffolding. A
   failed invariant check names its location (part, paragraph, check) in the text response.
-- **doctor (L).** `doctor` checks every pack in the library; `doctor <pack>` checks one; either exits 9 on
+- **doctor (L).** `doctor` checks every pack in the library (as built there is no per-pack form); it exits 9 on
   a pack v4 refuses.
 - **finish (C3, L).** A retried `finish` on a done job is a replay. `finish` removes orphan output files a
   killed earlier run left (`.partial` names and files not in `job.outputs`).
