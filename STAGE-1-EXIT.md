@@ -1,10 +1,15 @@
 # CoQuill v4, Stage 1: exit record
 
-Status on 2026-12-02: **built and verified locally; not exited**. Every Stage 1 package is built, every
-finding from seven verification passes and four code review passes is fixed or recorded, and the
-model-free suite passes on a quiet tree. What stands between here and the exit needs the owner: CI has
-never run because nothing is pushed, and most of the design-shaping product checks need the owner's
-Claude hosts. A re-check of the last fix diff is running as this is written.
+Status on 2026-12-02: **not exited; nothing known is open in the code**. Every Stage 1 package is built.
+Every finding from seven verification passes, four code review passes and two re-checks of the fix
+rounds is fixed or recorded, and the model-free suite passes on a quiet tree (2,666 passed, 2 skipped). Two things stand between
+here and the exit, and both need the owner: CI has never run because nothing is pushed, and most of the
+design-shaping product checks need the owner's Claude hosts.
+
+Read the history before trusting "nothing known": every review pass and both re-checks found blocking
+defects, and the last two rounds of them were regressions introduced by the fixes themselves. The last
+round was closed by three minimal patches checked against the reviewer's own before-and-after probes,
+not by another review.
 
 The build plan is `coquill_v4_prd/05-build-plan.md`. Requirement IDs are in
 `coquill_v4_prd/04-requirements-and-plan.md`. The contract the builders followed is `engine/DESIGN.md`.
@@ -71,17 +76,21 @@ The owner has not confirmed them.
 29. **Occurrences** of a literal are whole words. "Every occurrence or only this one" is a closed vocabulary; any other answer is a gap.
 30. **Nothing accepted.** Gate 1 fails when no row is accepted: a document in which nothing varies is not a template.
 31. **Idle input.** A command that expects a body gives up after five seconds of silence; a body cut off before its end marker is refused whole.
-32. **Empty-string tests.** A field compared with `''` is a text field; the comparison never makes it a yes/no field or a choice.
+32. **Empty-string tests.** A comparison with `''` says nothing about a field's type: it never makes it a yes/no field or a choice, and never stops other tests from doing so. A field tested only against `''` is text.
+33. **Rules and unknown values.** An overlay rule is evaluated only when every part of it can be read. If any part reads an unanswered, pending, skipped or closed value, the rule is left unevaluated, except that a skipped value compared with `''` is read as the template reads it.
+34. **Reworded text.** S6 accepts the author's own wording in place of the source's only for a blank form's bracket. A reworded clause in a precedent is an unexpected deviation for the author to decide.
+35. **Sole paragraphs.** A whole-paragraph option on the only paragraph of a table cell, header or footer keeps the paragraph, empty on the empty branch. `x|iso` may be compared with a date.
 
 ## Decisions for the owner
 
 1. **Pushing this branch** or opening a draft pull request, which is the only way to run CI.
-2. **More review before Stage 2.** Four code review passes found 8, 4, 6 and 4 blocking defects. The last one read a closed list, and everything that decides what prints or what is certified has now been read once. The code not read line by line is listed under "Not reviewed" below.
+2. **More review before Stage 2.** Four code review passes found 8, 4, 6 and 4 blocking defects, and two re-checks of the fix rounds found 6 and 3 more, all introduced by the fixes. Everything that decides what prints or what is certified has now been read once, but the find rate never reached zero. The code not read line by line is listed under "Not reviewed" below.
 3. **Hard rule 1.** Its middle sentence allows wording "suggested by the model and accepted", shown again at Gate 2; its last sentence says the model may "never draft" an option's wording. The build follows the first.
 4. **Leak overrule.** Confirm that the author may overrule a leak finding with a recorded reason (ruling 20).
 5. **Approval and the overlay.** Approval is tied to the template's hash, as the architecture says. An overlay edited after approval (a rule removed, a label changed) keeps its `ready` status. Should it drop to `needs_review` too?
 6. **Non-Latin values.** T4a's bound of 12 engine calls for 10 messages does not hold for 80 fields of 40-character CJK values, because the token estimate is by bytes.
 7. **Merging the Checks branch** (`claude/competent-moser-4b0e21`) into this one.
+8. **Rules with a closed operand.** Should `check: "has_renewal and renewal_notice_days >= 30"` fire when `has_renewal` is no and the renewal field is therefore not asked? The build leaves such a rule unevaluated (ruling 33), so it never blocks; an author who wants it enforced writes it with `when: has_renewal`.
 
 ## Residuals (recorded, not blocking)
 
@@ -108,6 +117,9 @@ Authoring:
 - S6 does not compare symbols, drawings, equations or footnote references, and treats differences in relationship and settings parts as format noise (read, not reproduced).
 - The census, the tagger and the review copy find a document's parts by fixed file name, while the rest of the engine follows the package relationships. A document whose main part has another name is refused at intake.
 - `find` judges a pack's status with its own code, more leniently than `start`; a hand-edited overlay can show `ready` in `find` and be refused by `start`.
+- The paragraph model records no container for footnotes, endnotes and text boxes. An option on the only paragraph of a footnote is refused by lint at S5, as it always was.
+- The leak check finds a value split across two paragraphs or table cells (a refusal the author overrules), misses a word split across two field-instruction runs, and does not search a kept file named `coquill_generated_*` or a UTF-16 readme.
+- The interview does not show an escalate rule on `x != ''` for an optional field until that field is skipped or answered, although `finish` reports it. `x in ['', 'a']` on a skipped value is true in the template and unevaluated in a rule.
 
 ## Not reviewed line by line
 
@@ -115,7 +127,9 @@ Read by black-box verification and tests only, not by a code reviewer: `word/par
 `word/structure.py` lines 1 to 840, `protocol/text.py` lines 430 to 627, `authoring/extract.py`
 (numbering), `authoring/align.py`, `authoring/brackets.py`, `lint/naming.py` outside lines 100 to 300,
 `template/overlay.py` (`groups`, `hints`, `computed`, `rules`, `naming` in the merge), `upgrade/migrate.py`
-apart from its entry path, and the commands not named in the history below.
+apart from its entry path, and the commands not named in the history below. The three patches of §26
+were not read by a reviewer after they were applied; two are byte-identical to patches the reviewer
+trialled.
 
 ## Owed outside this machine
 
@@ -142,16 +156,19 @@ apart from its entry path, and the commands not named in the history below.
 | Code review 2 | authoring (proposal, tagger, invariant, redline, workspace), `adopt`, word helpers, `find`, protocol | 6 confirmed, 4 blocking. Fixed (`c60b06b`, `e7f5532`) |
 | Code review 3 | The compiler's type resolution; the diff of the first fix rounds | 11 confirmed, 6 blocking (1 regression). Fixed (`a3fd0cc`, `c7303da`, `17d9a20`, `7490a26`) |
 | Code review 4 | The diff of the later fix rounds; settling and acknowledgements; the "required" decision; the S6 comparison; the leak search | 11 confirmed, 4 blocking (2 from the previous round). Fixed (`23a96af`, `1a8a4b6`, `a97dd9f`) |
-| Re-check | The diff of the last fix round only | Running |
+| Re-check 1 | The diff of that fix round only | 6 blocking, all regressions from the round (2 silent). Fixed (`e5dfe9d`, `e9d8c59`, `c263a82`) |
+| Re-check 2 | The diff of those fixes only | 3 blocking, all regressions from fixes that went wider than their finding. Narrowed back by three minimal patches (§26), two of them the reviewer's own, verified by comparing its probes on the tree before the round and after |
 
 How the fixes were made, after the early rounds overcorrected: each finding was first pinned as a test
 ported from the reviewer's own reproduction, with a test for the legitimate input beside it; the rule was
-written into `engine/DESIGN.md` (§21 to §24) before any code; then the owner of the file fixed it. The
+written into `engine/DESIGN.md` (§21 to §26) before any code; then the owner of the file fixed it. Where a
+builder's fix went wider than the finding it broke something beside it, so the last round was applied as
+exact minimal patches. The
 two classes that kept recurring were closed with generated tests instead of single cases: line order
 (every shipped answers file shuffled under several seeds) and type classes (a walk over the whole filter
 set against each kind of literal).
 
-The verifiers' and reviewers' reproductions are kept as tests in `tests/verification/` (seven files,
-247 tests). A finding that is still open is marked there as an expected failure, so the suite
+The verifiers' and reviewers' reproductions are kept as tests in `tests/verification/` (nine files,
+271 tests). A finding that is still open is marked there as an expected failure, so the suite
 fails the moment it is fixed and the marker has to be removed. Four markers remain: two owner decisions
 (5 and 6 above) and two residuals (the place-name leak case, the hand-edited cache).
