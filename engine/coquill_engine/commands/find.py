@@ -37,7 +37,7 @@ def request_text(text: str) -> str:
 def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from pathlib import Path
 
-    from coquill_engine.commands.setvals import _stdin_ready, read_text, require_paths
+    from coquill_engine.commands.setvals import read_text, require_paths
     from coquill_engine.job import setgrammar
     from coquill_engine.schema.response import CheckResult
     from coquill_engine.schema.common import Mode
@@ -46,10 +46,10 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
 
     paths = require_paths(ctx)
     in_file = Path(args.in_file) if args.in_file else None
-    if args.request and not in_file and not _stdin_ready(ctx.stdin, 0.5):
-        text = ""  # the argument form, and no body on stdin: nothing to wait for
-    else:
-        text, _transport = read_text(ctx, args.in_file, paths.inbox)
+    # with the request as an argument, a silent stdin is no body (half a
+    # second); a body that starts arriving is read with the usual bound
+    first = {"allow_silent": True, "first_wait": 0.5} if args.request else {}
+    text, _transport = read_text(ctx, args.in_file, paths.inbox, **first)
     request = request_text(text)
     if not request:
         request = (args.request or "").strip()

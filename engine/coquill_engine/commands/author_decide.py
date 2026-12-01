@@ -61,6 +61,9 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
 
     if ctx.paths is None:
         raise UsageError("no project folder; pass --project DIR")
+    from coquill_engine.commands.setvals import bounded_ctx
+
+    ctx = bounded_ctx(ctx, getattr(args, "in_file", None))  # never waits without limit
     data, sha = wsmod.read_yaml_body(ctx, getattr(args, "in_file", None))
     if data is not None and not isinstance(data, dict):
         raise GrammarError("the decision body must be a mapping (by, decisions)")

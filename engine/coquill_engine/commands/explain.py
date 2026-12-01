@@ -2,6 +2,10 @@
 
 ``explain <job> <field>``. Payload ExplainResult. Exit 0 / 6.
 
+A long choice list is paged so the response fits the budget: the last
+``choices:`` entry says which options are shown, how many remain and the
+exact call for the next page (``explain <job> <field>@<page>``).
+
 What it says, and only that (interviewer rule 10: explain, never advise):
 the author's help text; the clause the field appears in, read from the
 template with every tag shown as ``[label]``; when the field is asked (its
@@ -159,6 +163,53 @@ def list_items_text(spec) -> str:
     )
 
 
+#: One page of a choice list: the ``choices:`` line stays under this many
+#: bytes (about 500 estimated tokens), so ``explain`` fits the interview
+#: budget whatever the field (the formatter never shrinks payload lines).
+CHOICES_PAGE_BYTES = 1500
+#: The author's help text is cut here with its length stated.
+HELP_MAX = 600
+
+
+def _split_page(field: str) -> tuple[str, int]:
+    """``seat@3`` -> (``seat``, 3): page 3 of a long choice list. The CLI has
+    no ``--page`` flag for ``explain`` (it is frozen), so the page rides on
+    the field argument; a bad page number reads as page 1."""
+    name, at, num = field.partition("@")
+    if at and num.isdigit() and int(num) >= 1:
+        return name, int(num)
+    return (name if at else field), 1
+
+
+def _choice_pages(every: list[str]) -> list[list[str]]:
+    pages: list[list[str]] = [[]]
+    size = 0
+    for c in every:
+        n = len(c.encode("utf-8")) + 3
+        if pages[-1] and size + n > CHOICES_PAGE_BYTES:
+            pages.append([])
+            size = 0
+        pages[-1].append(c)
+        size += n
+    return pages
+
+
+def _choice_page(every: list[str], page: int, command: str) -> list[str]:
+    """Page ``page`` of the choices; when there are more pages, a last entry
+    states the exact count left and how to see them."""
+    pages = _choice_pages(every)
+    page = min(page, len(pages))
+    shown = list(pages[page - 1])
+    before = sum(len(p) for p in pages[: page - 1])
+    after = len(every) - before - len(shown)
+    if len(pages) > 1:
+        note = f"page {page}/{len(pages)}: options {before + 1}-{before + len(shown)} of {len(every)}"
+        if after:
+            note += f"; {after} more: {command}@{page + 1}"
+        shown.append(f"({note})")
+    return shown
+
+
 def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.commands.setvals import (
         compile_for_job,
@@ -174,11 +225,12 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     paths = require_paths(ctx)
     job = store.load(paths, args.job)
     pack, compiled, changed = compile_for_job(paths, job)
-    found = _find_spec(compiled, args.field)
+    field_arg, page = _split_page(args.field)
+    found = _find_spec(compiled, field_arg)
     if found is None:
-        sugg = _suggest(compiled, args.field)
+        sugg = _suggest(compiled, field_arg)
         raise FieldNotFound(
-            f"{job.job_id} has no field {args.field}",
+            f"{job.job_id} has no field {field_arg}",
             hint=("did you mean " + ", ".join(sugg) + "?") if sugg else None,
             details={"suggestions": sugg},
         )
@@ -203,11 +255,14 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         shown_when = " and ".join(parts)
     choices: list[str] = []
     if spec.type is FieldType.CHOICE:
-        choices = [
+        every = [
             f"{c.key} ({c.label})" if c.label and c.label != c.key else c.key
             for c in spec.choices
         ]
+        choices = _choice_page(every, page, f"explain {job.job_id} {field_arg}")
     help_text = spec.help
+    if help_text and len(help_text) > HELP_MAX:
+        help_text = help_text[: HELP_MAX - 1] + f"… ({len(spec.help)} chars)"
     if spec.type is FieldType.LIST and spec.item_fields:
         items = list_items_text(spec)
         help_text = f"{help_text} {items}" if help_text else items

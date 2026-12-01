@@ -521,6 +521,8 @@ class Kit:
 
     NOW = NOW
     Engine = Engine
+    docx = staticmethod(_docx)
+    sha = staticmethod(_sha)
     Result = Result
     project = staticmethod(project)
     small_pack = staticmethod(small_pack)

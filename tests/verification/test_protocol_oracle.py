@@ -477,10 +477,6 @@ def test_po2_signoff_with_an_idle_open_stdin_returns_within_six_seconds(tmp_path
     assert took < 7.5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="PO3: explain on a choice with 200 options prints them all, over the response budget",
-)
 @pytest.mark.req("T2", "GEN-5")
 def test_po3_explain_of_a_choice_with_200_options_stays_in_budget(tmp_path):
     """PO3 `explain <job> <choice with 200 options>` stays within 1,200 by bytes/3."""

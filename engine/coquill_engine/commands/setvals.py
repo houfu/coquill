@@ -223,52 +223,132 @@ def replay(rec) -> Response:
     return resp
 
 
-#: How long a command waits for a body on a standard input that is open but
-#: silent before refusing (a here-document or a pipe delivers at once; EOF,
-#: e.g. ``</dev/null``, counts as an empty body and is read immediately).
+#: The one bound on standard input (every command that reads a body): this
+#: many seconds of silence ends the read, whether nothing arrived yet (an
+#: idle open stdin: refused, nothing applied) or part of a body did (the
+#: parser then refuses the cut-off body whole: no ``!end``). A body that keeps
+#: arriving, however slowly, is read to the end: the bound is per silence.
 STDIN_WAIT_SECONDS = 5.0
+#: After a line holding only ``!end`` (at column 0), wait this long for more
+#: data or end-of-file before taking the body as complete: the writer need not
+#: close the stream, and data after ``!end`` still reaches the parser.
+END_GRACE_SECONDS = 0.25
+
+_IDLE_HINT = (
+    "send the body in a quoted here-document ending in !end (an empty body "
+    "is just !end), or with --in <file>"
+)
 
 
-def _stdin_ready(stdin, timeout: float) -> bool | None:
-    """True when stdin has data or EOF; False when it stayed silent for
-    ``timeout``; None when that cannot be told (no file descriptor, Windows):
-    then the read blocks as before."""
+def _ends_with_end(buf: bytes) -> bool:
+    lines = [ln for ln in buf.split(b"\n") if ln.strip()]
+    return bool(lines) and lines[-1].rstrip() == b"!end"
+
+
+def read_stdin_bounded(
+    stdin,
+    *,
+    allow_silent: bool = False,
+    wait: float | None = None,
+    first_wait: float | None = None,
+    hint: str | None = None,
+) -> bytes:
+    """Read a body from stdin, never waiting without limit (the one reader
+    every body-taking command uses).
+
+    * Silence before any byte (``first_wait``, default ``wait``): refused
+      (InputRefused, exit 5, nothing applied), or ``b""`` when
+      ``allow_silent`` (the command has its value elsewhere).
+    * Silence of ``wait`` seconds after some bytes: what arrived is returned;
+      the grammar refuses it whole when its ``!end`` is missing.
+    * Each new piece of data restarts the ``wait``: a slow, steady body is
+      read in full. End-of-file ends the body as usual.
+    * A final ``!end`` line ends the read after :data:`END_GRACE_SECONDS`
+      with nothing more.
+    Where readiness cannot be told (Windows, a terminal, no file descriptor)
+    this is the plain read of ``setgrammar.read_body``."""
     import os
 
-    if stdin is None or os.name == "nt":
-        return None
-    try:
-        fd = stdin.fileno()
-    except (AttributeError, ValueError, OSError):
-        return None
-    try:
-        if os.isatty(fd):
-            return None  # read_body reads a terminal as empty
-        import select
-
-        ready, _, _ = select.select([fd], [], [], timeout)
-    except (OSError, ValueError):
-        return None
-    return bool(ready)
-
-
-def read_text(ctx: RunContext, in_file: str | None, inbox: Path) -> tuple[str, str]:
-    """(decoded body text, transport). Never waits forever on an idle stdin:
-    after :data:`STDIN_WAIT_SECONDS` with neither data nor EOF the command is
-    refused (exit 5, nothing applied), so no body can be lost."""
-    from coquill_engine.errors import InputRefused
+    from coquill_engine.errors import BodyTooLarge, InputRefused
     from coquill_engine.job import setgrammar
 
-    if not in_file and _stdin_ready(ctx.stdin, STDIN_WAIT_SECONDS) is False:
-        raise InputRefused(
-            f"no body arrived on standard input within {STDIN_WAIT_SECONDS:g} "
-            "seconds; nothing was applied",
-            hint="send the body in a quoted here-document ending in !end "
-            "(an empty body is just !end), or with --in <file>",
-        )
-    raw, transport = setgrammar.read_body(
-        ctx.stdin, Path(in_file) if in_file else None, inbox=inbox
-    )
+    wait = STDIN_WAIT_SECONDS if wait is None else wait
+    first_wait = wait if first_wait is None else first_wait
+    if stdin is None:
+        return b""
+    try:
+        fd = stdin.fileno()
+        if os.name == "nt" or os.isatty(fd):
+            raise OSError("cannot poll")
+        import select
+    except (AttributeError, ValueError, OSError, ImportError):
+        raw, _ = setgrammar.read_body(stdin, None, inbox=None)
+        return raw
+    buf = b""
+    while True:
+        if not buf:
+            timeout = first_wait
+        elif _ends_with_end(buf):
+            timeout = END_GRACE_SECONDS
+        else:
+            timeout = wait
+        try:
+            ready, _, _ = select.select([fd], [], [], timeout)
+        except (OSError, ValueError):
+            raw, _ = setgrammar.read_body(stdin, None, inbox=None)
+            return buf + raw
+        if not ready:
+            if buf:
+                return buf  # silence after data: the parser judges it
+            if allow_silent:
+                return b""
+            raise InputRefused(
+                f"no body arrived on standard input within {first_wait:g} "
+                "seconds; nothing was applied",
+                hint=hint or _IDLE_HINT,
+            )
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return buf  # end of file
+        buf += chunk
+        if len(buf) > setgrammar.MAX_BODY_BYTES:
+            raise BodyTooLarge(
+                f"body is over {setgrammar.MAX_BODY_BYTES:,} bytes",
+                hint="split the values over several calls, or use --in",
+            )
+
+
+def read_body_bounded(
+    stdin, in_file: str | None, inbox: Path | None, **kw
+) -> tuple[bytes, str]:
+    """(raw bytes, transport): ``--in`` through ``setgrammar.read_body``, else
+    stdin through :func:`read_stdin_bounded`."""
+    from coquill_engine.job import setgrammar
+
+    if in_file:
+        return setgrammar.read_body(None, Path(in_file), inbox=inbox)
+    return read_stdin_bounded(stdin, **kw), "stdin"
+
+
+def bounded_ctx(ctx: RunContext, in_file: str | None, **kw) -> RunContext:
+    """A copy of ``ctx`` whose stdin is the body already read with the bound,
+    for commands whose own readers take ``ctx`` (authoring YAML bodies)."""
+    import dataclasses
+    import io
+
+    if in_file or ctx.stdin is None:
+        return ctx
+    raw = read_stdin_bounded(ctx.stdin, **kw)
+    return dataclasses.replace(ctx, stdin=io.BytesIO(raw))
+
+
+def read_text(
+    ctx: RunContext, in_file: str | None, inbox: Path, **kw
+) -> tuple[str, str]:
+    """(decoded body text, transport), read with the one bound."""
+    from coquill_engine.job import setgrammar
+
+    raw, transport = read_body_bounded(ctx.stdin, in_file, inbox, **kw)
     return setgrammar.decode(raw), transport
 
 
