@@ -832,10 +832,6 @@ def test_ca8_a_bookmark_enclosing_a_whole_condition_has_no_doc024(tmp_path):
 _D5 = "5 December 2026"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CO1: a field's type depends on the order the comparisons appear in",
-)
 @pytest.mark.req("ENG-4")
 def test_co1_a_chain_of_date_comparisons_does_not_depend_on_order(tmp_path):
     """CO1 delivery == completion then later completion == signing_date, all 5 December 2026, must print SAME."""
@@ -853,10 +849,6 @@ def test_co1_a_chain_of_date_comparisons_does_not_depend_on_order(tmp_path):
     assert c.body()[0] == "SAME"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CO2: a loop item date compared with a top-level or item field prints the wrong branch",
-)
 @pytest.mark.req("ENG-4")
 def test_co2_dates_in_a_loop_compare_by_value(tmp_path):
     """CO2 m.due_date == completion with both 5 December 2026 prints due on completion; m.start_date == m.finish prints ONE DAY."""
@@ -874,10 +866,6 @@ def test_co2_dates_in_a_loop_compare_by_value(tmp_path):
     assert c.body() == ["due on completion", "ONE DAY"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CO3: a date compared with a money field through a chain is not a compile error",
-)
 @pytest.mark.req("ENG-4")
 def test_co3_a_chain_that_mixes_date_and_money_is_tpl027(tmp_path):
     """CO3 {% if a == b %}...{% if b == c_date %}...{% if a == fee_amount %} must be a compile error (TPL027)."""
@@ -931,10 +919,6 @@ def test_co4_a_rule_comparing_a_number_with_a_literal_fires(tmp_path):
     assert c.render_error is not None, "rendered despite a failing error rule"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CO5: comparing with an ISO literal turns a date field into a choice",
-)
 @pytest.mark.req("ENG-4")
 def test_co5_a_date_compared_with_an_iso_literal_stays_a_date(tmp_path):
     """CO5 start_date == '2026-01-02' keeps start_date a date; the answer 2 Jan 2026 prints EQ."""
@@ -947,10 +931,6 @@ def test_co5_a_date_compared_with_an_iso_literal_stays_a_date(tmp_path):
     assert c2.body()[0].startswith("EQ")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="CO6: an optional header row block before a required row loop is wrongly refused",
-)
 @pytest.mark.req("ENG-17")
 def test_co6_an_optional_row_block_before_a_required_row_loop_renders(tmp_path):
     """CO6 {%tr if show %} Header {%tr endif %} then {%tr for i in xs %}, xs required, must compile and render."""

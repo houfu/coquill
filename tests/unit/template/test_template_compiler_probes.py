@@ -99,8 +99,9 @@ TEXT_EXPECTED: dict[str, tuple[dict[str, str], list[str]]] = {
     ),
     # filters outside the fixed set are errors; the fields are still read
     "07_filters": ({"name": "text", "party_name": "text"}, ["TPL006", "TPL006"]),
-    # arithmetic, ~ and subscripts are errors; |length implies a list (F11)
-    "08_expressions": ({"items": "list"}, ["TPL009", "TPL015", "TPL015"]),
+    # arithmetic, ~ and subscripts are errors; |length claims no type
+    # (§4.3a: on a printed name it is the character count)
+    "08_expressions": ({"items": "text"}, ["TPL009", "TPL015", "TPL015"]),
     # loop.index is a built-in, never a field
     "09_loop_index": ({"items": "list", "items.text": "text"}, []),
     # smart quotes, after docxtpl's clean_tags (the Word path; see below)
@@ -328,14 +329,14 @@ def test_type_derivation_rules():
         "when": ("date", "template"),
         "contact_email": ("email", "name_suffix"),
         "price_amount": ("money", "name_suffix"),
-        "is_signed": ("boolean", "template"),
+        "is_signed": ("boolean", "name_suffix"),
         "end": ("number", "template"),
         "start": ("number", "template"),
         "a_date": ("date", "name_suffix"),
         "b": ("date", "template"),
     }
-    # string compare and number compare on one field: TPL012
-    assert "TPL012" in tpl_codes(
+    # a string literal against a number (§4.3a literals): TPL027
+    assert "TPL027" in tpl_codes(
         compile_text("{% if x == 'a' %}1{% elif x > 3 %}2{% endif %}")
     )
 

@@ -155,24 +155,26 @@ def _cache_locations(pack: Pack, key: str, cache_dirs: list[Path]) -> list[Path]
 
 @dataclass
 class _Usage:
-    """Everything the walk learned about one field (or one item field)."""
+    """Everything the walk learned about one node: a field, an item field
+    (key ``list.attr``) or an overlay computed value (DESIGN §4.3a)."""
 
     name: str
+    key: str = ""
     printed: bool = False
     truth: bool = False
     filtered: bool = False  # used through a filter (|upper, |date...)
-    list_join: bool = False  # |join on the bare name: a list
-    list_length: bool = False  # |length on the bare name: a list unless text
     compared: bool = False  # in a comparison (==, !=, <, <=, >, >=, in)
-    ordered_strs: list[str] = field(default_factory=list)  # x < '2026-01-01'
-    equal_with: list[str] = field(default_factory=list)
-    bool_lit: bool = False
-    number: bool = False
+    cmp_other: bool = False  # a comparison other than ==/!=/in vs a string
+    # fixed-by-use claims (tier 2)
     iterated: bool = False
-    open_choice: bool = False
+    list_join: bool = False  # |join on the bare name
+    numeric: bool = False  # number literal, in_words, * or /
+    date_lit: bool = False  # ordered comparison with an ISO date string
+    bool_lit: bool = False  # compared with true/false
     filter_types: list[str] = field(default_factory=list)
     str_lits: dict[str, list[SourceLocation]] = field(default_factory=dict)
-    ordered_with: list[str] = field(default_factory=list)
+    ordered_strs: list[str] = field(default_factory=list)  # x < '2026-01-01'
+    open_choice: bool = False
     occurrences: list[Occurrence] = field(default_factory=list)
     whens: list[Any] = field(default_factory=list)  # model.Expr | None
     first: SourceLocation | None = None
@@ -211,6 +213,11 @@ class _Compiler:
         self.tagged_properties: list[str] = []
         self._noted: set[tuple[str, str, int | None, str, str, str]] = set()
         self._pc: _Part | None = None
+        # the type graph (DESIGN §4.3a): every node by key, and the edges
+        self.nodes: dict[str, _Usage] = {}
+        self.edges: list[tuple[str, str]] = []
+        self.final: dict[str, tuple[FieldType, str]] = {}
+        self.ordered_keys: set[str] = set()
 
     # -- locations and findings ---------------------------------------------
 
@@ -579,8 +586,10 @@ class _Compiler:
     def usage(self, name: str, loc: SourceLocation, pc: _Part) -> _Usage:
         u = self.fields.get(name)
         if u is None:
-            u = _Usage(name=name, first=loc)
+            u = self.nodes.get(name) or _Usage(name=name, key=name, first=loc)
+            u.first = u.first or loc
             self.fields[name] = u
+            self.nodes[name] = u
             self.order.append(name)
             if pc.story is Story.BODY and loc.paragraph is not None:
                 self.first_body_para[name] = loc.paragraph
@@ -590,8 +599,9 @@ class _Compiler:
         lu = self.fields[list_name]
         u = lu.items.get(attr)
         if u is None:
-            u = _Usage(name=attr, first=loc)
+            u = _Usage(name=attr, key=f"{list_name}.{attr}", first=loc)
             lu.items[attr] = u
+            self.nodes[u.key] = u
             lu.item_order.append(attr)
         return u
 
@@ -654,10 +664,9 @@ class _Compiler:
                 n = n.args[0]
             return n, filters, args
 
-        def side(n: Any, okind: str, *, printed: bool, truth: bool) -> _Usage | None:
-            """A value position. Returns the usage when ``n`` is a bare field."""
-            from coquill_engine.values.filters import TYPE_FILTERS
-
+        def side(n: Any, okind: str, *, printed: bool, truth: bool) -> Any:
+            """A value position: records the occurrence and the filter claims,
+            and returns the term (see :meth:`_Compiler.term`)."""
             b, filters, fargs = base_of(n)
             for a in fargs:
                 a = a.args[0] if a.op == "kwarg" else a
@@ -668,75 +677,47 @@ class _Compiler:
             if b.op not in ("name", "attr"):
                 if b.op not in ("const", "loop"):
                     walk(b)
-                return None
+                return self.term(n, None)
             u = occ(b, okind, filters)
             if u is None:
                 return None
-            if b.op == "name" and "length" in filters:
-                u.list_length = True
-            if b.op == "name" and "join" in filters:
-                u.list_join = True
-                attr = _join_attribute(n)
-                if attr is None:
-                    # items are records (DESIGN §5.2): join needs an item field
-                    from coquill_engine.expr import model as _m
+            if b.op == "name" and "join" in filters and _join_attribute(n) is None:
+                # items are records (DESIGN §5.2): join needs an item field
+                from coquill_engine.expr import model as _m
 
-                    self.find(
-                        "TPL015",
-                        loc,
-                        subject=b.value,
-                        expr=_m.to_source(n),
-                        construct=(
-                            "`join` without the name of an item field "
-                            "(write `join(', ', attribute='name')`)"
-                        ),
-                    )
-                if attr is not None:
-                    item = self.item_usage(b.value, attr, loc)
-                    item.printed = True
-                    item.occurrences.append(
-                        Occurrence(kind="output", location=loc, filters=["join"])
-                    )
-                    item.whens.append(None)
-            for f in filters:
-                if f in TYPE_FILTERS:
-                    u.filter_types.append(TYPE_FILTERS[f])
+                self.find(
+                    "TPL015",
+                    loc,
+                    subject=b.value,
+                    expr=_m.to_source(n),
+                    construct=(
+                        "`join` without the name of an item field "
+                        "(write `join(', ', attribute='name')`)"
+                    ),
+                )
+            attr = _join_attribute(n) if b.op == "name" else None
+            if attr is not None:
+                item = self.item_usage(b.value, attr, loc)
+                item.printed = True
+                item.occurrences.append(
+                    Occurrence(kind="output", location=loc, filters=["join"])
+                )
+                item.whens.append(None)
+            self.filter_claims(u, filters)
             if filters:
                 u.filtered = True
-                return None
+                return self.term(n, u)
             u.printed |= printed
             u.truth |= truth
-            return u
+            return ("node", u)
 
         def compare(op: str, lhs: Any, rhs: Any) -> None:
-            lu = side(lhs, kind, printed=False, truth=False)
-            ru = side(rhs, kind, printed=False, truth=False)
-            for u, other in ((lu, rhs), (ru, lhs)):
-                if u is None or other.op != "const":
-                    continue
-                v = other.value
-                if isinstance(v, bool):
-                    u.bool_lit = True
-                elif isinstance(v, str):
-                    if op in ("==", "!="):
-                        u.str_lits.setdefault(v, []).append(loc)
-                        if op == "!=":
-                            u.open_choice = True
-                    else:
-                        # ordered against a string: a date (or a lint error),
-                        # never a choice
-                        u.ordered_strs.append(v)
-                elif isinstance(v, (int, float)):
-                    u.number = True
-            for u in (lu, ru):
-                if u is not None:
-                    u.compared = True
-            if lu is not None and ru is not None and op in ("<", "<=", ">", ">="):
-                lu.ordered_with.append(ru.name)
-                ru.ordered_with.append(lu.name)
-            elif lu is not None and ru is not None:
-                lu.equal_with.append(ru.name)
-                ru.equal_with.append(lu.name)
+            self.compare_terms(
+                op,
+                side(lhs, kind, printed=False, truth=False),
+                side(rhs, kind, printed=False, truth=False),
+                loc,
+            )
 
         def walk(n: Any, negated: bool = False) -> None:
             if n.op in ("and", "or"):
@@ -747,19 +728,10 @@ class _Compiler:
             elif n.op == "cmp":
                 compare(n.value, n.args[0], n.args[1])
             elif n.op == "in":
-                u = side(n.args[0], kind, printed=False, truth=False)
-                if u is not None:
-                    u.compared = True
-                    for c in n.args[1].args:
-                        v = c.value
-                        if isinstance(v, bool):
-                            u.bool_lit = True
-                        elif isinstance(v, str):
-                            u.str_lits.setdefault(v, []).append(loc)
-                        elif isinstance(v, (int, float)):
-                            u.number = True
-                    if negated:
-                        u.open_choice = True
+                t = side(n.args[0], kind, printed=False, truth=False)
+                u = self.in_list(t, n.args[1], loc)
+                if u is not None and negated:
+                    u.open_choice = True
             elif n.op in ("name", "attr", "filter"):
                 side(n, kind, printed=(kind == "output"), truth=(kind == "test"))
             elif n.op == "arith":
@@ -767,6 +739,164 @@ class _Compiler:
                     side(a, kind, printed=False, truth=False)
 
         walk(e)
+
+    # -- the type graph (DESIGN §4.3a) ---------------------------------------
+
+    def term(self, n: Any, u: _Usage | None) -> Any:
+        """A comparison side: ``("node", u)``, ``("const", v)``,
+        ``("number", None)`` for a number-valued term (``x|length``,
+        ``loop.index``), or ``None`` for anything else."""
+        if n.op == "const":
+            return ("const", n.value)
+        if n.op == "loop":
+            if n.value in ("first", "last"):
+                return None
+            return ("number", None)
+        if n.op == "filter" and n.value == "length":
+            return ("number", None)
+        if n.op in ("name", "attr") and u is not None:
+            return ("node", u)
+        return None
+
+    def filter_claims(self, u: _Usage, filters: list[str]) -> None:
+        from coquill_engine.values.filters import TYPE_FILTERS
+
+        for f in filters:
+            if f == "join":
+                u.list_join = True
+            elif f == "in_words":
+                u.numeric = True
+            elif f in TYPE_FILTERS:
+                u.filter_types.append(TYPE_FILTERS[f])
+
+    def compare_terms(self, op: str, a: Any, b: Any, loc) -> None:
+        ordered = op in ("<", "<=", ">", ">=")
+        for x, y in ((a, b), (b, a)):
+            if x is None or x[0] != "node":
+                continue
+            u = x[1]
+            u.compared = True
+            if y is not None and y[0] == "const":
+                v = y[1]
+                if isinstance(v, bool):
+                    u.bool_lit = True
+                    u.cmp_other = True
+                elif isinstance(v, str):
+                    if ordered:
+                        u.ordered_strs.append(v)
+                        u.cmp_other = True
+                        if _iso_date(v):
+                            u.date_lit = True
+                    else:
+                        u.str_lits.setdefault(v, []).append(loc)
+                        if op == "!=":
+                            u.open_choice = True
+                elif isinstance(v, (int, float)):
+                    u.numeric = True
+                    u.cmp_other = True
+                else:
+                    u.cmp_other = True
+            elif y is not None and y[0] == "number":
+                u.numeric = True
+                u.cmp_other = True
+            else:
+                u.cmp_other = True
+        if a and b and a[0] == "node" and b[0] == "node":
+            self.edges.append((a[1].key, b[1].key))
+            if ordered:
+                self.ordered_keys |= {a[1].key, b[1].key}
+
+    def in_list(self, t: Any, lst: Any, loc) -> _Usage | None:
+        if t is None or t[0] != "node":
+            return None
+        u = t[1]
+        u.compared = True
+        for c in lst.args:
+            v = c.value
+            if isinstance(v, bool):
+                u.bool_lit = True
+                u.cmp_other = True
+            elif isinstance(v, str):
+                u.str_lits.setdefault(v, []).append(loc)
+            elif isinstance(v, (int, float)):
+                u.numeric = True
+                u.cmp_other = True
+        return u
+
+    def overlay_claims(self, overlay: Overlay) -> None:
+        """Overlay rules and computed values join the same graph (§4.3a)."""
+        from coquill_engine.expr import model
+
+        for name in overlay.computed:
+            if name not in overlay.fields and name not in self.nodes:
+                self.nodes[name] = _Usage(name=name, key=name)
+
+        def term(n: Any) -> Any:
+            b, filters = n, []
+            while b.op == "filter":
+                filters.insert(0, b.value)
+                b = b.args[0]
+            u = self.nodes.get(b.value) if b.op == "name" else None
+            if u is not None:
+                self.filter_claims(u, filters)
+            return self.term(n, u)
+
+        def cond(n: Any) -> None:
+            if n.op in ("and", "or", "not"):
+                for a in n.args:
+                    cond(a)
+            elif n.op == "cmp":
+                self.compare_terms(n.value, term(n.args[0]), term(n.args[1]), None)
+            elif n.op == "in":
+                self.in_list(term(n.args[0]), n.args[1], None)
+            elif n.op == "arith":
+                arith(n, None)
+            elif n.op == "filter":
+                term(n)
+
+        def arith(n: Any, owner: _Usage | None) -> None:
+            if n.op == "arith" and n.value in ("+", "-"):
+                for a in n.args:
+                    arith(a, owner)
+                return
+            if n.op == "arith":  # * and /: numeric, no edge
+                if owner is not None:
+                    owner.numeric = True
+                for a in n.args:
+                    t = term(a) if a.op != "arith" else None
+                    if t and t[0] == "node":
+                        t[1].numeric = True
+                    elif a.op == "arith":
+                        arith(a, None)
+                return
+            t = term(n)
+            if t is None or owner is None:
+                return
+            if t[0] == "node":
+                self.edges.append((owner.key, t[1].key))
+            elif t[0] == "number" or (
+                t[0] == "const" and isinstance(t[1], (int, float))
+            ):
+                owner.numeric = True
+
+        for name, oc in overlay.computed.items():
+            owner = self.nodes.get(name)
+            try:
+                e = model.parse(oc.expr, allow_arith=True)
+            except model.UnsupportedExpression:
+                continue  # OVL007 (merge)
+            if e.op in ("arith", "name", "filter", "const"):
+                arith(e, owner)
+            else:
+                cond(e)
+        for r in overlay.rules:
+            for src in (r.check, r.when):
+                if not src:
+                    continue
+                try:
+                    cond(model.parse(src, allow_arith=True))
+                except model.UnsupportedExpression:
+                    continue
 
     def mark_open(self, tests: list[Any], loop: _Loop | None) -> None:
         """An ``else`` after tests comparing a field with text opens its choice."""
@@ -838,63 +968,15 @@ def _ask(label: str, ftype: FieldType) -> str:
 
 
 _EVIDENCE_WORDS = {
-    "list": "a list (looped over)",
+    "list": "a list (looped over or joined)",
     "printed": "printed text",
-    "choice": "a choice (compared with text)",
+    "numeric": "a number (compared with a number or multiplied)",
     "number": "a number",
     "date": "a date",
     "money": "money",
     "boolean": "a yes/no value",
 }
-
-
-def _resolve(
-    u: _Usage, declared: FieldType | None = None
-) -> tuple[FieldType, str, tuple[str, str] | None]:
-    """(type, type_source, conflict) from one usage record. ``declared`` is
-    the overlay's type, used only to keep ``|length`` on a text field."""
-    from coquill_engine.values.types import BOOLEAN_PREFIXES, SUFFIX_TYPES
-
-    strong: list[str] = []
-    if u.str_lits:
-        strong.append("choice")
-    if u.number:
-        strong.append("number")
-    for t in u.filter_types:
-        if t not in strong:
-            strong.append(t)
-    if u.bool_lit:
-        strong.append("boolean")
-    if u.ordered_strs and all(_iso_date(v) for v in u.ordered_strs):
-        if "date" not in strong:
-            strong.append("date")
-    # |length implies a list only when nothing says the name is text
-    length_list = (
-        u.list_length
-        and not u.printed
-        and not strong
-        and declared in (None, FieldType.LIST)
-    )
-    if u.iterated or u.list_join or length_list:
-        others = strong + (["printed"] if u.printed else [])
-        if others:
-            return FieldType.LIST, "template", ("list", others[0])
-        return FieldType.LIST, "template", None
-    if "money" in strong and "number" in strong:
-        strong.remove("number")
-    if len(strong) > 1:
-        return FieldType(strong[0]), "template", (strong[0], strong[1])
-    if strong:
-        return FieldType(strong[0]), "template", None
-    if u.truth and not (u.printed or u.filtered):
-        return FieldType.BOOLEAN, "template", None
-    # a boolean prefix wins even when the field is also printed (Yes/No)
-    if u.name.startswith(BOOLEAN_PREFIXES):
-        return FieldType.BOOLEAN, ("template" if u.truth else "name_suffix"), None
-    for suffix, ftype in SUFFIX_TYPES:
-        if u.name.endswith(suffix):
-            return ftype, "name_suffix", None
-    return FieldType.TEXT, "default", None
+_NUMERIC_OK = (FieldType.NUMBER, FieldType.MONEY)
 
 
 def _iso_date(v: str) -> bool:
@@ -907,24 +989,244 @@ def _iso_date(v: str) -> bool:
     return len(v) == 10
 
 
+def _named(name: str) -> FieldType | None:
+    """Tier 3: the prefix beats the suffix (``has_end_date`` is boolean)."""
+    from coquill_engine.values.types import BOOLEAN_PREFIXES, SUFFIX_TYPES
+
+    leaf = name.rsplit(".", 1)[-1]
+    if leaf.startswith(BOOLEAN_PREFIXES):
+        return FieldType.BOOLEAN
+    for suffix, ftype in SUFFIX_TYPES:
+        if leaf.endswith(suffix):
+            return ftype
+    return None
+
+
+def _fixed(u: _Usage) -> list[str]:
+    """Tier 2 claims, as type names; ``numeric`` is met by number or money."""
+    out: list[str] = []
+
+    def add(t: str) -> None:
+        if t not in out:
+            out.append(t)
+
+    if u.iterated or u.list_join:
+        add("list")
+    for t in u.filter_types:
+        add(t)
+    if u.date_lit:
+        add("date")
+    if u.bool_lit:
+        add("boolean")
+    if u.numeric:
+        add("numeric")
+    return out
+
+
+def _agree(types: list[str]) -> str | None | bool:
+    """One type for a set of claims (``numeric`` meets number/money), None
+    for no claim, False for a conflict."""
+    concrete = [t for t in dict.fromkeys(types) if t != "numeric"]
+    if len(concrete) > 1:
+        return False
+    if "numeric" in types:
+        if not concrete:
+            return "numeric"
+        return concrete[0] if concrete[0] in ("number", "money") else False
+    return concrete[0] if concrete else None
+
+
+def _declared_types(overlay: Overlay | None) -> dict[str, FieldType]:
+    out: dict[str, FieldType] = {}
+    if overlay is None:
+        return out
+    for name, of in overlay.fields.items():
+        if of.type is not None:
+            out[name] = of.type
+        for attr, iof in of.fields.items():
+            if iof.type is not None:
+                out[f"{name}.{attr}"] = iof.type
+    for name, oc in overlay.computed.items():
+        if oc.type is not None and name not in overlay.fields:
+            out[name] = oc.type
+    return out
+
+
+def _resolve_types(comp: _Compiler, overlay: Overlay | None) -> None:
+    """DESIGN §4.3a: one algorithm for the whole pack, independent of order.
+
+    Each node resolves by its own strongest tier (declared, fixed by use,
+    named); the members of a class (connected by comparisons and by ``+``/``-``
+    in computed values) must agree, else TPL027; unclaimed members inherit the
+    class type; a class with no claim is a choice, a boolean or text (step 3).
+    Writes ``comp.final[key] = (type, type_source)``."""
+    declared = _declared_types(overlay)
+    nodes = comp.nodes
+    own: dict[str, tuple[str | None, str]] = {}  # key -> (type, tier)
+    for key, u in nodes.items():
+        fixed = _fixed(u)
+        d = declared.get(key)
+        if d is not None:
+            for f in fixed:
+                if _agree([d.value, f]) is False:
+                    comp.find(
+                        "OVL004",
+                        u.first,
+                        subject=key,
+                        name=key,
+                        declared=d.value,
+                        derived=_EVIDENCE_WORDS.get(f, f),
+                    )
+            if (
+                d in (FieldType.TEXT, FieldType.TEXT_BLOCK, FieldType.EMAIL)
+                and u.str_lits
+                and not fixed
+            ):
+                # §7.2: a field the template tests as a choice may not be
+                # declared free text (its branches would silently miss)
+                comp.find(
+                    "OVL004",
+                    u.first,
+                    subject=key,
+                    name=key,
+                    declared=d.value,
+                    derived="choice",
+                )
+            own[key] = (d.value, "overlay")
+            continue
+        if fixed:
+            t = _agree(fixed)
+            if t is False:
+                a, b = fixed[0], next(
+                    x for x in fixed[1:] if _agree([fixed[0], x]) is False
+                )
+                comp.find(
+                    "TPL012",
+                    u.first,
+                    subject=key,
+                    name=key,
+                    a=_EVIDENCE_WORDS.get(a, a),
+                    b=_EVIDENCE_WORDS.get(b, b),
+                )
+                t = fixed[0]
+            if t == "numeric":
+                # numeric is met by money: a money name keeps money
+                n = _named(key)
+                if n in _NUMERIC_OK:
+                    t = n.value
+            own[key] = (t, "template")
+            continue
+        n = _named(key)
+        own[key] = (n.value if n else None, "name_suffix")
+
+    # classes: union-find over the edges
+    parent = {k: k for k in nodes}
+
+    def root(k: str) -> str:
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    for a, b in comp.edges:
+        if a in parent and b in parent:
+            ra, rb = root(a), root(b)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+    classes: dict[str, list[str]] = {}
+    for k in nodes:
+        classes.setdefault(root(k), []).append(k)
+
+    for members in classes.values():
+        claimed = [(k, own[k][0]) for k in members if own[k][0] is not None]
+        t = _agree([c for _, c in claimed])
+        if t is False:
+            first = claimed[0]
+            other = next(c for c in claimed if _agree([first[1], c[1]]) is False)
+            rest = [k for k in members if k not in (first[0], other[0])]
+            left = first[0] + (f" (with {', '.join(rest)})" if rest else "")
+            comp.find(
+                "TPL027",
+                nodes[first[0]].first,
+                subject=first[0],
+                left=left,
+                left_type=first[1],
+                right=other[0],
+                right_type=other[1],
+                members=", ".join(f"{k} ({own[k][0] or '-'})" for k in members),
+            )
+            for k in members:
+                tk = own[k][0]
+                comp.final[k] = (
+                    FieldType(tk) if tk and tk != "numeric" else FieldType.TEXT,
+                    own[k][1] if tk else "default",
+                )
+            continue
+        if t is not None:
+            ftype = FieldType.NUMBER if t == "numeric" else FieldType(t)
+            for k in members:
+                tier = own[k][1] if own[k][0] is not None else "template"
+                comp.final[k] = (ftype, tier if tier != "overlay" else "template")
+            continue
+        # step 3: no claim anywhere in the class
+        us = [nodes[k] for k in members]
+        compared = [u for u in us if u.compared]
+        if compared and not any(u.cmp_other for u in us):
+            ftype, src = FieldType.CHOICE, "template"
+        elif comp.ordered_keys & set(members):
+            # an ordered comparison between unclaimed fields: numbers (F9)
+            ftype, src = FieldType.NUMBER, "template"
+        elif all(u.truth and not (u.printed or u.filtered or u.compared) for u in us):
+            ftype, src = FieldType.BOOLEAN, "template"
+        else:
+            ftype, src = FieldType.TEXT, "default"
+        for k in members:
+            comp.final[k] = (ftype, src)
+
+    # literals against a typed class
+    for key, u in nodes.items():
+        ftype = comp.final[key][0]
+        lits = [(v, False) for v in u.str_lits] + [(v, True) for v in u.ordered_strs]
+        for v, ordered in lits:
+            if ftype is FieldType.DATE and _iso_date(v):
+                continue
+            if (
+                ftype
+                in (
+                    FieldType.CHOICE,
+                    FieldType.TEXT,
+                    FieldType.TEXT_BLOCK,
+                    FieldType.EMAIL,
+                )
+                and not ordered
+            ):
+                continue
+            comp.find(
+                "TPL027",
+                u.first,
+                subject=key,
+                left=key,
+                left_type=ftype.value,
+                right=f"'{v}'",
+                right_type="an ISO date" if _iso_date(v) else "text",
+            )
+
+
 def _spec(u: _Usage, comp: _Compiler, *, item: bool, declared: Any = None) -> FieldSpec:
     from coquill_engine.expr import model
 
-    ofield = declared
-    ftype, source, conflict = _resolve(
-        u, getattr(ofield, "type", None) if ofield is not None else None
-    )
-    if conflict is not None:
+    ftype, source = comp.final.get(u.key, (FieldType.TEXT, "default"))
+    if ftype is FieldType.LIST and u.printed:
         comp.find(
             "TPL012",
             u.first,
-            subject=u.name,
-            name=u.name,
-            a=_EVIDENCE_WORDS[conflict[0]],
-            b=_EVIDENCE_WORDS[conflict[1]],
+            subject=u.key,
+            name=u.key,
+            a=_EVIDENCE_WORDS["list"],
+            b=_EVIDENCE_WORDS["printed"],
         )
     if ftype in (FieldType.TEXT, FieldType.TEXT_BLOCK) and u.truth and u.printed:
-        comp.find("TPL025", u.first, subject=u.name, name=u.name)
+        comp.find("TPL025", u.first, subject=u.key, name=u.key)
     label = _label(u.name)
     when = model.disj(u.whens) if u.whens else None
     spec = FieldSpec(
@@ -944,78 +1246,8 @@ def _spec(u: _Usage, comp: _Compiler, *, item: bool, declared: Any = None) -> Fi
         ]
     if ftype is FieldType.LIST:
         spec.loop_var = u.loop_var
-        sub = getattr(ofield, "fields", None) or {}
-        spec.item_fields = {
-            a: _spec(u.items[a], comp, item=True, declared=sub.get(a))
-            for a in u.item_order
-        }
-    elif u.items:
-        # Attributes read through a name that is never looped over cannot
-        # happen (TPL016 rejects them); kept for safety.
-        pass
+        spec.item_fields = {a: _spec(u.items[a], comp, item=True) for a in u.item_order}
     return spec
-
-
-_PROPAGATE_EQ = (FieldType.DATE, FieldType.NUMBER, FieldType.MONEY, FieldType.BOOLEAN)
-
-
-def _unify_ordered(
-    specs: dict[str, FieldSpec],
-    usages: dict[str, _Usage],
-    comp,
-    overlay: Overlay | None = None,
-) -> None:
-    """A comparison between two fields (ordered, ``==`` or ``!=``): both
-    share a type. A side is *typed* by the overlay, else by the template,
-    else by its name (date, money, email, boolean prefix). The untyped side
-    takes the typed side's type; both typed and different is TPL027. With
-    neither typed, an ordered comparison makes both numbers; an equality
-    leaves both text (DESIGN §4.3; coordinator ruling N1)."""
-
-    def typed(name: str, spec: FieldSpec) -> FieldType | None:
-        if overlay is not None and name in overlay.fields:
-            od = overlay.fields[name].type
-            if od is not None:
-                return od
-        if spec.type_source in ("template", "name_suffix"):
-            return spec.type
-        return None
-
-    done: set[frozenset[str]] = set()
-    for name, u in usages.items():
-        pairs = [(o, True) for o in u.ordered_with] + [(o, False) for o in u.equal_with]
-        for other, ordered in pairs:
-            pair = frozenset((name, other))
-            if pair in done or name not in specs or other not in specs:
-                continue
-            done.add(pair)
-            a, b = specs[name], specs[other]
-            ta, tb = typed(name, a), typed(other, b)
-            if ta is not None and tb is not None:
-                if ta is not tb:
-                    comp.find(
-                        "TPL027",
-                        u.first,
-                        subject=name,
-                        left=name,
-                        left_type=ta.value,
-                        right=other,
-                        right_type=tb.value,
-                    )
-                continue
-            t = ta or tb
-            if t is None:
-                if not ordered:
-                    continue
-                t = FieldType.NUMBER
-            elif not ordered and t not in _PROPAGATE_EQ:
-                continue
-            for s, ts in ((a, ta), (b, tb)):
-                if ts is None:
-                    s.type_source = "template"
-                    if s.type is not t:
-                        s.type = t
-                        s.ask = _ask(s.label, t)
 
 
 def _gates(fields: dict[str, FieldSpec]) -> None:
@@ -1187,15 +1419,11 @@ def compile_source(
     if overlay is not None:
         computed_only = set(overlay.computed) - set(overlay.fields)
         comp.order = [n for n in comp.order if n not in computed_only]
+        comp.overlay_claims(overlay)
+    _resolve_types(comp, overlay)
     fields: dict[str, FieldSpec] = {}
     for name in comp.order:
-        fields[name] = _spec(
-            comp.fields[name],
-            comp,
-            item=False,
-            declared=overlay.fields.get(name) if overlay is not None else None,
-        )
-    _unify_ordered(fields, comp.fields, comp, overlay)
+        fields[name] = _spec(comp.fields[name], comp, item=False)
     for var, loc in comp.loop_vars.items():
         if var in fields:
             comp.find("TPL019", loc, subject=var, name=var)
@@ -1251,6 +1479,11 @@ def compile_source(
         _choice_findings(compiled.fields, overlay, comp)
         findings.extend(comp.findings)
     _add_other(compiled.fields, overlay)
+    for name, cspec in compiled.computed.items():
+        if cspec.type is None and name in comp.final:
+            ftype = comp.final[name][0]
+            if ftype in (FieldType.NUMBER, FieldType.MONEY, FieldType.DATE):
+                cspec.type = ftype  # from its class (§4.3a)
     comp.findings = []
     findings = _after_merge(compiled, comp, findings)
     findings.extend(comp.findings)
@@ -1288,14 +1521,7 @@ def _after_merge(
         if node.kind == "for" and node.iter:
             loops[(node.location.part, node.location.paragraph)] = node.iter
 
-    def nonempty_loop(f: Finding) -> bool:
-        data = f.data or {}
-        kind = data.get("kind") or data.get("tag_kind")
-        if kind is not None and kind != "for":
-            return False
-        name = data.get("list") or data.get("list_name") or data.get("iter")
-        if name is None and f.location is not None:
-            name = loops.get((f.location.part, f.location.paragraph))
+    def required_loop(name: str | None) -> bool:
         spec = fields.get(name) if name else None
         return bool(
             spec is not None
@@ -1303,31 +1529,26 @@ def _after_merge(
             and (spec.min_items or 0) >= 1
         )
 
+    def nonempty_loop(f: Finding) -> bool:
+        data = f.data or {}
+        blocks = data.get("blocks")
+        if blocks:  # word.structure: [{block_kind, list}] per block
+            return any(
+                b.get("block_kind") == "for" and required_loop(b.get("list"))
+                for b in blocks
+            )
+        if f.location is None:
+            return False
+        return required_loop(loops.get((f.location.part, f.location.paragraph)))
+
     kept = [
         f for f in findings if not (f.code in ("DOC007", "DOC008") and nonempty_loop(f))
     ]
-
-    def literal_check(path: str, spec: FieldSpec, u: _Usage) -> None:
-        # an ordered comparison with a string: the field must be a date and
-        # the string an ISO date (ruling N3b); anything else fails at render
-        for v in u.ordered_strs:
-            if spec.type is FieldType.DATE and _iso_date(v):
-                continue
-            comp.find(
-                "TPL027",
-                u.first,
-                subject=path,
-                left=path,
-                left_type=spec.type.value,
-                right=f"'{v}'",
-                right_type="an ISO date" if _iso_date(v) else "text",
-            )
 
     for name, spec in fields.items():
         u = comp.fields.get(name)
         if u is None:
             continue
-        literal_check(name, spec, u)
         if u.compared and not spec.required:
             comp.find("TPL026", u.first, subject=name, name=name)
         for attr, item in spec.item_fields.items():
@@ -1335,7 +1556,6 @@ def _after_merge(
             if iu is None:
                 continue
             path = f"{name}.{attr}"
-            literal_check(path, item, iu)
             if iu.compared and not item.required:
                 comp.find("TPL026", iu.first, subject=path, name=path)
     return kept

@@ -215,7 +215,8 @@ def test_f11_join_and_length_imply_a_list():
     c = compile_text("{{ people|join(', ', attribute='name') }} ({{ people|length }})")
     assert c.fields["people"].type.value == "list"
     assert list(c.fields["people"].item_fields) == ["name"]
-    assert compile_text("{{ xs|length }}").fields["xs"].type.value == "list"
+    # |length claims no type (§4.3a): a print-only name is text
+    assert compile_text("{{ xs|length }}").fields["xs"].type.value == "text"
 
 
 # F12 ------------------------------------------------------------------------

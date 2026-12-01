@@ -156,8 +156,11 @@ def test_n4b_length_on_a_text_field_is_its_character_count():
         "{{ notes|length }}", overlay=overlay("fields:\n  notes: {type: text}\n")
     )
     assert types(c, "notes") == ["text"] and "OVL004" not in codes(c)
-    # with nothing saying text, |length still implies a list
-    assert types(compile_text("{{ xs|length }}"), "xs") == ["list"]
+    # |length claims no type (§4.3a); iterating makes the list
+    assert types(compile_text("{{ xs|length }}"), "xs") == ["text"]
+    assert types(
+        compile_text("{{ xs|length }}{% for x in xs %}{{ x.n }}{% endfor %}"), "xs"
+    ) == ["list"]
 
 
 # F12 ------------------------------------------------------------------------
