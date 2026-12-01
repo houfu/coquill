@@ -160,8 +160,10 @@ def test_draft_render_with_a_pending_gate_is_refused(tmp_path):
     assert listing(d) == ["job.job.json"]
 
 
-@pytest.mark.req("ENG-3", "D5")
-def test_may_stay_pending_renders_a_marker_in_a_final_render(tmp_path):
+@pytest.mark.req("ENG-3", "D5", "GEN-4")
+def test_may_stay_pending_has_no_effect_a_final_render_is_refused(tmp_path):
+    """DESIGN §21 (RV5): a pending value refuses a final render whatever the
+    overlay says; a draft render prints the marker and reports the field."""
     template = make_docx(
         tmp_path / "t.docx", ["Client {{ client_name }}; ref {{ ref }}"]
     )
@@ -172,8 +174,24 @@ def test_may_stay_pending_renders_a_marker_in_a_final_render(tmp_path):
         {"client_name": "Acme", "ref": entry(None, state=ValueState.PENDING)}
     )
     d = jobdir(tmp_path)
-    out = render_job(job, compiled, template, d, pdf=False)
+    with pytest.raises(IncompleteError) as exc:
+        render_job(job, compiled, template, d, pdf=False)
+    assert [(g["field"], g["reason"]) for g in exc.value.details["gaps"]] == [
+        ("ref", "pending")
+    ]
+    assert listing(d) == ["job.job.json"]
+    out = render_job(job, compiled, template, d, pdf=False, draft=True)
     assert "ref [PENDING: Ref]" in docx_text(d / out.outputs[0].path)
+    assert out.pending == ["ref"]
+
+
+@pytest.mark.req("ENG-3", "D5")
+def test_a_complete_final_render_reports_no_pending_markers(tmp_path):
+    template, compiled, job = spike1(tmp_path)
+    d = jobdir(tmp_path)
+    assert render_job(job, compiled, template, d, pdf=False).pending == []
+    out = render_job(job, compiled, template, d, pdf=False, draft=True)
+    assert out.pending == []  # a draft render of a complete job prints none
 
 
 # --- naming (GEN-9) ---------------------------------------------------------------
@@ -286,7 +304,9 @@ def test_every_output_is_scrubbed_and_verified(tmp_path):
 
 
 @pytest.mark.req("ENG-18")
-def test_metadata_left_after_the_scrub_is_reported(tmp_path, monkeypatch):
+def test_metadata_left_after_the_scrub_refuses_the_render(tmp_path, monkeypatch):
+    """DESIGN §21: OUT010 is a render failure (exit 11), no output kept."""
+    from coquill_engine.errors import OutputCheckFailed
     from coquill_engine.word import scrub as word_scrub
 
     def no_scrub(docx, out, **kw):
@@ -296,9 +316,42 @@ def test_metadata_left_after_the_scrub_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(word_scrub, "scrub", no_scrub)
     template, compiled, job = spike1(tmp_path)
     d = jobdir(tmp_path)
+    with pytest.raises(OutputCheckFailed) as exc:
+        render_job(job, compiled, template, d, pdf=False)
+    assert exc.value.exit_code == 11
+    assert any("python-docx" in f["message"] for f in exc.value.details["findings"])
+    assert listing(d) == ["job.job.json"]
+
+
+@pytest.mark.req("ENG-18")
+def test_what_the_scrub_reports_or_refuses_reaches_the_findings(tmp_path, monkeypatch):
+    from coquill_engine.word import scrub as word_scrub
+
+    real = word_scrub.scrub
+
+    def reporting(docx, out, **kw):
+        result = real(docx, out, **kw)
+        result.reported["hidden-text"] = "secret clause"
+        result.reported["hyperlink-targets"] = "https://client.example/matter"
+        result.refused.append("https://dms.example/template.dotm")
+        return result
+
+    monkeypatch.setattr(word_scrub, "scrub", reporting)
+    template, compiled, job = spike1(tmp_path)
+    d = jobdir(tmp_path)
     out = render_job(job, compiled, template, d, pdf=False)
-    leaks = [f for f in out.findings if f.code == "OUT010"]
-    assert leaks and any("python-docx" in f.message for f in leaks)
+    by = {(f.code, f.subject): f for f in out.findings}
+    assert "secret clause" in by[("DOC021", "hidden-text")].message
+    assert ("DOC021", "hyperlink-targets") in by
+    assert ("DOC016", "https://dms.example/template.dotm") in by
+    assert out.outputs  # reported items do not refuse the render
+
+
+@pytest.mark.req("ENG-18")
+def test_a_clean_scrub_adds_no_report_findings(tmp_path):
+    template, compiled, job = spike1(tmp_path)
+    out = render_job(job, compiled, template, jobdir(tmp_path), pdf=False)
+    assert not [f for f in out.findings if f.code in ("DOC016", "OUT010")]
 
 
 # --- post-render checks get what they need ---------------------------------------------

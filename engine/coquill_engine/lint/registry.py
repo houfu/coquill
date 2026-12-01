@@ -877,6 +877,15 @@ _CODES: tuple[LintCode, ...] = (
         None,
         ("ENG-17",),
     ),
+    LintCode(
+        "OUT015",
+        W,
+        "render",
+        "Pending marker in the output",
+        "This draft prints a pending marker for {fields}.",
+        "Fill the value and finish again before the document is used.",
+        ("GEN-5",),
+    ),
     # ---- RUL: overlay rules ---------------------------------------------------
     LintCode(
         "RUL001",

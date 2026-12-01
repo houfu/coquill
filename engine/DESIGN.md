@@ -1828,3 +1828,25 @@ pinned by a test in `tests/verification/test_review_oracle.py` (RV1 to RV11).
   authoring body it is `InputRefused` (exit 5) naming the key and line.
 - **Approval (RV10).** Unchanged: approval binds the template hash only (§7.3). Whether an overlay
   edited after approval should also drop the status is an owner decision.
+
+## 22. Amendments after the second code review (2026-12-01)
+
+Rules written before the fixes; pinned by `tests/verification/test_review_authoring_oracle.py` (RA1 to
+RA5). This section governs where it differs from §12.
+
+- **Inline option wording (RA1).** `wording: {true, false}` on an inline option means what it says. Both
+  empty: the default, true prints the base words and false prints nothing. One side empty and the other
+  not: the empty side prints nothing. Gate 1 refuses an option whose two branches would print the same
+  text, naming the row.
+- **Occurrences are whole words (RA2).** An occurrence of a literal is a match with no letter or digit
+  directly before or after it. The same test is used wherever occurrences are counted, listed or
+  wrapped (one function).
+- **Every or only this (RA3).** The answer to "every occurrence or only this one" is a closed
+  vocabulary: the two documented values. Any other text is a Gate 1 gap for that row and no plan is
+  written. The author's own words are kept beside the value as its quote.
+- **Nothing accepted (RA4).** Gate 1 fails when no row is accepted as a variable, option or artefact,
+  whatever the source kind, and writes no plan: a document in which nothing varies is not a template.
+  The freeze leak line states how many values it guarded, and never reports a clean check over none.
+- **Main part (RA5).** The census reads the story parts through the package relationships
+  (`word.parts.package_facts`), the same way everything else does. A document whose main story has no
+  paragraphs is refused at S0 (exit 9) with the part named.

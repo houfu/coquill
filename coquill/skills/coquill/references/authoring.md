@@ -31,7 +31,7 @@ sources:
 COQUILL_END
 ```
 
-`basis`: own_form, firm_form, engagement_terms, consent or public_licence; `quote` is the author's own words. The census lists what was found. Exit 9 with S0 blocked means a source was refused (password, `.doc`, tracked changes, no text): relay the located reason and stop.
+`basis`: own_form, firm_form, engagement_terms, consent or public_licence; `quote` is the author's own words. Ask what each source is and add `kind`: `precedent` (an executed or negotiated document; the default), `form` (a blank with brackets or blanks; at most one) or `example` (a completed copy of the form: add `completes: <form file>`). The kind decides how S6 judges a difference. The census lists what was found. Exit 9 with S0 blocked means a source was refused (password, `.doc`, tracked changes, no text): relay the located reason and stop.
 
 ## S1 Extract
 
@@ -143,7 +143,7 @@ Every source needs its own answer set. Each is rendered and compared with its so
 
 ## S7 Freeze (Gate 2)
 
-Only on the author's sign-off: `... author freeze author/nda --version 1.0.0` with body `by: Jane Tan` then `!end`. Show again every wording you drafted that the author accepted. Freeze refuses without provenance, with an unexpected deviation, or when a source value would leak into the pack. Afterwards offer `... purge author/nda`.
+Only on the author's sign-off: `... author freeze author/nda --version 1.0.0` with body `by: Jane Tan` then `!end`. Show again every wording you drafted that the author accepted. Freeze re-runs the S6 comparison, and refuses without provenance, with an unexpected deviation, or when a source value would leak into the pack. A leak finding the author judges harmless (a place name, say) is overruled only in their words: add `leak_ack: [{value: "Singapore", reason: "<their words>"}]` to the body. Never write the reason yourself. Afterwards offer `... purge author/nda`.
 
 ## Other routes
 

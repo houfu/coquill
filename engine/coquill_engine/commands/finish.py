@@ -32,6 +32,7 @@ from coquill_engine.schema.job import JobFile, JobStatus
 from coquill_engine.schema.lint import Finding
 from coquill_engine.schema.response import (
     CheckResult,
+    ErrorInfo,
     Gap,
     OutputInfo,
     Response,
@@ -255,9 +256,18 @@ def replay_done(
                 + " were not applied; nothing was rendered",
             )
         )
-    for path in missing_outputs(paths, job):
+    missing = missing_outputs(paths, job)
+    for path in missing:
         extra.append(
             CheckResult("missing", "fail", f"{path} has been deleted since the render")
+        )
+    error = None
+    if missing:  # DESIGN.md §21 RV11: a replay only when every output exists
+        error = ErrorInfo(
+            code=StateConflict.code,
+            message=f"{len(missing)} output(s) of the earlier finish are missing; "
+            "nothing was rendered",
+            hint=f"reopen {job.job_id}, then finish it again",
         )
     resp = Response(
         state=State.DONE,
@@ -278,19 +288,20 @@ def replay_done(
         + extra,
         findings=list(job.warnings),
         deliver=deliver(paths, job),
+        error=error,
     )
+    if error is not None:
+        resp.exit_code = int(StateConflict.exit_code)
     return resp
 
 
-_OUTPUT_SUFFIXES = (".docx", ".txt", ".pdf")
-
-
 def remove_orphans(paths: Any, job: JobFile, compiled: Any, *, now: str) -> list[str]:
-    """Files a killed ``finish`` left behind: outputs moved into place whose
-    render the job file never recorded. They carry this job's output names
-    but no ``job.outputs`` record; remove them (and stale staging folders)
-    before rendering again, and log it, so the next finish heals the folder
-    deliberately (DESIGN.md §9.7)."""
+    """Files a killed ``finish`` left behind: ``.partial`` staging names, and
+    files with exactly a name this job's render produces (``<stem>.docx``,
+    ``.txt``, ``.pdf``, ``.review.docx`` and the ``_DRAFT`` forms) that no
+    ``job.outputs`` record covers. Removed before rendering again and logged;
+    anything else in the folder (the user's own files) is never touched
+    (DESIGN.md §9.7, §21 RV6)."""
     import shutil
 
     from coquill_engine import paths as P
@@ -303,18 +314,24 @@ def remove_orphans(paths: Any, job: JobFile, compiled: Any, *, now: str) -> list
     stem = output_stem(job, compiled)
     if stem.endswith(DRAFT_SUFFIX):
         stem = stem[: -len(DRAFT_SUFFIX)]
+    # exactly the names a render of this job can produce (DESIGN.md §21,
+    # RV6): never a prefix match, so the user's own files stay
+    producible = {
+        base + ext
+        for base in (stem, stem + DRAFT_SUFFIX)
+        for ext in (".docx", ".txt", ".pdf", ".review.docx")
+    }
     known = {o.path for o in job.outputs}
     removed: list[str] = []
     for p in sorted(d.iterdir()):
-        if p.is_dir() and p.name.startswith(".") and p.name.endswith(".partial"):
-            shutil.rmtree(p, ignore_errors=True)
+        if p.name.endswith(".partial"):
+            if p.is_dir():
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                p.unlink()
+            removed.append(p.name)
             continue
-        if (
-            p.is_file()
-            and p.suffix in _OUTPUT_SUFFIXES
-            and p.name.startswith(stem)
-            and p.name not in known
-        ):
+        if p.is_file() and p.name in producible and p.name not in known:
             p.unlink()
             removed.append(p.name)
     if removed:
@@ -391,6 +408,28 @@ def finish_job(
         )
         raise
 
+    leak = [f for f in outcome.findings if f.code == "OUT010"]
+    if leak:  # DESIGN.md §21: metadata left after the scrub is a failed render
+        from coquill_engine.errors import OutputCheckFailed
+
+        for o in outcome.outputs:
+            try:
+                (job_dir / o.path).unlink()
+            except FileNotFoundError:
+                pass
+        msg = "; ".join(f.message for f in leak)
+        events.append(
+            job, "render_failed", at=now, code="OUT010", error=msg, draft=draft
+        )
+        raise OutputCheckFailed(
+            f"metadata was left in the document after the scrub: {msg}; "
+            "no output was kept",
+            hint="fix the template's document properties (lint), then finish again",
+            details={"findings": [f.code for f in leak]},
+        )
+    # DESIGN.md §21 "Pending values": a draft that prints [PENDING: …]
+    # markers says so (check line, OUT015 on the job, render event flag)
+    pending = list(getattr(outcome, "pending", None) or [])
     for o in outcome.outputs:
         events.append(
             job,
@@ -401,13 +440,20 @@ def finish_job(
             sha256=o.sha256,
             version=o.version,
             draft=o.draft,
-            pending_markers=draft,
+            pending_markers=bool(pending),
         )
     for h in outcome.handoffs:
         events.append(job, "render", at=now, output_kind=h.step, handoff=h.reason)
     job.outputs.extend(outcome.outputs)
     for f in outcome.findings:
         _add_warning(job, f)
+    # an earlier draft's OUT015 does not describe this render (the render
+    # events keep the history)
+    job.warnings = [w for w in job.warnings if w.code != "OUT015"]
+    if pending:
+        from coquill_engine.lint.registry import make
+
+        _add_warning(job, make("OUT015", subject=job.job_id, fields=", ".join(pending)))
     if not draft:
         job.status = JobStatus.DONE
     job.updated_at = now
@@ -419,6 +465,14 @@ def finish_job(
     ]
     outputs.append(OutputInfo("record", rel(paths, records[0])))
     checks = _checks(outcome, pdf=pdf, review_copy=review_copy)
+    if pending:
+        checks.append(
+            CheckResult(
+                "pending",
+                "warn",
+                "printed as [PENDING: …]: " + ", ".join(pending),
+            )
+        )
     if recovered:
         checks.append(
             CheckResult(

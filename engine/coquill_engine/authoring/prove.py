@@ -884,7 +884,7 @@ def _job_for(compiled, answers: dict, ref: str, *, now: str, today: str):
     body, refused = answers_body(answers, compiled, ref)
     outcome = apply_body(job, compiled, body, now=now, today=today)
     lines = sorted(outcome.lines + refused, key=lambda r: r.lineno)
-    return job, line_gaps(lines)
+    return job, line_gaps(lines, job, compiled)  # unused: final reachability
 
 
 def _render(

@@ -120,9 +120,6 @@ def test_rv1_a_single_set_body_with_the_dependant_first_prints_the_note(tmp_path
 # ----------------------------------------------------------------------- RV2
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RV2: a batch row with a rejected value is reported as plain ok"
-)
 @pytest.mark.req("GEN-11", "ENG-5")
 def test_rv2_a_batch_row_with_an_unused_value_shows_the_rejected_line_and_warns(
     tmp_path,
@@ -169,10 +166,6 @@ COMPUTED_BODY = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RV3: a field behind a condition on a computed value is never asked",
-)
 @pytest.mark.req("ENG-3", "GEN-5")
 def test_rv3_a_field_behind_a_computed_condition_is_asked_and_printed(tmp_path):
     """RV3 with fee 50 and qty 5 the interview asks for approver, accepts it, and the document names the approver."""
@@ -292,16 +285,7 @@ PENDING_BODY_IN = (
 @pytest.mark.req("ENG-2", "GEN-4")
 @pytest.mark.parametrize(
     "may_stay",
-    [
-        pytest.param(
-            True,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="RV5: a may_stay_pending value renders into a final document",
-            ),
-        ),
-        False,
-    ],
+    [True, False],
 )
 def test_rv5_a_final_finish_is_refused_while_a_value_is_pending(tmp_path, may_stay):
     """RV5 `finish` without --draft is refused (exit 3, nothing rendered) while any value is pending."""
@@ -338,9 +322,6 @@ def _drafted_job(root):
     return job, root / "output" / job
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RV6: finish deletes user files that start with the job stem"
-)
 @pytest.mark.req("GEN-4", "ENG-5")
 def test_rv6_finish_leaves_the_users_own_files_in_the_job_folder(tmp_path):
     """RV6 files named `<stem>_DRAFT - client comments.docx` and `<stem> signed.pdf` survive the next `finish`."""
@@ -434,10 +415,6 @@ def _batch(root, csv: str):
     return run(root, ["batch", "p", "--rows", str(root / "rows.csv"), "--no-pdf"])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RV8: extra cells are dropped and the row fills with shifted columns",
-)
 @pytest.mark.req("GEN-11", "ENG-5")
 def test_rv8_a_row_with_more_cells_than_the_header_is_a_failed_row(tmp_path):
     """RV8 a row with more cells than the header (unquoted comma in Acme, Inc.) is a failed row naming the count."""
@@ -450,7 +427,6 @@ def test_rv8_a_row_with_more_cells_than_the_header_is_a_failed_row(tmp_path):
     assert not outs(root), "a shifted row was filled"
 
 
-@pytest.mark.xfail(strict=True, reason="RV8: a duplicate header column is last-wins")
 @pytest.mark.req("GEN-11", "ENG-5")
 def test_rv8_a_header_naming_a_field_twice_is_refused(tmp_path):
     """RV8 a header naming a field twice is refused."""
@@ -553,9 +529,6 @@ def test_rv10_an_overlay_edited_after_approval_drops_the_approved_status(tmp_pat
 # ---------------------------------------------------------------------- RV11
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RV11: replay reports the missing file but exits 0"
-)
 @pytest.mark.req("GEN-4", "ENG-5")
 def test_rv11_finish_on_a_done_job_whose_docx_was_deleted_fails(tmp_path):
     """RV11 `finish` on a done job whose docx was deleted exits non-zero."""

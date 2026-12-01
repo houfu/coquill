@@ -13,8 +13,11 @@ number/money); anything else is a rejected line.
 
 Nothing is guessed and nothing is dropped silently: a rejected answer (bad
 value, unknown field) is a gap and stops the render, exactly like a missing
-one; only an answer for a clause the other answers leave out ("not used in
-this document") is accepted as unused and reported as such. A value that
+one; only an answer for a field that the job's final reachability leaves
+out of the document is accepted as unused and reported as such ("not used
+in this document"), decided from reachability, never from the wording of a
+rejection (DESIGN.md §21, RV1). A refusal of the render (pending values,
+gaps) comes back as gaps with exit 3, never as a rendered row. A value that
 parses only with an assumption (``48,000`` with no currency) needs
 confirming, which an unattended run cannot do: it is a gap.
 
@@ -27,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -168,14 +172,46 @@ def answers_body(
     return body, refused
 
 
-def line_gaps(lines: list[LineResult]) -> list[Gap]:
+_PATH = re.compile(
+    r"([A-Za-z_][A-Za-z0-9_]*)(?:\[(\+|-1|[0-9]+)\])?(?:\.([A-Za-z_][A-Za-z0-9_]*))?"
+)
+
+
+def unused(path: str, compiled: Any, res: Any) -> bool:
+    """Is the field of ``path`` left out of this document by the job's
+    *final* reachability (DESIGN.md §21, RV1)? Decided from ``res`` (one
+    gate-mode resolve after the whole body was applied), never from the text
+    of a rejection. An unknown field, an undecided gate or an item that
+    cannot be told is not unused."""
+    m = _PATH.fullmatch(path or "")
+    if m is None or m.group(1) not in compiled.fields:
+        return False
+    name, index, attr = m.groups()
+    if res.reach.get(name) == "false":
+        return True
+    if attr and index and index.isdigit():
+        return res.item_reach.get(f"{name}[{index}].{attr}") == "false"
+    return False
+
+
+def line_gaps(lines: list[LineResult], job: Any, compiled: Any) -> list[Gap]:
     """Rejected answers are gaps (an answer given but unusable must not be
-    dropped from the document silently); unused-clause answers are not."""
-    return [
-        Gap(r.path, "missing", f"answer rejected: {r.reason}")
-        for r in lines
-        if r.status == "rejected" and not (r.reason or "").startswith(UNUSED)
-    ]
+    dropped from the document silently), unless the job's final
+    reachability leaves the field out of the document: those are reported
+    as unused (their reason says so) and are not gaps."""
+    from coquill_engine.render.context import resolve
+
+    res = resolve(job, compiled, mode="gate")
+    gaps = []
+    for r in lines:
+        if r.status != "rejected":
+            continue
+        if unused(r.path, compiled, res):
+            if not (r.reason or "").startswith(UNUSED):
+                r.reason = f"{UNUSED} (the other answers leave it out)"
+            continue
+        gaps.append(Gap(r.path, "missing", f"answer rejected: {r.reason}"))
+    return gaps
 
 
 def new_unattended_job(paths: Any, pack: Any, compiled: Any) -> Any:
@@ -238,7 +274,7 @@ def fill_job(
                 today=today_for(compiled).isoformat(),
             )
             lines = sorted(outcome.lines + refused, key=lambda r: r.lineno)
-            gaps = line_gaps(lines)
+            gaps = line_gaps(lines, job, compiled)
             if gaps:
                 from coquill_engine.render.checks import completeness
 

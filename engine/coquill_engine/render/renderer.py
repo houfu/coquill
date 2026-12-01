@@ -60,6 +60,10 @@ class RenderOutcome:
     outputs: list[OutputRecord] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     handoffs: list[Handoff] = field(default_factory=list)
+    #: draft renders: the fields printed as ``[PENDING: …]`` (DESIGN §21,
+    #: RV5). The command says so: ``checks: pending warn``, a job warning,
+    #: ``pending_markers: true`` on the render event.
+    pending: list[str] = field(default_factory=list)
 
 
 def _requires_review(job: JobFile, compiled: CompiledTemplate) -> bool:
@@ -191,13 +195,52 @@ def _scrubbed(
         remove=list(compiled.scrub_remove),
         tagged_properties=list(compiled.tagged_properties),
     )
-    # whatever the scrub kept on purpose or could not classify comes back as
-    # findings (when the scrub reports them): surfaced, never dropped
-    findings = list(getattr(result, "findings", None) or [])
-    findings += list(
+    # What the scrub reported (hidden text, alt text, hyperlink targets, ...)
+    # or refused (a remote attached template) reaches the response as
+    # findings, never dropped (DESIGN §21).
+    from coquill_engine.lint.registry import make
+    from coquill_engine.schema.common import SourceLocation, Story
+
+    findings = list(
         word_scrub.verify_scrubbed(out, result, keep=list(compiled.scrub_keep))
     )
+    seen = {(f.code, f.subject) for f in findings}
+    for item, value in sorted(result.reported.items()):
+        if ("DOC021", item) in seen:
+            continue
+        findings.append(
+            make(
+                "DOC021",
+                location=SourceLocation(part="[package]", story=Story.OTHER),
+                subject=item,
+                item=item,
+                value=str(value)[:120],
+            )
+        )
+    for target in result.refused:
+        findings.append(
+            make(
+                "DOC016",
+                location=SourceLocation(part="word/settings.xml", story=Story.OTHER),
+                subject=target,
+                target=target,
+            )
+        )
     return findings
+
+
+def _refuse_leaks(findings: list[Finding]) -> None:
+    """OUT010 (metadata left after the scrub) is a render failure: exit 11,
+    no output kept (DESIGN §21)."""
+    from coquill_engine.schema._base import to_jsonable
+
+    leaks = [f for f in findings if f.code == "OUT010"]
+    if leaks:
+        raise OutputCheckFailed(
+            "metadata is left in the output after the scrub: "
+            + "; ".join(f.message for f in leaks[:5]),
+            details={"findings": [to_jsonable(f) for f in leaks]},
+        )
 
 
 def _check_failure(findings: list[Finding]) -> RenderError | None:
@@ -355,6 +398,10 @@ def render_job(
     # 3. the one context
     mode = "draft" if draft else "final"
     context = build_context(job, compiled, mode=mode)
+    if draft:
+        from coquill_engine.render.context import resolve
+
+        outcome.pending = sorted(resolve(job, compiled, mode=mode).pending)
     env = make_environment(purpose="render")
 
     stem = output_stem(job, compiled)
@@ -378,7 +425,9 @@ def render_job(
         _render(adapter, template, context, env, raw, compiled)
         _fix_zip_times(raw)
         final = staging / names["docx"]
-        outcome.findings.extend(_scrubbed(word_scrub, raw, final, compiled))
+        scrubbed = _scrubbed(word_scrub, raw, final, compiled)
+        _refuse_leaks(scrubbed)
+        outcome.findings.extend(scrubbed)
         raw.unlink()
 
         # 6. structural and output checks (ENG-17, ENG-4)
@@ -406,12 +455,12 @@ def render_job(
             lit = staging / "review_hl.partial.docx"
             review.highlight_marked(raw_r, lit)
             raw_r.unlink()
+            review_scrub = _scrubbed(
+                word_scrub, lit, staging / names["review_docx"], compiled
+            )
+            _refuse_leaks(review_scrub)
             outcome.findings.extend(
-                f
-                for f in _scrubbed(
-                    word_scrub, lit, staging / names["review_docx"], compiled
-                )
-                if f not in outcome.findings
+                f for f in review_scrub if f not in outcome.findings
             )
             lit.unlink()
 

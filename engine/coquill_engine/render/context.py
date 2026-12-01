@@ -359,6 +359,10 @@ def resolve(
     for _ in range(len(compiled.fields) + 2):
         ans = {a for a in base_answered if a not in closed and _root(a) not in closed}
         ctx = gate_context(closed)
+        # Computed values are part of the reachability pass (DESIGN §21,
+        # RV3): one is known once every field it reads is answered, so a gate
+        # reading it is UNKNOWN until then and decided after.
+        _computed(compiled, ctx, ans, "gate", False, Resolved())
         reach = {}
         item_reach = {}
         new_closed = set(closed)
@@ -430,15 +434,9 @@ def resolve(
                     ctx[name] = d.pending(_label(spec), mark=mark)
                     res.pending.add(name)
                 continue
-            # final
-            if (
-                spec.may_stay_pending
-                and entry is not None
-                and entry.state is ValueState.PENDING
-            ):
-                ctx[name] = d.pending(_label(spec), mark=mark)
-                res.pending.add(name)
-            elif entry is None and not spec.required:
+            # final: a pending or unconfirmed value is a gap whatever the
+            # overlay says (DESIGN §21, RV5; may_stay_pending has no effect)
+            if entry is None and not spec.required:
                 # optional, never reached review (fill): the auto-skip it
                 # would get there; the job is not mutated here
                 ctx[name] = d.skipped(mark=mark)
@@ -509,13 +507,6 @@ def _list_rows(
                 else:
                     new[attr] = d.pending(label, mark=mark)
                     res.pending.add(path)
-            elif (
-                ispec.may_stay_pending
-                and entry is not None
-                and entry.state is ValueState.PENDING
-            ):
-                new[attr] = d.pending(label, mark=mark)
-                res.pending.add(path)
             elif entry is None and not ispec.required:
                 new[attr] = d.skipped(mark=mark)
             elif res.item_reach.get(path, "true") == "true":

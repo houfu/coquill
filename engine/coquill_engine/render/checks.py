@@ -60,7 +60,6 @@ def _gap_for(
     *,
     required: bool,
     has_default: bool,
-    may_stay_pending: bool,
     is_gate: bool,
     draft: bool,
 ) -> Gap | None:
@@ -74,15 +73,13 @@ def _gap_for(
             return Gap(path, "pending_gate", f"{label}: opens or closes clauses")
         return None
     if is_gate and entry is not None and entry.state is ValueState.PENDING:
-        # may_stay_pending does not cover a value that chooses a branch
+        # a pending value that chooses a branch
         return Gap(path, "pending_gate", f"{label}: opens or closes clauses")
     if entry is None:
         return Gap(path, "missing", label)
     if entry.state is ValueState.NEEDS_CONFIRM:
         why = f"{label}: {entry.reason}" if entry.reason else label
         return Gap(path, "confirm", why)
-    if may_stay_pending:
-        return None
     return Gap(path, "pending", label)
 
 
@@ -124,7 +121,6 @@ def completeness(
                     entry,
                     required=spec.required,
                     has_default=False,
-                    may_stay_pending=spec.may_stay_pending,
                     is_gate=name in tested,
                     draft=draft,
                 )
@@ -166,7 +162,6 @@ def completeness(
                         item.fields.get(attr),
                         required=ispec.required,
                         has_default=ispec.default is not None,
-                        may_stay_pending=ispec.may_stay_pending,
                         is_gate=f"{name}.{attr}" in tested,
                         draft=draft,
                     )
@@ -183,7 +178,6 @@ def completeness(
             job.scalars.get(name),
             required=spec.required,
             has_default=spec.default is not None,
-            may_stay_pending=spec.may_stay_pending,
             is_gate=name in tested,
             draft=draft,
         )

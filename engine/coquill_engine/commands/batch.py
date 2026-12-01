@@ -6,7 +6,11 @@ Each row is a ``fill`` (GEN-11, DESIGN.md §15.8): the row's cells become an
 answers mapping (an empty cell is no answer), with source ``answers`` and ref
 ``<file>:<row>`` (row 2 is the first data row, as a spreadsheet numbers it).
 A row with gaps is listed and not rendered; the other rows still render. The
-pack is compiled once. ``--map`` is a YAML mapping ``column: field`` (or
+pack is compiled once. A row is ``ok`` only when every line was applied and
+every check is ok; otherwise ``warn``, with its lines and checks carried
+under the row (``row N <path>``). A row whose cell count differs from the
+header's fails, naming both counts; a header naming one field twice refuses
+the file (DESIGN.md §21, RV2, RV8). ``--map`` is a YAML mapping ``column: field`` (or
 ``column: list[1].attr``) for headers that are not field names; unmapped
 columns keep their header as the field name.
 """
@@ -27,6 +31,7 @@ from coquill_engine.schema.response import (
     BatchSummary,
     CheckResult,
     Gap,
+    LineResult,
     OutputInfo,
     Response,
     State,
@@ -68,9 +73,26 @@ def read_map(path: Path | None) -> dict[str, str]:
     return {str(k): v for k, v in data.items()}
 
 
+def check_header(header: list[str], mapping: dict[str, str], name: str) -> None:
+    """A header naming one field twice (directly or through ``--map``)
+    refuses the file (DESIGN.md §21, RV8)."""
+    seen: dict[str, str] = {}
+    for col in header:
+        if not col:
+            continue
+        target = mapping.get(col, col)
+        if target in seen:
+            raise InputRefused(
+                f"{name}: the header names {target} twice "
+                f"(columns {seen[target]!r} and {col!r}); nothing was filled",
+                hint="keep one column per field",
+            )
+        seen[target] = col
+
+
 def row_answers(header: list[str], cells: list[str], mapping: dict[str, str]) -> dict:
     """Cells of one row as an answers mapping (lists as lists of mappings,
-    in item order)."""
+    in item order). The caller has checked the cell count."""
     answers: dict[str, Any] = {}
     items: dict[str, dict[int, dict[str, str]]] = {}
     for col, cell in zip(header, cells):
@@ -98,6 +120,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     rows_path = Path(args.rows)
     header, rows = read_rows(rows_path)
     mapping = read_map(Path(args.map) if args.map else None)
+    check_header(header, mapping, rows_path.name)
     pack = load_pack(args.template, list(paths.template_search))
     compiled = compile_pack(pack)
 
@@ -105,13 +128,25 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     gaps: list[Gap] = []
     outputs: list[OutputInfo] = []
     checks: list[CheckResult] = []
+    lines: list[LineResult] = []
     findings: list = []
     for number, cells in enumerate(rows, start=2):
         if not any((c or "").strip() for c in cells):
             continue  # a blank line in the spreadsheet
         summary.rows += 1
-        answers = row_answers(header, cells, mapping)
         label = f"row {number}"
+        if len(cells) != len(header):  # RV8: never fill shifted columns
+            summary.failed += 1
+            checks.append(
+                CheckResult(
+                    label,
+                    "fail",
+                    f"{len(cells)} cells, but the header has {len(header)} "
+                    "(an unquoted comma?); nothing was filled",
+                )
+            )
+            continue
+        answers = row_answers(header, cells, mapping)
         try:
             resp = fill_job(
                 paths,
@@ -135,7 +170,35 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         if resp.exit_code == 0:
             summary.rendered += 1
             outputs.extend(resp.outputs)
-            checks.append(CheckResult(label, "ok", resp.job))
+            # RV2: ok only when every line applied and every check is ok (a
+            # pdf skipped on --no-pdf is what was asked, not a problem)
+            bad_lines = [r for r in resp.lines if r.status != "accepted"]
+            bad_checks = [c for c in resp.checks if c.status not in ("ok", "skip")]
+            for r in bad_lines:
+                lines.append(
+                    LineResult(
+                        r.lineno,
+                        f"{label} {r.path}",
+                        r.status,
+                        r.display,
+                        r.entered,
+                        r.reason,
+                        list(r.suggestions),
+                    )
+                )
+            for c in bad_checks:
+                checks.append(CheckResult(f"{label} {c.name}", c.status, c.detail))
+            if bad_lines or bad_checks:
+                what = []
+                if bad_lines:
+                    what.append(f"{len(bad_lines)} line(s) not applied")
+                if bad_checks:
+                    what.append(f"{len(bad_checks)} check(s) not ok")
+                checks.append(
+                    CheckResult(label, "warn", f"{resp.job}: " + "; ".join(what))
+                )
+            else:
+                checks.append(CheckResult(label, "ok", resp.job))
         else:
             summary.incomplete += 1
             for g in resp.gaps:
@@ -152,6 +215,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         gaps=gaps,
         outputs=outputs,
         checks=checks,
+        lines=lines,
         findings=findings,
         payload=summary,
     )

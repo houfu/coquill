@@ -172,6 +172,7 @@ Severity: **error** stops compilation, **warning** is shown to the author, **not
 | OUT012 | error | Header, footer or footnote with no paragraph | This {story} was left with no paragraph. |  |
 | OUT013 | error | Text outside a run | Text was written outside any run and would not be shown: '{excerpt}'. |  |
 | OUT014 | error | Section properties out of place | The section properties are no longer the last element of the body. |  |
+| OUT015 | warning | Pending marker in the output | This draft prints a pending marker for {fields}. | Fill the value and finish again before the document is used. |
 
 ### RUL: Overlay rules
 

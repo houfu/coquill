@@ -284,3 +284,70 @@ def test_a_comparison_of_incompatible_types_is_a_named_render_error(tmp_path):
     assert "not supported between" not in msg and "TypeError" not in msg
     assert exc.value.details["types"] == {"fee": "money", "limit": "number"}
     assert listing(d) == ["job.job.json"]
+
+
+# --- code review: computed gates (RV3) -----------------------------------------
+
+GATE_OV = (
+    "coquill: 3\nfields:\n  fee: {type: number}\n  qty: {type: number}\n"
+    '  approver: {required: true}\ncomputed:\n  total: "fee * qty"\n'
+)
+GATE_BODY = [
+    "Fee {{ fee }} qty {{ qty }}.",
+    "{%p if total > 100 %}",
+    "Large order approved by {{ approver }}.",
+    "{%p endif %}",
+    "End.",
+]
+
+
+@pytest.mark.req("ENG-3", "ENG-10")
+def test_a_field_behind_a_computed_gate_is_reachable_once_the_inputs_are_known(
+    tmp_path,
+):
+    template = make_docx(tmp_path / "g.docx", GATE_BODY)
+    compiled = compile_docx(template, GATE_OV, tmp=tmp_path)
+    assert "approver" in compiled.fields and "total" in compiled.computed
+    # inputs unanswered: the computed value is unknown, so is the gate
+    assert (
+        resolve(job_with({"fee": "50"}), compiled, mode="gate").reach["approver"]
+        == "unknown"
+    )
+    job = job_with({"fee": "50", "qty": "5"})
+    assert resolve(job, compiled, mode="gate").reach["approver"] == "true"
+    assert [(g.field, g.reason) for g in completeness(job, compiled)] == [
+        ("approver", "missing")
+    ]
+    job.scalars["approver"] = entry("Bob Lim")
+    d = jobdir(tmp_path)
+    text = docx_text(
+        d / render_job(job, compiled, template, d, pdf=False).outputs[0].path
+    )
+    assert "Large order approved by Bob Lim." in text
+
+
+@pytest.mark.req("ENG-3", "ENG-10")
+def test_a_small_order_closes_the_computed_gate_and_renders(tmp_path):
+    template = make_docx(tmp_path / "g.docx", GATE_BODY)
+    compiled = compile_docx(template, GATE_OV, tmp=tmp_path)
+    job = job_with({"fee": "1", "qty": "1"})
+    res = resolve(job, compiled, mode="gate")
+    assert res.reach["approver"] == "false" and "approver" in res.closed
+    assert completeness(job, compiled) == []
+    d = jobdir(tmp_path)
+    text = docx_text(
+        d / render_job(job, compiled, template, d, pdf=False).outputs[0].path
+    )
+    assert "Large order" not in text and "End." in text
+
+
+@pytest.mark.req("ENG-10")
+def test_a_computed_gate_reading_a_pending_value_stays_unknown(tmp_path):
+    template = make_docx(tmp_path / "g.docx", GATE_BODY)
+    compiled = compile_docx(template, GATE_OV, tmp=tmp_path)
+    job = job_with({"fee": "50", "qty": entry(None, state=ValueState.PENDING)})
+    assert resolve(job, compiled, mode="gate").reach["approver"] == "unknown"
+    draft = build_context(job, compiled, mode="draft")
+    from coquill_engine.values.display import PendingValue
+
+    assert isinstance(draft["total"], PendingValue)
