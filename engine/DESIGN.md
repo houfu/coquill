@@ -1779,3 +1779,52 @@ Ratified as built by J, C2/I, C3/L and D; this section governs where it differs 
 - **stdin (D, F).** When a body is expected and stdin stays idle for 5 seconds with no data, the call is
   refused (`InputRefused`, exit 5) instead of waiting forever.
 - **status (D0).** `status <job> --fields N` pages the whole index (§10.5, §19).
+
+## 21. Amendments after the code review (2026-12-01)
+
+Rules written before the fixes. This section governs where it differs from earlier ones. Each rule is
+pinned by a test in `tests/verification/test_review_oracle.py` (RV1 to RV11).
+
+- **Pending values (RV5; supersedes §5.2).** The architecture governs: a `finish`, `fill` or `batch`
+  render without `--draft` is refused (exit 3, the pending fields listed as gaps) while any reachable
+  value is pending or needs confirming. `may_stay_pending` is still read from an overlay and has no
+  effect; lint reports OVL014. In the §5.2 table the `final` cell of the pending row is "— (finish gap)".
+  A draft render that prints a marker says so: a `checks: pending warn` line naming the fields, a
+  warning on the job, and `pending_markers: true` on the render event and in the record.
+- **Line order (RV1).** Applying a body gives the same job whatever the order of its lines. A line
+  deferred because its gate is not yet decided is retried until a whole pass applies nothing; only then
+  is it rejected. `fill` and `batch` decide that a supplied value is unused from the final reachability
+  of its field, never from the text of a rejection, and a supplied value for a reachable field that was
+  not applied is a gap.
+- **Batch rows (RV2, RV8).** A row is `ok` only when every line was applied and every check is ok. A row
+  with a rejected line or a non-ok check is `warn`, and the batch response carries those lines and
+  checks under the row. A row whose cell count differs from the header's is a failed row that names
+  both counts. A header that names one field twice refuses the file (exit 5).
+- **Computed gates (RV3; supersedes the last sentence of §5.3's visibility paragraph).** Computed
+  values are part of the reachability pass. A computed value is known once every field it reads is
+  answered; a gate that reads it is `UNKNOWN` until then and decided after. The pass repeats until
+  nothing changes. A field behind such a gate is asked, listed and accepted exactly as one behind a
+  field gate. A computed value that reads a field behind a gate on itself is a compile error (OVL016).
+- **Comparison sides (RV4; clarifies §4.3a).** Every side of a comparison has a class: a field node, a
+  literal, a filter result, or a loop built-in. `x|length`, `loop.index`, `loop.index0` and
+  `loop.length` are number; `x|upper`, `x|lower`, `x|trim` and `x|title` are text. A string or boolean
+  literal against a number-class side, or a number literal against a text-class side, is TPL027, for
+  `==`, `!=`, ordered comparisons and each member of an `in` list.
+- **Cache (RV9; amends §4.4).** `COMPILED_SCHEMA` is bumped with this change. The cache key also
+  includes `compiler_digest`: the sha256 of the source bytes of every module under `template/`, `expr/`,
+  `values/` and `schema/`, read through the package loader (so it works from the archive) and computed
+  once per process. A compiler change therefore never reads an older compiler's cache.
+- **Orphan files (RV6; supersedes §20 "finish").** `finish` removes only `.partial` names and the exact
+  names a render of this job can produce (`<stem>.docx`, `.txt`, `.pdf`, `<stem>.review.docx` and their
+  `_DRAFT` forms) that are not in `job.outputs`. It never deletes by prefix.
+- **Replay (RV11; amends §19).** `finish` on a done job replays only when every recorded output exists.
+  If one is missing the response lists it under `checks: missing fail` and exits 12, with the hint to
+  `reopen` and finish again.
+- **Scrub results.** OUT010 (metadata left after the scrub) is a render failure: exit 11, no output
+  kept. What the scrub reports or refuses (`ScrubResult.reported`, `.refused`) reaches the render
+  response as findings.
+- **Duplicate keys (RV7).** `yamlio.load` refuses a mapping that gives one key twice. In `coquill.yaml`
+  this is lint error OVL015 and the pack does not compile; in an answers file, a `set` body file or any
+  authoring body it is `InputRefused` (exit 5) naming the key and line.
+- **Approval (RV10).** Unchanged: approval binds the template hash only (§7.3). Whether an overlay
+  edited after approval should also drop the status is an owner decision.

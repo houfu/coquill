@@ -140,6 +140,9 @@ Severity: **error** stops compilation, **warning** is shown to the author, **not
 | OVL011 | warning | Unsupported locale | Locale {locale} is not supported in 4.0; en-SG parsing is used. | Set meta.locale: en-SG. |
 | OVL012 | warning | Unsupported schema version | coquill.yaml declares schema {found}; this engine reads 3. | Set `coquill: 3`. |
 | OVL013 | warning | Status ready without approval | status is ready but meta.approved is missing; treated as draft. | Freeze the pack through authoring S7, or set status: draft. |
+| OVL014 | warning | Key has no effect | `{key}` on `{name}` has no effect: {detail}. | Remove the key. |
+| OVL015 | error | Key given twice | coquill.yaml gives `{key}` twice (line {line}); the earlier one would be lost. | Merge the two blocks into one. |
+| OVL016 | error | Computed value depends on itself | Computed value `{name}` reads `{field}`, which is asked only once `{name}` is known. | Take `{field}` out of the condition, or out of the computed value. |
 
 ### NAM: Naming
 

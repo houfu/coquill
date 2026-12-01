@@ -677,6 +677,33 @@ _CODES: tuple[LintCode, ...] = (
         "Freeze the pack through authoring S7, or set status: draft.",
         ("ENG-7",),
     ),
+    LintCode(
+        "OVL014",
+        W,
+        "overlay",
+        "Key has no effect",
+        "`{key}` on `{name}` has no effect: {detail}.",
+        "Remove the key.",
+        ("ENG-7",),
+    ),
+    LintCode(
+        "OVL015",
+        E,
+        "overlay",
+        "Key given twice",
+        "coquill.yaml gives `{key}` twice (line {line}); the earlier one would be lost.",
+        "Merge the two blocks into one.",
+        ("ENG-7",),
+    ),
+    LintCode(
+        "OVL016",
+        E,
+        "overlay",
+        "Computed value depends on itself",
+        "Computed value `{name}` reads `{field}`, which is asked only once `{name}` is known.",
+        "Take `{field}` out of the condition, or out of the computed value.",
+        ("ENG-10",),
+    ),
     # ---- NAM: naming guide (AUT-14) -----------------------------------------
     LintCode(
         "NAM001",
