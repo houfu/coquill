@@ -93,3 +93,43 @@ The owner has not confirmed them.
 | Protocol 1 | Protocol and job file | 15 findings; T2 and T4a held only on tuned fixtures |
 | Authoring 1 | Authoring, upgrade, CI, archive | 15 findings; holes in S6 and S7 |
 | Authoring 2 | After fixes | Holes closed; S6 and the leak check now refuse faithful templates |
+
+## Code review, first pass (2026-12-01, at `b8cb145`): open
+
+A Fable reviewer read render, values, expr, job, most of template, part of word, and `finish`, `fill`,
+`batch`. It did not reach the compiler's type resolution, most of the authoring code, `adopt`, or
+`word/{ox,census,review}`; a second pass on those is running. Reproductions are being ported to
+`tests/verification/test_review_oracle.py`. None of these is fixed yet.
+
+| # | Finding | Class |
+| --- | --- | --- |
+| 1 | `fill` drops an optional answer when it is listed before its two nested gates | Blocks |
+| 2 | `batch` reports a row "ok" and discards the row's rejected lines and checks | Blocks |
+| 3 | A field behind a condition on a computed value is never asked | Blocks |
+| 4 | `x\|length == '1'` and `loop.index == '1'` pass lint and are silently false | Blocks |
+| 5 | A final render with a pending value prints `[PENDING: …]` with no warning | Blocks |
+| 6 | `finish` deletes user files in the job folder whose names start with the output stem | Blocks |
+| 7 | A duplicate key in `coquill.yaml` silently drops the earlier block (a rule disappears) | Blocks |
+| 8 | `batch` accepts a row with more cells than the header (unquoted comma) | Blocks |
+| 9 | The compiled cache is trusted across compiler changes | Residual; fix with 4 |
+| 10 | Approval binds the template hash only; an overlay edited later keeps its status | Owner decision |
+| 11 | `finish` on a done job with a deleted output exits 0 | Residual; fix with 6 |
+
+Rulings to write into `engine/DESIGN.md` before the fixes (not yet written):
+
+- **Pending values.** The architecture (§5.2) governs: a `finish` without `--draft` is refused while any
+  value is pending. The overlay key `may_stay_pending` is accepted and has no effect, with a lint warning.
+- **Line order.** Applying a body gives the same result whatever the order of its lines. `fill` and
+  `batch` judge "unused" from final reachability, never from the text of a rejection.
+- **Computed gates.** Computed values are evaluated inside the reachability pass, so a field behind a
+  condition on a computed value is asked once the fields the computed value reads are answered.
+- **Comparison sides.** Every side of a comparison has a class (field, literal, filter result, loop
+  built-in); a string literal against a number class is TPL027.
+- **Orphan files.** `finish` removes only exact names it can produce, never by prefix.
+- **Duplicate keys** in an overlay are a lint error; in an answers file the body is refused.
+- **Ragged rows.** A batch row whose cell count differs from the header's is a failed row.
+
+Also landed since the status line at the top: the type rule (`e2d9f8b`), the list-rule acknowledgement
+(`b8cb145`), `explain` paging and one bounded stdin reader (`4ce6c65`), and the S6, leak-check and
+choice-key rules (`66d56a1`). One authoring oracle case stays open as a residual: the leak check flags a
+place name that is part of a source value; the author overrules with `leak_ack`.
