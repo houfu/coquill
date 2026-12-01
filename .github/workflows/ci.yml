@@ -95,28 +95,24 @@ jobs:
           fi
 
   validate:
-    name: Plugin and spec validation
+    name: Skill spec validation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: claude plugin validate --strict (when the CLI is available)
-        # The marketplace still points at the v3 ./plugin until Stage 3 moves
-        # it; this validates whatever .claude-plugin/marketplace.json names.
-        run: |
-          if command -v claude >/dev/null 2>&1; then
-            claude plugin validate --strict .
-          else
-            echo "SKIPPED: the claude CLI is not installed on this runner; plugin validation did not run."
-          fi
+      - uses: astral-sh/setup-uv@v6
 
-      - name: Agent Skills spec validation (when a validator is available)
-        run: |
-          if command -v skills-ref >/dev/null 2>&1; then
-            skills-ref validate coquill/skills/coquill
-          else
-            echo "SKIPPED: no Agent Skills spec validator (skills-ref) on this runner; spec validation did not run."
-          fi
+      - name: Agent Skills spec validation of the v4 skill folder
+        # The reference validator (github.com/anthropics/agentskills), pinned;
+        # installed from PyPI, no secret, no model. Fails the job on any error.
+        run: uvx --from skills-ref==0.1.1 agentskills validate coquill/skills/coquill
+
+      # Plugin validation (`claude plugin validate --strict`) is NOT run yet and
+      # arrives with PKG-1 (Stage 3): today the marketplace still points at the
+      # v3 ./plugin and coquill/ has no .claude-plugin/plugin.json, so the
+      # command can only fail. tests/build/test_ci_guards.py fails the suite the
+      # day coquill/.claude-plugin/plugin.json appears unless this job then runs
+      # `claude plugin validate --strict coquill`.
 
   # ---------------------------------------------------------------------------
   # Pre-tag steps (PRD section 5.7): not per change, run by hand before a tag.

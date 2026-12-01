@@ -33,6 +33,22 @@ markers = [
     "req(*ids): requirement IDs from the v4 PRD that this test covers, e.g. req(\"PKG-11\")",
 ]
 addopts = "--strict-markers"
+# pytest's default skips every directory named `build`, which would silently
+# drop tests/build when tests are named by path (`pytest tests`). This is the
+# default minus `build`, plus the v3 test tree, which is not part of v4's suite.
+norecursedirs = [
+    "*.egg",
+    ".*",
+    "_darcs",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+    "tests/harness",
+    "tests/scenarios",
+    "tests/fixtures",
+]
 
 [tool.black]
 target-version = ["py311"]
