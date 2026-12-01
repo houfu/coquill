@@ -912,3 +912,103 @@ def test_a_units_leading_number_is_its_own_row_not_fixed_loop_text(ws):
     out = ws.dir / "template.docx"
     tagger.apply_plan(SPIKE1[0], plan, out)
     assert invariant.check(SPIKE1[0], out, plan).result == "PASS"
+
+
+#: instruction shapes after the blank "[cheque/bank transfer]" (finding 5)
+INSTRUCTION_SHAPES = {
+    "round_end": "Payment shall be made by [cheque/bank transfer] (delete as appropriate).",
+    "square_end": "Payment shall be made by [cheque/bank transfer] [delete as appropriate].",
+    "full_stop_inside": "Payment shall be made by [cheque / bank transfer] (Delete as appropriate.)",
+    "capitalised_square_mid": "Pay by [cheque/bank transfer] [Delete as applicable.] within 30 days.",
+    "applicable_mid": "Pay by [cheque/bank transfer] (delete as applicable) within 30 days.",
+    "starred": "Payment shall be made by [cheque/bank transfer]* (*delete as applicable).",
+    "directly_after": "Pay by [cheque/bank transfer](delete as appropriate) within 30 days.",
+    "bare_star": "Pay by [cheque/bank transfer] *delete as appropriate",
+}
+NEIGHBOUR = {
+    "variable": ({"class": "variable", "name": "pay_method"}, ["cheque"]),
+    "option": (
+        {"class": "option", "name": "has_pay", "wording": {"true": "", "false": ""}},
+        [True, False],
+    ),
+    "one_off": ({"class": "one_off"}, [None]),
+    "rejected": (None, [None]),
+}
+
+
+@pytest.mark.req("AUT-4")
+@pytest.mark.parametrize("shape", sorted(INSTRUCTION_SHAPES))
+def test_instruction_extent_sweep(shape, tmp_path):
+    """One extent for every drafting instruction: its words, own brackets,
+    punctuation inside them, a tying "*" and one adjoining space. Crossed
+    with the blank's decision and the instruction's own (artefact or
+    rejected): Gate 1 passes, the invariant holds, the rendered text is clean
+    and a rejected row's characters are unchanged in the template."""
+    from coquill_engine.authoring import invariant, tagger
+    from test_align_support import write_docx
+
+    text = INSTRUCTION_SHAPES[shape]
+    src = write_docx(tmp_path / "src.docx", ["AGREEMENT", text])
+    model = build_real(src, "src1")
+    ins = prop.instructions(text)
+    assert len(ins) == 1
+    core = ins[0]["core"]
+    for neighbour, (ndec, values) in NEIGHBOUR.items():
+        for own in ("artefact", "rejected"):
+            case = (shape, neighbour, own)
+            w = make_ws(tmp_path / f"{neighbour}_{own}", [model])
+            _, table = prop.build_candidates(w)
+            blank = next(r for r in table.rows if r.quote.startswith("[cheque"))
+            owner = [
+                r
+                for r in table.rows
+                if r is not blank
+                and r.where.span[0] < core[1]
+                and core[0] < r.where.span[1]
+            ]
+            d = {r.id: "reject" for r in table.rows}
+            d[blank.id] = (
+                "reject"
+                if ndec is None
+                else {"action": "accept", "answers": ALL_Q, **ndec}
+            )
+            body = {"decisions": d}
+            if owner:
+                d[owner[0].id] = (
+                    {"action": "accept", "class": "artefact"}
+                    if own == "artefact"
+                    else "reject"
+                )
+            elif own == "artefact":  # the author adds the instruction as a row
+                body["add"] = [
+                    {
+                        "where": {"paragraph": "src1/body/0001", "span": list(core)},
+                        "text": text[core[0] : core[1]],
+                        "class": "artefact",
+                    }
+                ]
+            prop.record_decisions(w, body, by="J", now=NOW)
+            passed, gaps = prop.gate1(w)
+            assert passed, (case, gaps)
+            plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
+            out = w.dir / "template.docx"
+            tagger.apply_plan(src, plan, out)
+            assert invariant.check(src, out, plan).result == "PASS", case
+            tagged = build_real(out, "src1").paragraphs[1].text
+            final = prop.load_table(w)
+            for r in final.rows:
+                if prop.effective_class(r) == "rejected":
+                    lit = text[r.where.span[0] : r.where.span[1]]
+                    assert lit in tagged, (case, r.id, lit, tagged)
+            names = _names(out)
+            for value in values:
+                ctx = {n: "VALUE" for n in names}
+                if ndec and ndec.get("name") in names:
+                    ctx[ndec["name"]] = value
+                line = _render_text(out, ctx).splitlines()[1]
+                junk = re.search(r"\(\s*\)|\[\s*\]|\S  +\S| [.,;:)]|\*", line)
+                if own == "rejected" or (neighbour == "rejected" and not owner):
+                    junk = re.search(r"\(\s*\)|\[\s*\]|\S  +\S| [.,;:)]", line)
+                assert not junk, (case, value, line)
+                if own == "artefact" and (owner or neighbour != "rejected"):
+                    assert "elete as" not in line, (case, value, line)

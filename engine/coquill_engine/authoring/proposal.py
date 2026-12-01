@@ -1509,6 +1509,13 @@ def plan_entries(table, models, cs=None) -> list:
     paras = _para_index(models[:1])
     order = {p.id: k for k, p in enumerate(base.paragraphs)}
     loops = accepted_loops(table)
+    owned, owner_rows = owned_instructions(table, paras)
+    #: instruction extents their own rows remove: paragraph id -> [(a, z)]
+    gone: dict = {}
+    for r in table.rows:
+        if r.id in owner_rows and effective_class(r) == "artefact":
+            a, z = owner_rows[r.id]["remove"]
+            gone.setdefault(r.evidence[0].paragraph_id, []).append((a, z))
     entries = []
 
     def block_literal(ids: list[str]) -> str:
@@ -1600,7 +1607,22 @@ def plan_entries(table, models, cs=None) -> list:
         s0, e0 = row.where.span
         lit = p.text[s0:e0]
         whole = bool(lit.strip()) and lit.strip() == p.text.strip()
-        brackets, extras = scaffolding(p, [s0, e0])
+        if row.id in owner_rows and klass == "artefact":
+            # an instruction with a row of its own: its whole extent goes
+            ins = owner_rows[row.id]
+            entries.append(
+                PlanEntry(
+                    row_id=row.id,
+                    op="remove_scaffolding",
+                    paragraph_id=p.id,
+                    span=list(ins["remove"]),
+                    literal=p.text[ins["remove"][0] : ins["remove"][1]],
+                    tag="",
+                    expected_paragraph_text=p.text,
+                )
+            )
+            continue
+        brackets, extras = scaffolding(p, [s0, e0], owned)
         inner = _inner(lit, s0, brackets)
         # scaffolding right after the row (a footnote marker) goes with it
         # when the whole span is removed or replaced
@@ -1611,6 +1633,11 @@ def plan_entries(table, models, cs=None) -> list:
                 e1 = x[1]
             else:
                 rest.append(x)
+        # the text after the row resumes past an instruction its own row removes
+        nxt = e1
+        for a, z in gone.get(p.id, ()):
+            if a == e1:
+                nxt = z
 
         def remove(span, rid=row.id, q=p):
             entries.append(
@@ -1648,7 +1675,7 @@ def plan_entries(table, models, cs=None) -> list:
                     )
                 )
             else:
-                main, more, _ = _placement(p, s0, e0, e1, True)
+                main, more, _ = _placement(p, s0, e0, e1, True, nxt)
                 for span in [main] + more:
                     remove(span)
             continue
@@ -1658,7 +1685,7 @@ def plan_entries(table, models, cs=None) -> list:
             plain = p.text[inner[0] : inner[1]]
             true = d.wording.get("true") or plain
             simple = not choice and not false and true in (lit, plain)
-            cond, more, _ = _placement(p, s0, e0, e1, True)
+            cond, more, _ = _placement(p, s0, e0, e1, True, nxt)
             if simple and (whole or (not brackets and not more)):
                 for span in brackets + extras:
                     remove(span)
@@ -1700,7 +1727,7 @@ def plan_entries(table, models, cs=None) -> list:
                 else [("true", true), ("false", false)]
             )
             (a, b), more, side = _placement(
-                p, s0, e0, e1, any(not text for _, text in branches)
+                p, s0, e0, e1, any(not text for _, text in branches), nxt
             )
 
             def pad(text: str) -> str:
@@ -1748,7 +1775,7 @@ def plan_entries(table, models, cs=None) -> list:
         for pid, span in _occurrence_spans(row, paras, lit):
             q = paras[pid]
             if pid != first_pid or span != [s0, e0]:
-                _, more = scaffolding(q, span)
+                _, more = scaffolding(q, span, owned)
                 for x in more:
                     remove(x, q=q)
             entries.append(
@@ -1770,14 +1797,17 @@ def _bracket_signals(row) -> bool:
     return any((e.signal or "").startswith("bracket:") for e in row.evidence)
 
 
-def scaffolding(p, span: list[int]) -> tuple[list[list[int]], list[list[int]]]:
+def scaffolding(
+    p, span: list[int], owned: dict | None = None
+) -> tuple[list[list[int]], list[list[int]]]:
     """The form's scaffolding for a row at ``span`` of paragraph ``p``:
     ``(brackets, extras)``. ``brackets`` are the one-character spans of the
     square brackets of every bracket signal (citations and editorial brackets
-    excluded) inside ``span``; ``extras`` are scaffolding outside it that
-    belongs to a signal at exactly ``span``: a footnote marker right after the
-    closing bracket, and "(delete as appropriate)" with the space before it.
-    """
+    excluded) inside ``span``. ``extras`` is scaffolding after the row that
+    belongs to it: the extent of a drafting instruction attached to it (see
+    :func:`instructions`) unless another row owns that instruction
+    (``owned``: paragraph id -> owned extents), else a bare footnote marker
+    right after the closing bracket."""
     brackets: list[list[int]] = []
     extras: list[list[int]] = []
     for sig in p.signals:
@@ -1788,42 +1818,88 @@ def scaffolding(p, span: list[int]) -> tuple[list[list[int]], list[list[int]]]:
             continue
         if p.text[a] == "[" and p.text[b - 1] == "]":
             brackets += [[a, a + 1], [b - 1, b]]
-        if [a, b] != list(span):
-            continue
-        marker = (sig.detail or {}).get("footnote_marker")
-        if marker and p.text[b : b + len(marker)] == marker:
-            extras.append([b, b + len(marker)])
-        after = b + (len(marker) if extras and extras[-1][0] == b else 0)
-        dela = (sig.detail or {}).get("delete_as_appropriate")
-        if dela:
-            s, e = int(dela[0]), int(dela[1])
-            if (
-                s > 0
-                and e < len(p.text)
-                and p.text[s - 1] in "(["
-                and p.text[e] in ")]"
-            ):
-                s, e = s - 1, e + 1
-            while s > after and p.text[s - 1].isspace():
-                s -= 1
-            extras.append([s, e])
-        else:
-            m = _INSTRUCTION.match(p.text, after)
-            if m:
-                extras.append([m.start(), m.end()])
+    e0 = span[1]
+    attached = None
+    for ins in instructions(p.text):
+        gap = p.text[e0 : ins["start"]]
+        if ins["start"] >= e0 and not gap.strip(" *"):
+            attached = ins
+            break
+    taken = set((owned or {}).get(p.id, ()))
+    if attached is not None:
+        if (attached["start"], attached["end"]) not in taken:
+            extras.append(list(attached["remove"]))
+    elif e0 < len(p.text) and p.text[e0] == "*" and span[1] - span[0] >= 2:
+        if p.text[e0 - 1] == "]":
+            extras.append([e0, e0 + 1])  # a footnote marker with no instruction
     return sorted(brackets), sorted(extras)
 
 
-#: a drafting instruction right after a bracket: "(delete as appropriate)",
-#: "[delete as applicable]", "*delete whichever is not applicable", with the
-#: space before it
-_INSTRUCTION = re.compile(
-    r"\s*(?:\(\s*(?P<p>{v})\s*\)|\[\s*(?P<s>{v})\s*\]|\*\s*(?P<a>{v}))".format(
-        v=r"delete\s+(?:as\s+(?:appropriate|applicable)|whichever\s+is\s+"
-        r"(?:not\s+)?(?:applicable|appropriate)|if\s+not\s+(?:applicable|appropriate))"
-    ),
+#: the words of a drafting instruction
+_INSTRUCTION_CORE = re.compile(
+    r"delete\s+(?:as\s+(?:appropriate|applicable)|whichever\s+is\s+"
+    r"(?:not\s+)?(?:applicable|appropriate)|if\s+not\s+(?:applicable|appropriate))",
     re.IGNORECASE,
 )
+_CLOSE = {"(": ")", "[": "]"}
+
+
+def instructions(text: str) -> list[dict]:
+    """Every drafting instruction in ``text`` with its extent, the one rule
+    every removal uses. The extent is the instruction's words, together with:
+    its own enclosing brackets (round or square, only as a matching pair);
+    sentence punctuation inside those brackets; a ``*`` inside, and the
+    matching ``*`` right after a blank's closing bracket that ties it to
+    that blank; nothing else. ``remove`` is the extent plus one adjoining
+    space (the instruction owns the space between it and the text before
+    it). -> ``{"core", "start", "end", "remove"}``."""
+    out = []
+    for m in _INSTRUCTION_CORE.finditer(text):
+        s, e = m.start(), m.end()
+        k = s
+        while k > 0 and text[k - 1] in " *":
+            k -= 1
+        star_in = "*" in text[k:s]
+        start = s
+        j = e
+        while j < len(text) and text[j] in " .;":
+            j += 1
+        if k > 0 and text[k - 1] in _CLOSE and j < len(text):
+            if text[j] == _CLOSE[text[k - 1]]:
+                start, e = k - 1, j + 1
+        elif star_in:
+            start = s - len(text[k:s].lstrip(" "))  # the bare "*delete ..."
+        if star_in or (start < s and "*" in text[start:s]):
+            b = start
+            while b > 0 and text[b - 1] == " ":
+                b -= 1
+            if b > 0 and text[b - 1] == "*" and b > 1 and text[b - 2] == "]":
+                start = b - 1
+        a, z, _ = _with_space(text, start, e)
+        out.append({"core": [s, m.end()], "start": start, "end": e, "remove": [a, z]})
+    return out
+
+
+def owned_instructions(table, paras) -> tuple[dict, dict]:
+    """Instructions that a row of their own covers (a bracket signal such as
+    ``[delete as appropriate]``, or a row the author added): -> (paragraph
+    id -> set of extents, row id -> instruction). That row's decision alone
+    governs the instruction; the blank before it never touches it."""
+    by_para: dict = {}
+    by_row: dict = {}
+    for row in table.rows:
+        if not row.evidence or row.where.span is None:
+            continue
+        p = paras.get(row.evidence[0].paragraph_id)
+        if p is None:
+            continue
+        a, b = row.where.span
+        for ins in instructions(p.text):
+            c0, c1 = ins["core"]
+            if a < c1 and c0 < b:
+                by_para.setdefault(p.id, set()).add((ins["start"], ins["end"]))
+                by_row[row.id] = ins
+    return by_para, by_row
 
 
 def _crosses(p, a: int, b: int) -> bool:
@@ -1835,14 +1911,14 @@ def _crosses(p, a: int, b: int) -> bool:
     return False
 
 
-def _placement(p, s0: int, e0: int, e1: int, space: bool):
+def _placement(p, s0: int, e0: int, e1: int, space: bool, nxt=None):
     """Where a removal or a whole-literal replacement goes, -> (span, extra
     removals, side). ``e1`` > ``e0`` when a footnote marker follows the row;
     with ``space`` one adjoining space goes too (``side`` says which, so an
     inserted branch can carry it back). A span that would cross a range
     boundary stays at ``[s0, e0]`` and the marker and space are removed as
     separate entries."""
-    a, b, side = _with_space(p.text, s0, e1) if space else (s0, e1, None)
+    a, b, side = _with_space(p.text, s0, e1, nxt) if space else (s0, e1, None)
     if not _crosses(p, a, b):
         return [a, b], [], side
     more = [[e0, e1]] if e1 > e0 else []
@@ -1853,13 +1929,23 @@ def _placement(p, s0: int, e0: int, e1: int, space: bool):
     return [s0, e0], sorted(more), side
 
 
-def _with_space(text: str, s: int, e: int) -> tuple[int, int, str | None]:
+def _with_space(
+    text: str, s: int, e: int, nxt: int | None = None
+) -> tuple[int, int, str | None]:
     """``[s, e)`` with one adjoining space, so removing it (or rendering an
     empty branch there) leaves no doubled space and no space before
-    punctuation. -> (start, end, "before" | "after" | None)."""
-    if s > 0 and text[s - 1] == " " and (e == len(text) or text[e] in " .,;:)!?"):
+    punctuation. ``nxt`` is where the text after the span resumes when the
+    neighbouring row right after it is removed too (default ``e``).
+    -> (start, end, "before" | "after" | None)."""
+    n = e if nxt is None else nxt
+    if s > 0 and text[s - 1] == " " and (n == len(text) or text[n] in " .,;:)!?"):
         return s - 1, e, "before"
-    if e < len(text) and text[e] == " " and (s == 0 or text[s - 1] in " (\t"):
+    if (
+        n == e
+        and e < len(text)
+        and text[e] == " "
+        and (s == 0 or text[s - 1] in " (\t")
+    ):
         return s, e + 1, "after"
     return s, e, None
 
@@ -1898,15 +1984,18 @@ def _scaffolding_gaps(table, entries, paras) -> list[dict]:
     document). A rejected bracket row is, by the author's decision, part of
     the text: it is left exactly as it is."""
     gaps = []
+    owned, owner_rows = owned_instructions(table, paras)
     for row in table.rows:
         if effective_class(row) not in ("variable", "option", "artefact"):
             continue  # rejected (and one_off) rows are text the author keeps
+        if row.id in owner_rows:
+            continue  # an instruction's own row: removed by its extent
         if not _bracket_signals(row):
             continue
         p = paras.get(row.evidence[0].paragraph_id) if row.evidence else None
         if p is None or row.where.span is None:
             continue
-        brackets, extras = scaffolding(p, row.where.span)
+        brackets, extras = scaffolding(p, row.where.span, owned)
         cover = []
         for e in entries:
             if e.paragraph_id != p.id:
