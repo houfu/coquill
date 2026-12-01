@@ -371,3 +371,38 @@ def test_n2_rendered_reproduction(tmp_path):
     )
     out = _render(tmp_path, body, {"show": False})
     assert "OUT014" in codes(check_output(out))
+
+
+def _with_notes(tmp_path, refs: list[str], notes: list[str]):
+    body = "<w:p>%s</w:p>" % "".join(
+        '<w:r><w:footnoteReference w:id="%s"/></w:r>' % r for r in refs
+    )
+    fn = (
+        '<?xml version="1.0"?><w:footnotes xmlns:w="%s">'
+        '<w:footnote w:type="separator" w:id="-1"><w:p/></w:footnote>%s</w:footnotes>'
+        % (
+            W,
+            "".join(
+                '<w:footnote w:id="%s">%s</w:footnote>' % (n, para("x")) for n in notes
+            ),
+        )
+    )
+    return check_output(
+        make_docx(tmp_path / "n.docx", body, {"word/footnotes.xml": fn})
+    )
+
+
+@pytest.mark.req("ENG-17")
+def test_note_reference_whose_note_is_gone_is_out006(tmp_path):
+    findings = _with_notes(tmp_path, ["1", "2"], ["1"])
+    assert codes(findings) == ["OUT006"]
+    assert (
+        findings[0].data["kind"] == "footnote reference"
+        and findings[0].data["id"] == "2"
+    )
+    assert "footnote 2, which is gone" in findings[0].message
+
+
+@pytest.mark.req("ENG-17")
+def test_note_references_with_their_notes_are_clean(tmp_path):
+    assert _with_notes(tmp_path, ["1", "2"], ["1", "2"]) == []

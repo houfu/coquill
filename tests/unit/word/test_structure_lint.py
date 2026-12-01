@@ -647,3 +647,103 @@ def test_lint_reports_custom_and_app_metadata_as_doc021():
     assert items["custom:ClientMatter"] == "HEL-0042"
     assert items["custom:DocID"] == "ACTIVE/123456.1"
     assert items["app:Company"] == "Helios Grid Pte Ltd"
+
+
+# --- third round: DOC008 over several row blocks; DOC025 per note ---------------------
+
+
+def _rows_table(*texts):
+    return "<w:tbl>%s</w:tbl>" % "".join(
+        "<w:tr><w:tc>%s</w:tc></w:tr>" % p(t) for t in texts
+    )
+
+
+OPT_HEADER = ("{%tr if show %}", "Header", "{%tr endif %}")
+LOOP_XS = ("{%tr for i in xs %}", "{{ i.n }}", "{%tr endfor %}")
+LOOP_YS = ("{%tr for j in ys %}", "{{ j.n }}", "{%tr endfor %}")
+
+
+@pytest.mark.req("ENG-17")
+@pytest.mark.parametrize(
+    "rows, mins",
+    [
+        (OPT_HEADER + LOOP_XS, {"xs": 1}),  # optional header + required loop
+        (LOOP_XS + LOOP_YS, {"xs": 1, "ys": 0}),  # one of two loops required
+        (LOOP_XS, {"xs": 1}),  # a single required loop
+    ],
+    ids=["optional header + required loop", "one loop required", "required loop"],
+)
+def test_doc008_accepts_tables_that_always_keep_a_row(rows, mins):
+    src = body_source(_rows_table(*rows))
+    assert lint_structure_m(src, mins) == []
+
+
+@pytest.mark.req("ENG-17")
+@pytest.mark.parametrize(
+    "rows, mins",
+    [
+        (LOOP_XS + LOOP_YS, {"xs": 0, "ys": 0}),  # two optional loops
+        (OPT_HEADER, {}),  # an if row block alone
+        (OPT_HEADER + LOOP_XS, {"xs": 0}),  # optional loop plus an if
+    ],
+    ids=["two optional loops", "if alone", "optional loop + if"],
+)
+def test_doc008_refuses_tables_that_can_lose_every_row(rows, mins):
+    findings = lint_structure_m(body_source(_rows_table(*rows)), mins)
+    assert codes(findings) == ["DOC008"]
+
+
+def lint_structure_m(src, mins):
+    from coquill_engine.word.structure import lint_structure as lint
+
+    return [f for f in lint(src, [], min_items=mins) if f.code != "DOC021"]
+
+
+@pytest.mark.req("ENG-17")
+def test_doc008_data_lets_the_compiler_decide_without_min_items():
+    (f,) = lint_structure(body_source(_rows_table(*(OPT_HEADER + LOOP_XS))), [])
+    assert f.data["blocks"] == [
+        {"block_kind": "if", "block": "tr"},
+        {"block_kind": "for", "block": "tr", "list": "xs"},
+    ]
+
+
+def _notes_source(tmp_path, notes: list[str]) -> TemplateSource:
+    body = "".join(
+        '<w:footnote w:id="%d">%s</w:footnote>' % (i + 1, "".join(p(t) for t in n))
+        for i, n in enumerate(notes)
+    )
+    xml = (
+        '<?xml version="1.0"?><w:footnotes %s><w:footnote w:type="separator" '
+        'w:id="-1"><w:p/></w:footnote>%s</w:footnotes>' % (NS, body)
+    ).encode()
+    path = tmp_path / "fn.docx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/footnotes.xml", xml)
+    part = PartSource(
+        "word/footnotes.xml",
+        Story.FOOTNOTES,
+        "",
+        paragraphs=paragraph_facts(xml, "word/footnotes.xml"),
+    )
+    return TemplateSource(path=str(path), sha256="0" * 64, parts=[part])
+
+
+@pytest.mark.req("ENG-17")
+def test_doc025_block_opened_in_one_footnote_closed_in_the_next(tmp_path):
+    src = _notes_source(tmp_path, [["one {% if show %}"], ["{% endif %} two"]])
+    (f,) = lint_structure(src, [])
+    assert f.code == "DOC025"
+    assert f.data["open_scope"].startswith("note 0") and f.data[
+        "close_scope"
+    ].startswith("note 1")
+
+
+@pytest.mark.req("ENG-17")
+def test_doc025_accepts_blocks_wholly_inside_their_footnotes(tmp_path):
+    one = _notes_source(tmp_path, [["one {% if show %}", "more", "{% endif %} two"]])
+    assert lint_structure(one, []) == []
+    two = _notes_source(
+        tmp_path, [["a {% if x %}b{% endif %}"], ["{% if y %}", "c", "{% endif %}"]]
+    )
+    assert lint_structure(two, []) == []

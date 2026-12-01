@@ -519,6 +519,38 @@ def check_output(
                     )
                 )
 
+        # A note reference whose note is gone (OUT006, kind "footnote
+        # reference" / "endnote reference")
+        for kind in ("footnote", "endnote"):
+            part = "word/%ss.xml" % kind
+            have = (
+                {n.get(wq("id")) for n in roots[part] if n.tag == wq(kind)}
+                if part in roots
+                else set()
+            )
+            refs = []
+            for name, root in roots.items():
+                if name not in ("word/footnotes.xml", "word/endnotes.xml"):
+                    refs += [
+                        (name, el.get(wq("id")))
+                        for el in root.iter(wq(kind + "Reference"))
+                    ]
+            for name, rid in refs:
+                if rid not in have:
+                    f = _make(
+                        "OUT006",
+                        location=_loc(name),
+                        subject=kind + " reference",
+                        kind=kind + " reference",
+                        id=rid,
+                    )
+                    f.message = "A %s reference points to %s %s, which is gone." % (
+                        kind,
+                        kind,
+                        rid,
+                    )
+                    findings.append(f)
+
         # OUT007 sections
         doc = roots.get("word/document.xml")
         if doc is not None:
@@ -930,10 +962,29 @@ def _lookalikes(text: str) -> list[tuple[str, str]]:
     return found
 
 
-def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding]:
+def lint_structure(
+    source: TemplateSource,
+    tree: list[TreeNode],
+    *,
+    min_items: dict[str, int] | None = None,
+) -> list[Finding]:
     """DOC001-DOC020 from ParagraphFacts + the compiled tree (which paragraphs
-    lie inside which condition/loop, by paragraph index)."""
+    lie inside which condition/loop, by paragraph index).
+
+    ``min_items`` (list field -> its minimum, a required list's default being
+    1) lets DOC007/DOC008 skip a loop that cannot be empty. Without it every
+    loop is taken as possibly empty, and the findings carry what the caller
+    needs to drop them: ``block_kind`` and ``list`` for one block, and for a
+    table covered by several row blocks ``blocks`` (one ``{block_kind,
+    list}`` each). The finding stands only if *every* block can be empty: an
+    ``if`` can; a ``for`` over a list whose minimum is 0 can."""
     findings: list[Finding] = []
+
+    def can_be_empty(d: dict) -> bool:
+        if d.get("block_kind") != "for" or min_items is None:
+            return True
+        return int(min_items.get(str(d.get("list")), 0)) < 1
+
     del tree  # ranges come from raw_text (module docstring)
 
     if source.comments:
@@ -1078,7 +1129,11 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                 inside = sum(
                     1 for i in r.paragraphs() if by_index[i].cell == first.cell
                 )
-                if first.cell_paragraphs and inside >= first.cell_paragraphs:
+                if (
+                    first.cell_paragraphs
+                    and inside >= first.cell_paragraphs
+                    and can_be_empty(r.data())
+                ):
                     f7 = _make("DOC007", location=loc(first), **r.data())
                     if r.kind == "for":
                         f7.message = (
@@ -1091,7 +1146,7 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                 a, b = _table_of(first.cell), _table_of(last.cell)
                 if a and b and a[0] == b[0]:
                     rows = first.row_count
-                    if a[1] == 0 and b[1] == rows - 1:
+                    if a[1] == 0 and b[1] == rows - 1 and can_be_empty(r.data()):
                         f8 = _make(
                             "DOC008", location=loc(first), scope="table", **r.data()
                         )
@@ -1110,7 +1165,11 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                         for x in facts
                         if x.cell and _row_of_cell(x.cell)[0] == a[0]
                     }
-                    if a[1] == min(cells) and b[1] == max(cells):
+                    if (
+                        a[1] == min(cells)
+                        and b[1] == max(cells)
+                        and can_be_empty(r.data())
+                    ):
                         f8 = _make(
                             "DOC008", location=loc(first), scope="row", **r.data()
                         )
@@ -1148,19 +1207,19 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                                 )
                             )
         findings.extend(_doc022(facts, loc, _package_paragraphs(source, part.part)))
+        note_of: dict[int, int] = {}
+        if part.story in (Story.FOOTNOTES, Story.ENDNOTES):
+            for n, group in enumerate(_note_groups(source, part, facts)):
+                for i in group:
+                    note_of[i] = n
         for r in regions:
             fa, fb = by_index.get(r.start), by_index.get(r.end)
             if fa is not None and fb is not None:
-                d25 = _doc025(r, fa, fb, loc)
+                d25 = _doc025(r, fa, fb, loc, note_of)
                 if d25 is not None:
                     findings.append(d25)
-        single = {
-            f.location.paragraph
-            for f in findings
-            if f.code == "DOC008" and f.location and f.location.part == part.part
-        }
         for f8 in _doc008_together(regions, by_index, loc):
-            if not single:
+            if all(can_be_empty(b) for b in f8.data["blocks"]):
                 findings.append(f8)
         findings.extend(_doc023(source, part, facts, regions, loc))
         findings.extend(_doc024(facts, regions, loc))
@@ -1340,6 +1399,9 @@ def _package_paragraphs(source, part: str):
 
 
 def _scope_word(key: str) -> str:
+    m = re.match(r"^note(\w+)/(.*)$", key)
+    if m:
+        return "note %s (%s)" % (m.group(1), _scope_word(m.group(2)))
     if "/" not in key:
         return "the %s level" % ("body" if key == "document" else key)
     last = key.rsplit("/", 1)[1]
@@ -1349,11 +1411,15 @@ def _scope_word(key: str) -> str:
     return "%s %s" % (kind, key.split("/", 1)[1])
 
 
-def _doc025(r, first, last, loc) -> Finding | None:
-    """Opening and closing tags of a block at different levels."""
+def _doc025(r, first, last, loc, note_of=None) -> Finding | None:
+    """Opening and closing tags of a block at different levels. Each footnote
+    and endnote is a container of its own (``note_of``: paragraph -> note)."""
     if r.start == r.end:
         return None
     a, b = _container(first.path), _container(last.path)
+    if note_of:
+        a = "note%s/%s" % (note_of.get(first.index, "?"), a)
+        b = "note%s/%s" % (note_of.get(last.index, "?"), b)
     if r.block == "tr":
         a = re.sub(r"/tr\d+/tc\d+$", "", a)
         b = re.sub(r"/tr\d+/tc\d+$", "", b)
@@ -1393,6 +1459,8 @@ def _doc008_together(regions, by_index, loc) -> list[Finding]:
         if len(items) < 2:
             continue
         rows = items[0][3].row_count
+        if any(s == 0 and e == rows - 1 for _r, s, e, _f in items):
+            continue  # one block covers every row: reported on its own
         covered = set()
         for r, s, e, _f in items:
             covered.update(range(s, e + 1))
