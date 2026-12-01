@@ -257,16 +257,37 @@ def test_field_behind_unanswered_optional_gate_is_asked_not_left_hidden():
 
 
 @pytest.mark.req("GEN-4", "ENG-19")
-def test_field_behind_unanswered_optional_choice_gate_is_asked():
+@pytest.mark.parametrize(
+    "gate, needed",
+    [("seat != 'icc'", False), ("seat == 'icc'", False), ("not seat == 'icc'", True)],
+    ids=["ne", "eq", "not-eq"],
+)
+def test_field_behind_unanswered_optional_choice_gate_is_asked(gate, needed):
+    """Every comparison with a skipped value is false. So when the optional
+    choice is auto-skipped, ``!=`` and ``==`` gates close (the document
+    provably does not print the field) and ``not ==`` opens it (asked).
+    Either way the interview and ``completeness`` agree: never hidden."""
+    from coquill_engine.render.checks import completeness
+    from coquill_engine.render.context import resolve
+
     job, c, st = _gate_case(
-        ["Name {{ name }}", "{%p if seat != 'icc' %}", "{{ nv }}", "{%p endif %}"],
+        ["Name {{ name }}", "{%p if " + gate + " %}", "{{ nv }}", "{%p endif %}"],
         "coquill: 3\nfields:\n  seat:\n    required: false\n    choices:\n"
         "      icc: {label: ICC}\n      siac: {label: SIAC}\n",
         "!turn 1\nname: X\n!end\n",
         "optc",
     )
-    assert st.status is JobStatus.COLLECTING
-    assert [a.field for a in st.asks] == ["nv"]
+    assert job.scalars["seat"].state.value == "skipped"
+    assert [h.name for h in st.hidden] == []
+    gaps = [g.field for g in completeness(job, c)]
+    reach = resolve(job, c, mode="gate").reach["nv"]
+    if needed:
+        assert reach == "true" and gaps == ["nv"]
+        assert st.status is JobStatus.COLLECTING
+        assert [a.field for a in st.asks] == ["nv"]
+    else:
+        assert reach == "false" and gaps == []
+        assert st.status is JobStatus.REVIEW
 
 
 @pytest.mark.req("GEN-4", "ENG-19")
