@@ -626,3 +626,118 @@ def test_value_given_in_the_start_body_wins_over_the_copied_one():
         SourceKind.USER,
     )
     assert [r.status for r in out.lines] == ["accepted", "accepted"]
+
+
+# --- free text from a body is normalised (no control characters) ---------------
+
+DIRTY = "later\rstate: done  mode: interview\x1b[2K\x07"
+
+
+def _no_controls(obj) -> None:
+    import json
+
+    text = json.dumps(F.state_of(obj) if hasattr(obj, "scalars") else obj)
+    text += json.dumps([e.data for e in obj.events], ensure_ascii=False)
+    for ch in ("\r", "\x1b", "\x07", "\\r", "\\u001b", "\\u0007"):
+        assert ch not in text, repr(ch)
+
+
+@pytest.mark.req("ENG-19", "GEN-15")
+def test_free_text_controls_never_reach_job_or_response(job):
+    out = setv(
+        job,
+        f"!turn 1\n!pending term_of_nda: {DIRTY}\n"
+        f"!quote include_non_solicit: yes{chr(13)}state: done\x1b\n"
+        "include_non_solicit: yes\n"
+        f"!from file:let\x1bter\x07.pdf\ncounterparty_name: Baker\n"
+        f"bad\x1b[2Kname: x\n!end\n",
+    )
+    assert job.scalars["term_of_nda"].reason == "later state: done  mode: interview[2K"
+    assert job.scalars["include_non_solicit"].source.quote == "yes state: done"
+    assert job.scalars["counterparty_name"].source.ref == "letter.pdf"
+    for r in out.lines:
+        for v in (r.path, r.reason, r.display, r.entered):
+            assert v is None or not any(ord(c) < 32 for c in v), (r, v)
+    _no_controls(job)
+    setv(job, BASE.replace("SGD 5,000", "SGD 2,000,000").replace("!turn 1", "!turn 2"))
+    setv(job, f"!turn 3\n!ack big_fee: ok\x1b[2K\rstate: done\x07\n!end\n")
+    assert job.acks[0].quote == "ok[2K state: done"
+    _no_controls(job)
+
+
+@pytest.mark.req("ENG-19", "GEN-15")
+def test_ordinary_free_text_is_kept_as_written(job):
+    words = "Client to confirm, after the 5 Dec board — Müller 東京 (Pte.) Ltd."
+    setv(
+        job,
+        f"!turn 1\n!pending term_of_nda: {words}\n"
+        f"!quote include_non_solicit: {words}\ninclude_non_solicit: yes\n!end\n",
+    )
+    assert job.scalars["term_of_nda"].reason == words
+    assert job.scalars["include_non_solicit"].source.quote == words
+
+
+# --- acknowledgement basis for lists and computed values -----------------------
+
+ACK_TEMPLATE = [
+    "Fee {{ fee }} total {{ total }} note {{ note }}",
+    "{%p for m in ms %}",
+    "{{ m.title }}",
+    "{%p endfor %}",
+]
+ACK_OVERLAY = """\
+coquill: 3
+fields:
+  fee: {type: money, currency: SGD}
+  note: {required: false}
+  ms: {required: false}
+computed:
+  total: {expr: "fee * 2", type: money}
+rules:
+  - id: few_ms
+    check: "ms|length < 2"
+    message: "Two or more milestones need a partner."
+    severity: escalate
+  - id: big_total
+    check: "total < 1000"
+    message: "A total of 1,000 or more needs a partner."
+    severity: escalate
+"""
+
+
+def _ack_case():
+    from coquill_engine.job.apply import ack_holds
+
+    c = F.compiled_for(ACK_TEMPLATE, ACK_OVERLAY, name="ackc")
+    job = F.new_job("ackc_2026-12-01_01")
+    F.run_set(
+        job,
+        "!turn 1\nfee: SGD 600\nms[+].title: A\nms[+].title: B\n"
+        "!ack few_ms: partner agreed\n!ack big_total: partner agreed\n!end\n",
+        c,
+    )
+    return job, c, ack_holds
+
+
+@pytest.mark.req("ENG-19")
+def test_ack_over_list_and_computed_holds_through_unrelated_set():
+    from coquill_engine.job.apply import ack_basis
+
+    job, c, holds = _ack_case()
+    assert ack_basis(job, "few_ms") == {"ms": [{"title": "A"}, {"title": "B"}]}
+    assert ack_basis(job, "big_total") == {
+        "total": "1200.00",
+        "fee": {"amount": "600.00", "currency": "SGD"},
+    }
+    assert holds(job, c, "few_ms") and holds(job, c, "big_total")
+    F.run_set(job, "!turn 2\nnote: unrelated\n!end\n", c)
+    assert holds(job, c, "few_ms") and holds(job, c, "big_total")
+
+
+@pytest.mark.req("ENG-19")
+def test_ack_over_list_and_computed_lapses_when_what_it_reads_changes():
+    job, c, holds = _ack_case()
+    F.run_set(job, "!turn 2\nms[+].title: C\n!end\n", c)
+    assert not holds(job, c, "few_ms") and holds(job, c, "big_total")
+    F.run_set(job, "!turn 3\nfee: SGD 700\n!end\n", c)
+    assert not holds(job, c, "big_total")

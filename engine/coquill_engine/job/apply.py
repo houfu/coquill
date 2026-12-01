@@ -154,6 +154,32 @@ def _needs_quote(
     return spec.type is FieldType.CHOICE or is_gate(compiled, name, attr)
 
 
+def clean_text(text: str | None) -> str | None:
+    """Free text from a body (pending reasons, quotes, acknowledgement words,
+    source names, rejected-line echoes) normalised as a single-line text
+    value: no CR, ESC, BEL or other control survives into the job file, the
+    response or the record."""
+    if text is None:
+        return None
+    from coquill_engine.errors import EncodingRefused
+    from coquill_engine.values.normalise import normalise
+
+    try:
+        return normalise(text, FieldType.TEXT).text
+    except EncodingRefused:
+        return " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+
+
+def clean_entered(text: str) -> str:
+    """``entered`` as received, minus control characters: line feeds and tabs
+    are kept (block values), every other control becomes a space."""
+    return "".join(ch if ch in "\n\t" or ch.isprintable() else " " for ch in text)
+
+
+def _src(line: SetLine) -> ValueSource:
+    return ValueSource(line.source.kind, clean_text(line.source.ref) or None)
+
+
 def _suggest(word: str, candidates: list[str]) -> list[str]:
     return difflib.get_close_matches(word, candidates, n=3, cutoff=0.6)
 
@@ -381,13 +407,15 @@ class _Applier:
         self.out.lines.append(LineResult(line.lineno, path, status, **kw))
 
     def reject(self, line: SetLine, path: str, reason: str, sugg: list[str]) -> None:
+        path = clean_text(path) or ""
+        reason = clean_text(reason) or ""
         self.result(line, path, "rejected", reason=reason, suggestions=sugg)
         self.event(
             "line_rejected",
             line=line.lineno,
             path=path,
             reason=reason,
-            raw=line.raw[:500],
+            raw=clean_text(line.raw[:500]),
         )
 
     # -- targets
@@ -614,13 +642,13 @@ class _Applier:
             )
         if rule.severity is not Severity.ESCALATE:
             raise _Rejected("only escalation rules take !ack; fix the values instead")
-        words = (line.value or "").strip()
+        words = clean_text(line.value) or ""
         if not words:
             raise _Rejected(
                 "an acknowledgement needs the user's words: "
                 f"!ack {rule_id}: <what the user said>"
             )
-        against = self.rule_values(rule)
+        against = rule_basis(self.job, self.compiled, rule)
         self.job.acks = [a for a in self.job.acks if a.rule_id != rule_id]
         self.job.acks.append(RuleAck(rule_id, self.now, self.turn, words))
         self.event(
@@ -628,20 +656,6 @@ class _Applier:
         )
         self.changed(f"{rule_id} acknowledged")
         self.result(line, f"!ack {rule_id}", "accepted", display="acknowledged")
-
-    def rule_values(self, rule: Any) -> dict[str, Any]:
-        """The stored values a rule reads, at the moment of acknowledgement."""
-        names = list(rule.fields) or [
-            n.split(".", 1)[0].split("[", 1)[0]
-            for ref in (rule.check, rule.when)
-            if ref is not None
-            for n in ref.names
-        ]
-        out: dict[str, Any] = {}
-        for name in dict.fromkeys(names):
-            e = self.job.scalars.get(name)
-            out[name] = None if e is None else e.value
-        return out
 
     def quote_for(self, line: SetLine, t: _Target) -> str | None:
         return self.quotes.get(line.lineno)
@@ -673,7 +687,7 @@ class _Applier:
             if nxt is None:
                 later.append(q)
             else:
-                self.quotes[nxt.lineno] = q.value or ""
+                self.quotes[nxt.lineno] = clean_text(q.value) or ""
         for q in later:
             key = q.path.text()  # type: ignore[union-attr]
             prev = next(
@@ -689,14 +703,14 @@ class _Applier:
             if prev is None:
                 self.orphan_quotes.append(q)
             else:
-                self.quotes[prev.lineno] = q.value or ""
+                self.quotes[prev.lineno] = clean_text(q.value) or ""
 
     def do_assign(self, line: SetLine) -> None:
         from coquill_engine.values.parse import parse_value, resolve_default
 
         t = self.target(line)
         spec = t.spec
-        src = ValueSource(line.source.kind, line.source.ref, None)
+        src = _src(line)
         quote = self.quote_for(line, t)
         src.quote = quote
         needs_quote = _needs_quote(self.compiled, spec, t.name, t.attr)
@@ -736,12 +750,17 @@ class _Applier:
             state, reason = ValueState.NEEDS_CONFIRM, result.reason
         else:
             state, reason = ValueState.SET, None
-        entry = ValueEntry(result.value, text, src, state, reason)
+        entry = ValueEntry(result.value, clean_entered(text), src, state, reason)
         path = self.path_text(t)
         self.write(t, entry, None, line, f"{path} = {result.display}")
         status = "confirm" if state is ValueState.NEEDS_CONFIRM else "accepted"
         self.result(
-            line, path, status, display=result.display, entered=text, reason=reason
+            line,
+            path,
+            status,
+            display=result.display,
+            entered=clean_entered(text),
+            reason=reason,
         )
 
     def require_or_create(self, t: _Target, line: SetLine) -> None:
@@ -761,9 +780,9 @@ class _Applier:
         entry = ValueEntry(
             None,
             None,
-            ValueSource(line.source.kind, line.source.ref),
+            _src(line),
             ValueState.PENDING,
-            line.value,
+            clean_text(line.value) or None,
         )
         path = self.path_text(t)
         self.write(t, entry, "pending", line, f"{path} pending")
@@ -781,7 +800,7 @@ class _Applier:
         entry = ValueEntry(
             None,
             None,
-            ValueSource(line.source.kind, line.source.ref),
+            _src(line),
             ValueState.SKIPPED,
             "not given",
         )
@@ -859,10 +878,13 @@ class _Applier:
                 and line.kind in _CREATING
             ):
                 self.append_line[line.path.field] = line.lineno
+            if line.kind == "ack":
+                continue
             try:
                 self.apply_line(line, final=False)
             except _Defer:
                 deferred.append(line)
+        deferred += [ln for ln in body.lines if ln.kind == "ack"]
         for line in deferred:
             try:
                 self.apply_line(line, final=True)
@@ -1061,6 +1083,98 @@ def undone_events(job: JobFile) -> Any:
         return any(a <= ev.seq <= b for a, b in ranges)
 
     return excluded
+
+
+def _basis_of(spec: FieldSpec, entry: ValueEntry | None, today: Any) -> Any:
+    from coquill_engine.values.parse import resolve_default
+
+    if entry is None:
+        try:
+            return resolve_default(spec, today=today)
+        except ValueError:
+            return None
+    if entry.state is ValueState.SKIPPED:
+        return {"skipped": True}
+    if entry.state is ValueState.SET:
+        return entry.value
+    return {"state": entry.state.value}
+
+
+def rule_basis(job: JobFile, compiled: CompiledTemplate, rule: Any) -> dict[str, Any]:
+    """What an acknowledgement of ``rule`` is given against, as plain JSON:
+    every name the rule reads (``check``, ``when``, ``fields``), with each
+    computed name also expanded to the names its expression reads.
+
+    * scalar field: its stored canonical value (default resolved when there
+      is no entry; ``{"skipped": true}``; ``{"state": "pending"}`` etc.);
+    * list field: a list, one dict per item in order, attr -> the same shape
+      (item fields are recorded inside their list, by value, never by uid);
+    * computed value: its value in the gate context, canonical
+      (``render.context.unwrap`` then ``to_jsonable``), or None when it
+      cannot be worked out yet.
+
+    The render package calls this again at check time and compares it with
+    :func:`ack_basis` (:func:`ack_holds` does exactly that)."""
+    from coquill_engine.render.context import resolve, today_for, unwrap
+    from coquill_engine.schema._base import to_jsonable
+
+    today = today_for(compiled)
+
+    def roots(ref: Any) -> list[str]:
+        if ref is None:
+            return []
+        return [n.split(".", 1)[0].split("[", 1)[0] for n in ref.names]
+
+    names = list(
+        dict.fromkeys(roots(rule.check) + roots(rule.when) + list(rule.fields))
+    )
+    seen: list[str] = []
+    while names:
+        n = names.pop(0)
+        if n in seen:
+            continue
+        seen.append(n)
+        comp = compiled.computed.get(n)
+        if comp is not None:
+            names += roots(comp.expr)
+    res = None
+    out: dict[str, Any] = {}
+    for n in seen:
+        spec = compiled.fields.get(n)
+        if spec is not None and spec.type is FieldType.LIST:
+            rows = job.lists.get(n)
+            if rows is None:
+                out[n] = _basis_of(spec, job.scalars.get(n), today)
+            else:
+                out[n] = [
+                    {
+                        a: _basis_of(ispec, it.fields.get(a), today)
+                        for a, ispec in spec.item_fields.items()
+                    }
+                    for it in rows
+                ]
+        elif spec is not None:
+            out[n] = _basis_of(spec, job.scalars.get(n), today)
+        elif n in compiled.computed:
+            if res is None:
+                res = resolve(job, compiled, mode="gate")
+            v = res.context.get(n)
+            out[n] = None if v is None else to_jsonable(unwrap(v))
+        else:
+            out[n] = None
+    return to_jsonable(out)
+
+
+def ack_holds(job: JobFile, compiled: CompiledTemplate, rule_id: str) -> bool:
+    """Is the latest acknowledgement of ``rule_id`` still given against the
+    values the rule reads now? False when there is no acknowledgement."""
+    if not any(a.rule_id == rule_id for a in job.acks):
+        return False
+    rule = next((r for r in compiled.rules if r.id == rule_id), None)
+    basis = ack_basis(job, rule_id)
+    if rule is None or basis is None:
+        return True
+    return basis == rule_basis(job, compiled, rule)
 
 
 def ack_basis(job: JobFile, rule_id: str) -> dict[str, Any] | None:
