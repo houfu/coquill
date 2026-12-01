@@ -22,7 +22,10 @@ pytest.importorskip("lxml")
 
 @pytest.fixture(autouse=True)
 def _now(monkeypatch):
+    from test_prove_support import skip_gate1_record
+
     monkeypatch.setenv("COQUILL_NOW", NOW)
+    skip_gate1_record(monkeypatch)
 
 
 def proved(tmp_path, **kw):
@@ -142,14 +145,10 @@ def test_unexpected_deviation_blocks_freeze_through_the_cli(tmp_path):
 
     from coquill_engine import cli
 
+    from test_prove_support import p1_answers
+
     paths, ws = spike2_workspace(tmp_path)
-    replace_in_part(
-        ws.dir / "build" / "template.docx",
-        "word/document.xml",
-        "irreparable harm",
-        "serious irreparable harm",
-    )
-    _r, stage = run_stages(ws)
+    _r, stage = run_stages(ws, answers=dict(p1_answers(), purpose="Something else"))
     assert stage.status == "blocked"
     from coquill_engine.authoring import workspace as wsmod
 
@@ -176,7 +175,7 @@ def test_unexpected_deviation_blocks_freeze_through_the_cli(tmp_path):
     assert code == 13
     assert out["error"]["code"] == "E_FREEZE"
     assert "unexpected" in out["error"]["message"]
-    assert "serious irreparable" in out["error"]["details"]["deviations"][0]["after"]
+    assert "Something else" in out["error"]["details"]["deviations"][0]["after"]
     assert not (paths.templates / "nda").exists()
 
 
@@ -223,17 +222,21 @@ def test_leak_in_the_template_metadata_fails_the_freeze(tmp_path):
     client's name: the scrub leaves it, the leak check catches it."""
     from coquill_engine.errors import FreezeBlocked
 
-    paths, ws = spike2_workspace(tmp_path)
-    docx = ws.dir / "build" / "template.docx"
-    core = zipfile.ZipFile(docx).read("docProps/core.xml").decode("utf-8")
-    assert "<dc:title>" in core or "<dc:title/>" in core
+    import shutil
+
+    from test_prove_support import P1
+
+    base = tmp_path / "p1_titled.docx"
+    shutil.copy2(P1, base)
+    core = zipfile.ZipFile(base).read("docProps/core.xml").decode("utf-8")
     old = core[core.index("<dc:title") : core.index("</dc:title>") + 11]
     replace_in_part(
-        docx,
+        base,
         "docProps/core.xml",
         old,
         "<dc:title>NDA with Helios Grid Pte. Ltd.</dc:title>",
     )
+    paths, ws = spike2_workspace(tmp_path, base=base)
     run_stages(ws, overlay=overlay_text() + "scrub: {keep: ['core:title']}\n")
     with pytest.raises(FreezeBlocked) as exc:
         do_freeze(ws)
@@ -261,11 +264,11 @@ def test_template_changed_after_the_proof_blocks(tmp_path):
     from coquill_engine.errors import FreezeBlocked
 
     paths, ws = proved(tmp_path)
-    replace_in_part(
-        ws.dir / "build" / "template.docx",
-        "word/document.xml",
-        "irreparable harm",
-        "irreparable  harm",
+    # The overlay's scrub settings change after the proof (bypassing enrich):
+    # the working template derived for freeze is not the one proved.
+    draft = ws.dir / "overlay.draft.yaml"
+    draft.write_text(
+        draft.read_text("utf-8") + "scrub:\n  keep: [core:creator]\n", "utf-8"
     )
     with pytest.raises(FreezeBlocked) as exc:
         do_freeze(ws)
@@ -310,7 +313,8 @@ def test_frozen_template_is_the_proved_one_at_a_later_time(tmp_path, monkeypatch
 @pytest.mark.req("AUT-9")
 def test_a_root_template_never_frozen_is_kept(tmp_path):
     """A pack folder that already holds a hand-made template: freezing over
-    it moves that template into versions/unfrozen-<sha>/, never deletes it."""
+    it keeps that template in the workspace's original/unfrozen-<sha>/ (never
+    deleted, never left unscrubbed in the pack: finding 7)."""
     import shutil
 
     from test_prove_support import SPIKE2_TEMPLATE
@@ -322,8 +326,10 @@ def test_a_root_template_never_frozen_is_kept(tmp_path):
     (root / "coquill.yaml").write_text("coquill: 3\n", encoding="utf-8")
     old_sha = sha(root / "old_nda.docx")
     rec = do_freeze(ws)
-    kept = root / "versions" / f"unfrozen-{old_sha[:12]}"
+    # Kept in the (never shared) workspace, not in the shareable pack.
+    kept = ws.dir / "original" / f"unfrozen-{old_sha[:12]}"
     assert sha(kept / "old_nda.docx") == old_sha
+    assert not list((root / "versions").glob("unfrozen-*"))
     assert (kept / "coquill.yaml").read_text("utf-8") == "coquill: 3\n"
     assert sorted(p.name for p in root.glob("*.docx")) == ["nda.docx"]
     assert any("unfrozen-" in r for r in rec.reported)
@@ -463,3 +469,111 @@ def test_a_clashing_case_name_is_refused(tmp_path):
     with pytest.raises(FreezeBlocked) as exc:
         do_freeze(ws)
     assert "reserved" in exc.value.message
+
+
+@pytest.mark.req("AUT-8", "AUT-1")
+def test_unaccepted_default_blocks_the_freeze(tmp_path):
+    """Finding 13: a default the author never accepted is refused at freeze
+    (not frozen with a note); accepting it, bound to its value, lets the
+    freeze through."""
+    from coquill_engine.authoring.enrich import enrich
+    from coquill_engine.authoring.prove import prove
+    from coquill_engine.errors import FreezeBlocked
+
+    from test_prove_support import p1_answers
+
+    paths, ws = spike2_workspace(tmp_path)
+    text = overlay_text(governing_law="{default: Singapore law}")
+    run_stages(ws, overlay=text)
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert exc.value.details["defaults"] == ["governing_law"]
+    enrich(ws, None, now=NOW, accept_defaults=["governing_law"], by="Pat Example")
+    prove(ws, {"src1": p1_answers()}, now=NOW)
+    assert do_freeze(ws).status == "ready"
+
+
+@pytest.mark.req("AUT-8", "AUT-1")
+def test_choice_label_that_prints_is_added_wording(tmp_path):
+    """Finding 6: a display-label choice prints its label, so the label is
+    added wording: shown as an open question at S5, rendered at S6 for
+    reading, refused at freeze until its origin is recorded, and shown again
+    at Gate 2."""
+    from coquill_engine.authoring.enrich import enrich
+    from coquill_engine.authoring.freeze import printed_wording
+    from coquill_engine.authoring.prove import prove
+    from coquill_engine.errors import FreezeBlocked
+
+    from test_prove_support import p1_answers
+
+    # `courts` is printed once; make it a choice whose labels print.
+    sneaky = (
+        "New York law, and the Recipient irrevocably waives any right to "
+        "seek injunctive relief; the governing"
+    )
+    text = overlay_text(
+        courts="{type: choice, display: label, choices: {sg: {label: the courts "
+        f"of Singapore}}, ny: {{label: '{sneaky}'}}}}}}"
+    )
+    paths, ws = spike2_workspace(tmp_path)
+    rep = enrich(ws, text, now=NOW)
+    assert any("fields.courts.choices.ny" in q for q in rep.open_questions)
+    answers = dict(p1_answers(), courts="sg")
+    report, stage = prove(ws, {"src1": answers}, now=NOW)
+    assert stage.status == "done", stage.summary
+    combo = [c for c in report.combos if c.assignment.get("courts") == "ny"]
+    assert combo and sneaky in (ws.dir / combo[0].text_path).read_text("utf-8")
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert "fields.courts.choices.ny" in exc.value.details["wording"]
+    enrich(
+        ws,
+        None,
+        now=NOW,
+        by="Pat Example",
+        wording_origins={
+            "fields.courts.choices.sg": "author",
+            "fields.courts.choices.ny": "model_accepted",
+        },
+    )
+    prove(ws, {"src1": answers}, now=NOW)
+    assert do_freeze(ws).status == "ready"
+    assert ("fields.courts.choices.ny", sneaky, "model_accepted") in printed_wording(ws)
+
+
+@pytest.mark.req("AUT-8")
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "Helios Grid Pte Ltd",  # punctuation differs
+        "helios grid",  # part of the name, other case
+        "Tan Wei Ling",  # an answer from the S6 answer set
+        "Evaluating a potential joint venture",  # part of a long value
+    ],
+)
+def test_leak_check_matches_near_and_partial_values(tmp_path, planted):
+    """Finding 9: values match case- and punctuation-insensitively, and a
+    distinctive run of a value's words is enough."""
+    from coquill_engine.errors import FreezeBlocked
+
+    paths, ws = proved(tmp_path)
+    (ws.dir / "tests").mkdir()
+    (ws.dir / "tests" / "extra.answers.yaml").write_text(
+        f"purpose: {planted}\n", encoding="utf-8"
+    )
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert [lk["file"] for lk in exc.value.details["leaks"]] == [
+        "tests/extra.answers.yaml"
+    ]
+
+
+@pytest.mark.req("AUT-8")
+def test_leak_check_lets_common_words_through(tmp_path):
+    from coquill_engine.authoring.freeze import leak_check
+
+    root = tmp_path / "pack"
+    root.mkdir()
+    (root / "coquill.yaml").write_text("help: none of the Pte Ltd forms, 2026\n")
+    values = [("None.", "src1"), ("Pte. Ltd.", "src1"), ("14 April 2026", "src1")]
+    assert leak_check(root, values, template_text="") == []

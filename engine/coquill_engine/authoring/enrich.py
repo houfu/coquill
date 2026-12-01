@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -129,53 +130,189 @@ def scrub_template(src: Path, out: Path, overlay, plan, *, pack: str):
     )
 
 
-def working_compiled(ws, *, rescrub: bool = False):
-    """(compiled, working template path, overlay, findings) for S6/S7, from the
-    current draft. ``rescrub`` rebuilds the working template first."""
-    overlay, load_findings, sha = load_draft(ws)
-    working = ws.dir / WORKING
-    if rescrub or not working.is_file():
-        scrub_template(
-            tagged_template(ws), working, overlay, load_plan(ws), pack=ws.record.pack
+def verify_inputs(ws):
+    """S5-S7 trust nothing on disk: ``plan.json`` must be the plan Gate 1
+    wrote (package H's ``verify_plan``), and ``build/template.docx`` must be
+    the file the S4 invariant check passed (``build/invariant.json``: result
+    PASS, same template hash, same plan hash, same base). For an ``adopt``
+    workspace (no plan, hand-tagged) the template must be the adopted source
+    copy byte for byte. Raises ``InvariantFailed`` (exit 13) otherwise."""
+    from coquill_engine.errors import InvariantFailed
+    from coquill_engine.schema._base import loads
+    from coquill_engine.schema.authoring import InvariantReport
+
+    template = tagged_template(ws)
+    sha = sha256_file(template)
+
+    def refuse(reason: str):
+        return InvariantFailed(
+            f"the tagged template cannot be trusted: {reason}",
+            hint=f"run `author tag {ws.id}` (or `author verify`) again; never edit "
+            "build/template.docx by hand",
+            details={"template_sha256": sha, "reason": reason},
         )
+
+    plan = load_plan(ws)
+    if ws.record.entry == "S5" and plan is None:
+        bases = [s for s in ws.record.sources if not s.refused]
+        if not bases or bases[0].sha256 != sha:
+            raise refuse("it is not the adopted template")
+        return plan
+    if plan is None:
+        raise refuse("there is no plan.json")
+    from coquill_engine.authoring.proposal import verify_plan
+
+    verify_plan(ws)
+    path = ws.dir / "build" / "invariant.json"
+    if not path.is_file():
+        raise refuse("no invariant check was recorded")
+    report = loads(InvariantReport, path.read_text(encoding="utf-8"))
+    from coquill_engine.authoring.invariant import plan_sha256
+
+    if report.result != "PASS":
+        raise refuse("the invariant check did not pass")
+    if report.template_sha256 != sha:
+        raise refuse("it changed after the invariant check passed")
+    if report.plan_sha256 != plan_sha256(plan):
+        raise refuse("the plan changed after the invariant check")
+    base = ws.dir / "sources" / f"{plan.base_source_id}.docx"
+    if not base.is_file() or sha256_file(base) != plan.base_sha256:
+        raise refuse("the base source is not the one the plan was made from")
+    if report.base_sha256 != plan.base_sha256:
+        raise refuse("the invariant check was run on another base")
+    return plan
+
+
+def working_compiled(ws, *, rescrub: bool = True):
+    """(compiled, working template path, overlay, findings) for S5-S7, from
+    the current draft. The tagged template is verified first
+    (:func:`verify_inputs`) and the working copy is always derived from it
+    again, so it is never trusted from disk."""
+    overlay, load_findings, sha = load_draft(ws)
+    plan = verify_inputs(ws)
+    working = ws.dir / WORKING
+    scrub_template(tagged_template(ws), working, overlay, plan, pack=ws.record.pack)
     compiled = compile_file(working, overlay, pack=ws.record.pack, overlay_sha256=sha)
     findings = list(load_findings) + list(compiled.findings)
     compiled.findings = findings
     return compiled, working, overlay, findings
 
 
-def accepted_defaults(ws) -> list[str]:
+ORIGINS = ("author", "model_accepted")
+
+
+def load_accepted(ws) -> dict:
+    """``overlay.accepted.json``: ``defaults`` {name: default text accepted},
+    ``wording`` {path: {text, origin}}, ``by``, ``at``."""
     path = ws.dir / ACCEPTED
     if not path.is_file():
-        return []
-    return list(json.loads(path.read_text(encoding="utf-8")).get("fields", []))
+        return {"defaults": {}, "wording": {}}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.setdefault("defaults", {})
+    data.setdefault("wording", {})
+    return data
+
+
+def overlay_defaults(overlay) -> dict[str, str]:
+    """Every default the overlay sets, by field name (``list.attr`` for an
+    item field), as written."""
+    out = {}
+    for name, f in overlay.fields.items():
+        if f.default is not None:
+            out[name] = str(f.default)
+        for attr, g in f.fields.items():
+            if g.default is not None:
+                out[f"{name}.{attr}"] = str(g.default)
+    return out
+
+
+_QUOTED = re.compile(r"'([^']*)'|\"([^\"]*)\"")
+
+
+def printed_texts(overlay) -> dict[str, str]:
+    """Overlay text that can print in the document, by path: the labels of
+    a ``display: label`` choice, literal text quoted in a ``format``, string
+    literals in a computed value. Each is added wording (hard rule 1)."""
+    out: dict[str, str] = {}
+
+    def field(path: str, f) -> None:
+        if f.display == "label":
+            for key, c in f.choices.items():
+                if c.label:
+                    out[f"{path}.choices.{key}"] = c.label
+        if f.format:
+            lits = [a or b for a, b in _QUOTED.findall(f.format) if (a or b).strip()]
+            if lits:
+                out[f"{path}.format"] = f.format
+        for attr, g in f.fields.items():
+            field(f"{path}.fields.{attr}", g)
+
+    for name, f in overlay.fields.items():
+        field(f"fields.{name}", f)
+    for name, c in overlay.computed.items():
+        if any((a or b).strip() for a, b in _QUOTED.findall(c.expr)):
+            out[f"computed.{name}"] = c.expr
+    return out
+
+
+def accepted_defaults(ws, overlay=None) -> list[str]:
+    """Defaults the author accepted, as long as the default is unchanged."""
+    acc = load_accepted(ws)["defaults"]
+    if overlay is None:
+        overlay = load_draft(ws)[0]
+    current = overlay_defaults(overlay)
+    return sorted(n for n, v in acc.items() if current.get(n) == v)
+
+
+def unaccepted(ws, overlay) -> tuple[list[str], list[str]]:
+    """(defaults still proposed by Claude, printing text without a recorded
+    origin) for the current draft."""
+    acc = load_accepted(ws)
+    ok = set(accepted_defaults(ws, overlay))
+    defaults = sorted(n for n in overlay_defaults(overlay) if n not in ok)
+    wording = sorted(
+        p
+        for p, text in printed_texts(overlay).items()
+        if acc["wording"].get(p, {}).get("text") != text
+        or acc["wording"].get(p, {}).get("origin") not in ORIGINS
+    )
+    return defaults, wording
 
 
 # --- S5 ---------------------------------------------------------------------------
 
 
-def split_body(data: Any) -> tuple[Any, list[str], str | None]:
-    """(overlay mapping or None, accept_defaults, by) from an enrich body."""
+def split_body(data: Any) -> tuple[Any, list[str], str | None, dict[str, str]]:
+    """(overlay mapping or None, accept_defaults, by, wording_origins) from an
+    enrich body."""
     from coquill_engine.errors import GrammarError
 
     if data is None:
-        return None, [], None
+        return None, [], None, {}
     if not isinstance(data, dict):
         raise GrammarError("the enrich body must be the overlay mapping")
     if "overlay" in data:
-        extra = set(data) - {"overlay", "accept_defaults", "by"}
+        extra = set(data) - {"overlay", "accept_defaults", "by", "wording_origins"}
         if extra:
             raise GrammarError(
                 "unknown keys next to overlay: " + ", ".join(sorted(extra)),
-                hint="use overlay:, accept_defaults: and by: only",
+                hint="use overlay:, accept_defaults:, wording_origins: and by: only",
+            )
+        origins = data.get("wording_origins") or {}
+        if not isinstance(origins, dict) or not all(
+            isinstance(v, str) and v in ORIGINS for v in origins.values()
+        ):
+            raise GrammarError(
+                "wording_origins maps a path to author or model_accepted",
+                hint="e.g. fields.governing_law.choices.ny: author",
             )
         acc = data.get("accept_defaults") or []
         if isinstance(acc, str):
             acc = [acc]
         if not isinstance(acc, list) or not all(isinstance(a, str) for a in acc):
             raise GrammarError("accept_defaults must be a list of field names")
-        return data.get("overlay"), list(acc), data.get("by")
-    return data, [], None
+        return data.get("overlay"), list(acc), data.get("by"), dict(origins)
+    return data, [], None, {}
 
 
 def enrich(
@@ -185,6 +322,7 @@ def enrich(
     now: str,
     accept_defaults: list[str] | None = None,
     by: str | None = None,
+    wording_origins: dict[str, str] | None = None,
 ):
     """-> StageReport with ``table``. Writes the draft, the working template
     and ``build/lint.json``; marks S5 done, or blocked when any error."""
@@ -197,18 +335,36 @@ def enrich(
 
     wsmod.require_ready(ws.record, "S5")
     template = tagged_template(ws)
+    verify_inputs(ws)
     files = []
     if overlay_yaml is not None:
         util.atomic_write(ws.dir / DRAFT, overlay_yaml.encode("utf-8"))
         files.append(DRAFT)
-    if accept_defaults:
-        prev = accepted_defaults(ws)
-        merged = prev + [a for a in accept_defaults if a not in prev]
+    if accept_defaults or wording_origins:
+        from coquill_engine.errors import GrammarError
+
+        draft = load_draft(ws)[0]
+        acc = load_accepted(ws)
+        defaults = overlay_defaults(draft)
+        texts = printed_texts(draft)
+        bad = [a for a in accept_defaults or [] if a not in defaults]
+        bad += [p for p in wording_origins or {} if p not in texts]
+        if bad:
+            raise GrammarError(
+                "nothing in the draft to accept at: " + ", ".join(bad),
+                hint="accept_defaults names fields with a default; "
+                "wording_origins names printing text (see the open questions)",
+            )
+        for name in accept_defaults or []:
+            acc["defaults"][name] = defaults[name]
+        for path, origin in (wording_origins or {}).items():
+            acc["wording"][path] = {"text": texts[path], "origin": origin}
+        acc["by"], acc["at"] = by, now
         util.atomic_write(
             ws.dir / ACCEPTED,
-            json.dumps(
-                {"by": by, "at": now, "fields": merged}, ensure_ascii=False, indent=1
-            ).encode("utf-8"),
+            json.dumps(acc, ensure_ascii=False, indent=1, sort_keys=True).encode(
+                "utf-8"
+            ),
         )
         files.append(ACCEPTED)
     compiled, working, overlay, findings = working_compiled(ws, rescrub=True)
@@ -240,6 +396,13 @@ def enrich(
         if s.default is not None and n not in accepted
     ]
     open_q = [f"default for {n} is proposed by Claude: accept it?" for n in proposed]
+    _d, wording = unaccepted(ws, overlay)
+    texts = printed_texts(overlay)
+    open_q += [
+        f"{p} prints in the document: {texts[p]!r}; who wrote it (author or "
+        "model_accepted)?"
+        for p in wording
+    ]
     inputs = sha256_file(template)[:32] + compiled.overlay.sha256[:32]
     if errors:
         wsmod.mark_stage(ws.record, "S5", "blocked", now=now)

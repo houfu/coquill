@@ -27,7 +27,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         raise UsageError("no project folder; pass --project DIR")
     data, sha = wsmod.read_yaml_body(ctx, getattr(args, "in_file", None))
     turn = wsmod.body_turn(data)
-    overlay, accept, by = enrich_mod.split_body(data)
+    overlay, accept, by, origins = enrich_mod.split_body(data)
     text = yamlio.dump(overlay) if overlay is not None else None
     now = now_iso(ctx)
     with wsmod.open_workspace(ctx.paths, args.workspace, command="author enrich") as ws:
@@ -36,7 +36,9 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             if stored is not None:
                 return wsmod.replay_response(stored)
         first_seq = len(ws.record.events) + 1
-        report = enrich_mod.enrich(ws, text, now=now, accept_defaults=accept, by=by)
+        report = enrich_mod.enrich(
+            ws, text, now=now, accept_defaults=accept, by=by, wording_origins=origins
+        )
         resp = stage_response("author enrich", ws.id, report)
         if report.status == "blocked":
             set_error(

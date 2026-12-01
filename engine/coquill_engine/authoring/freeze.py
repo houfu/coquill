@@ -129,7 +129,11 @@ def check_roundtrip(ws, template_sha256: str):
 
 
 def source_values(ws, plan) -> list[tuple[str, str]]:
-    """(value, source id) pairs the pack must not contain."""
+    """(value, source id) pairs the pack must not contain: every plan
+    literal; the evidence text of every proposal row and code candidate,
+    whatever was decided (each is a span that varies between, or is marked
+    in, the sources); and every answer in the S6 answer sets of the sources
+    (they recreate the sources). Form scaffolding is not a value."""
     from coquill_engine.authoring.prove import _SCAFFOLD
 
     out: list[tuple[str, str]] = []
@@ -137,27 +141,107 @@ def source_values(ws, plan) -> list[tuple[str, str]]:
         for e in plan.entries:
             out.append((e.literal, plan.base_source_id))
     if (ws.dir / "proposal.json").is_file():
-        from coquill_engine.authoring.proposal import effective_class, load_table
+        from coquill_engine.authoring.proposal import load_table
 
         for row in load_table(ws).rows:
-            if effective_class(row) not in ("variable", "option", "artefact"):
-                continue
             for ev in row.evidence:
                 out.append((ev.text, ev.source_id))
+    if (ws.dir / "candidates.json").is_file():
+        from coquill_engine.authoring.proposal import load_candidates
+
+        try:
+            cs = load_candidates(ws)
+        except Exception:  # noqa: BLE001 - an unreadable file adds nothing
+            cs = None
+        for c in cs.candidates if cs is not None else []:
+            out.append((c.text, c.evidence[0].source_id if c.evidence else ""))
+            for ev in c.evidence:
+                out.append((ev.text, ev.source_id))
+    sources = {s.source_id for s in ws.record.sources if not s.refused}
+    if ws.record.entry != "S5":
+        from coquill_engine import yamlio
+
+        folder = ws.dir / "prove" / "answers"
+        for f in sorted(folder.glob("*.yaml")) if folder.is_dir() else []:
+            if f.stem not in sources:
+                continue
+            for v in _strings(yamlio.load(f.read_text(encoding="utf-8"))):
+                out.append((v, f.stem))
     seen = set()
     clean = []
     for value, sid in out:
-        v = (value or "").strip()
-        if len(v) < MIN_LEAK_CHARS or _SCAFFOLD.match(v) or v.casefold() in seen:
-            continue
-        seen.add(v.casefold())
-        clean.append((v, sid))
+        for line in (value or "").split("\n"):
+            v = line.strip()
+            key = norm(v)
+            if not _distinctive(key) or _SCAFFOLD.match(v) or key in seen:
+                continue
+            seen.add(key)
+            clean.append((v, sid))
     return clean
 
 
-def _file_texts(pack_dir: Path) -> list[tuple[str, str]]:
-    """(relative file name, searchable text) for every file of the pack; a
-    .docx contributes one entry per part (``x.docx:docProps/core.xml``)."""
+def _strings(obj) -> list[str]:
+    if isinstance(obj, str):
+        return [obj]
+    if isinstance(obj, dict):
+        return [s for v in obj.values() for s in _strings(v)]
+    if isinstance(obj, list):
+        return [s for v in obj for s in _strings(v)]
+    return []
+
+
+#: Words that never make a match on their own (company forms, function
+#: words, months): "Merlion Robotics" is distinctive, "Pte Ltd" is not.
+COMMON = frozenset(
+    """a an and as at be by for from in into is it of on or per the to with
+    pte ltd llp llc inc plc co corp company limited group sdn bhd gmbh sa
+    january february march april may june july august september october
+    november december mr ms mrs dr none nil na not applicable yes no""".split()
+)
+
+
+def norm(text: str) -> str:
+    """Case-folded, punctuation and spacing ignored: "Merlion Robotics Pte.
+    Ltd." and "merlion robotics pte ltd" are the same."""
+    return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())
+
+
+def _distinctive(key: str) -> bool:
+    words = key.split()
+    if not words:
+        return False
+    if len(key) < MIN_LEAK_CHARS:
+        return False
+    if len(words) == 1 and len(key) < 5:
+        return False
+    if all(w in COMMON or (w.isdigit() and len(w) < 5) for w in words):
+        return False
+    return True
+
+
+def _needles(value: str) -> list[str]:
+    """The whole value, and every run of two or more consecutive words of
+    it that is distinctive (at least one word neither common nor a short
+    number) and at least 8 characters."""
+    key = norm(value)
+    words = key.split()
+    out = {key} if _distinctive(key) else set()
+    for n in range(2, len(words)):
+        for i in range(len(words) - n + 1):
+            part = words[i : i + n]
+            gram = " ".join(part)
+            if len(gram) >= 8 and any(
+                w not in COMMON and not (w.isdigit() and len(w) < 5) for w in part
+            ):
+                out.add(gram)
+    return sorted(out, key=len, reverse=True)
+
+
+def _file_texts(pack_dir: Path) -> list[tuple[str, str, str]]:
+    """(relative file name, text, attribute text) for every file of the
+    pack; a .docx contributes one entry per part (``x.docx:docProps/core.xml``):
+    element text, and separately the unescaped markup, where attribute
+    values (alt text, link targets, names) live."""
     out = []
     for path in sorted(p for p in pack_dir.rglob("*") if p.is_file()):
         rel = path.relative_to(pack_dir).as_posix()
@@ -165,31 +249,37 @@ def _file_texts(pack_dir: Path) -> list[tuple[str, str]]:
             with zipfile.ZipFile(path) as z:
                 for name in sorted(z.namelist()):
                     data = z.read(name)
-                    text = data.decode("utf-8", "replace")
+                    raw = data.decode("utf-8", "replace")
                     if name.endswith((".xml", ".rels")):
-                        # Element text, and attribute values (alt text,
-                        # link targets, names) from the unescaped XML.
-                        text = (
-                            html.unescape(re.sub(r"<[^>]+>", "", text))
-                            + "\n"
-                            + html.unescape(text)
-                        )
-                    out.append((f"{rel}:{name}", text))
+                        text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+                        out.append((f"{rel}:{name}", text, html.unescape(raw)))
+                    else:
+                        out.append((f"{rel}:{name}", raw, ""))
         else:
-            out.append((rel, path.read_bytes().decode("utf-8", "replace")))
+            out.append((rel, path.read_bytes().decode("utf-8", "replace"), ""))
     return out
 
 
 def leak_check(pack_dir: Path, values, template_text: str) -> list:
+    """LeakFindings: a value, or a distinctive run of its words, found in a
+    pack file (case, punctuation and spacing ignored, whole words). A run
+    that is also in the template's own text is not a leak (static text)."""
     from coquill_engine.schema.authoring import LeakFinding
 
-    base = template_text.casefold()
-    wanted = [(v, sid) for v, sid in values if v.casefold() not in base]
+    base = f" {norm(template_text)} "
+    wanted = []
+    for v, sid in values:
+        needles = [n for n in _needles(v) if f" {n} " not in base]
+        if needles:
+            wanted.append((v, sid, needles))
     leaks = []
-    for name, text in _file_texts(pack_dir):
-        hay = text.casefold()
-        for v, sid in wanted:
-            if v.casefold() in hay:
+    for name, text, markup in _file_texts(pack_dir):
+        hay = f" {norm(text)} "
+        full = f" {norm(text + ' ' + markup)} " if markup else hay
+        for v, sid, needles in wanted:
+            # One-word needles are looked for in text only: markup is full of
+            # short words ("none", "single") that are attribute values.
+            if any(f" {n} " in (full if " " in n else hay) for n in needles):
                 leaks.append(LeakFinding(file=name, value=v, source_id=sid))
     return leaks
 
@@ -271,6 +361,19 @@ def freeze(ws, *, by: str, version: str, now: str):
     record = ws.record
     check_provenance(record)
     compiled, working, overlay, findings = enrich_mod.working_compiled(ws, rescrub=True)
+    plan = enrich_mod.load_plan(ws)
+    if plan is not None:
+        # The invariant check again, on the template about to be frozen.
+        from coquill_engine.authoring import invariant
+
+        base = ws.dir / "sources" / f"{plan.base_source_id}.docx"
+        again = invariant.check(base, enrich_mod.tagged_template(ws), plan)
+        if again.result != "PASS":
+            raise _blocked(
+                "the tagged template fails the invariant check",
+                hint=f"run `author tag {ws.id}` again",
+                failed=[c.name for c in again.checks if c.status == "FAIL"],
+            )
     check_roundtrip(ws, compiled.template.sha256)
     wsmod.require_ready(record, "S7")
     errors = [f for f in findings if f.severity is Severity.ERROR]
@@ -279,6 +382,19 @@ def freeze(ws, *, by: str, version: str, now: str):
             f"{len(errors)} lint error(s) in the template or overlay",
             hint=f"run `author enrich {ws.id}`",
             findings=[f"{f.code}: {f.message}" for f in errors[:10]],
+        )
+    defaults, wording = enrich_mod.unaccepted(ws, overlay)
+    if defaults or wording:
+        raise _blocked(
+            "the author has not accepted: "
+            + "; ".join(
+                [f"default of {n}" for n in defaults]
+                + [f"printing text at {p}" for p in wording]
+            ),
+            hint="accept each default (accept_defaults) and record who wrote each "
+            "printing text (wording_origins) with `author enrich`, or remove them",
+            defaults=defaults,
+            wording=wording,
         )
     pack = record.pack
     pack_root = ws.paths.templates / pack
@@ -294,13 +410,14 @@ def freeze(ws, *, by: str, version: str, now: str):
     if staging.exists():
         shutil.rmtree(staging)
     (staging / "tests").mkdir(parents=True)
-    plan = enrich_mod.load_plan(ws)
     template = staging / f"{pack}.docx"
     result = enrich_mod.scrub_template(
         enrich_mod.tagged_template(ws), template, overlay, plan, pack=pack
     )
     keep, _remove = enrich_mod.scrub_lists(overlay, plan)
-    left = word_scrub.verify_scrubbed(template, result, keep=keep)
+    checked = word_scrub.verify_scrubbed(template, result, keep=keep)
+    left = [f for f in checked if f.code == "OUT010"]
+    kept_on_purpose = [f for f in checked if f.code == "DOC021"]
     if left:
         raise _blocked(
             "metadata is left in the template after the scrub: "
@@ -373,7 +490,13 @@ def freeze(ws, *, by: str, version: str, now: str):
         tests += [f"tests/{name}.answers.yaml", f"tests/{name}.expected.txt"]
 
     # 3. leak check over every pack file
-    leaks = leak_check(staging, source_values(ws, plan), docx_to_text(template))
+    # What the author deliberately put in the overlay (an accepted default,
+    # printing text with a recorded origin) is not a leak of a source.
+    acc = enrich_mod.load_accepted(ws)
+    chosen = {norm(v) for v in acc["defaults"].values()}
+    chosen |= {norm(w["text"]) for w in acc["wording"].values()}
+    values = [(v, sid) for v, sid in source_values(ws, plan) if norm(v) not in chosen]
+    leaks = leak_check(staging, values, docx_to_text(template))
     if leaks:
         files = sorted({lk.file for lk in leaks})
         raise _blocked(
@@ -393,7 +516,7 @@ def freeze(ws, *, by: str, version: str, now: str):
         shutil.rmtree(tmp)
     shutil.copytree(staging, tmp)
     tmp.rename(version_dir)
-    kept = preserve_unfrozen_root(pack_root)
+    kept = preserve_unfrozen_root(pack_root, ws.dir / "original")
     for old in sorted(pack_root.iterdir()):
         if old.name in ("versions", ".coquill"):
             continue
@@ -424,7 +547,8 @@ def freeze(ws, *, by: str, version: str, now: str):
         tests=tests,
         leak_check=[],
         scrubbed=list(result.removed),
-        reported=[f"{k}: {v}" for k, v in sorted(result.reported.items())],
+        reported=[f"{k}: {v}" for k, v in sorted(result.reported.items())]
+        + [f"kept on purpose (scrub.keep): {f.message}" for f in kept_on_purpose],
         model_wording_rows=[r for r, _ in model_rows],
         provenance=[s.source_id for s in sources],
     )
@@ -489,11 +613,13 @@ def carry_author_tests(ws, pack_root: Path, dest: Path) -> list[str]:
     return out
 
 
-def preserve_unfrozen_root(pack_root: Path) -> str | None:
+def preserve_unfrozen_root(pack_root: Path, keep_dir: Path) -> str | None:
     """Before the root copy is replaced: a root template that no
     ``versions/`` folder holds (a hand-made pack, an ``adopt`` source) is
-    moved, with its overlay and tests, to ``versions/unfrozen-<sha12>/``, so
-    freezing never deletes a template (AUT-9). Returns that folder or None."""
+    copied, with its overlay and tests, to ``<keep_dir>/unfrozen-<sha12>/``
+    in the authoring workspace, so freezing never deletes a template (AUT-9)
+    and the unscrubbed original never stays in the shareable pack (hard rule
+    4). Returns that folder or None."""
     if not pack_root.is_dir():
         return None
     docs = sorted(
@@ -508,7 +634,7 @@ def preserve_unfrozen_root(pack_root: Path) -> str | None:
     }
     if all(_sha(d) in frozen for d in docs):
         return None
-    dest = pack_root / "versions" / f"unfrozen-{_sha(docs[0])[:12]}"
+    dest = keep_dir / f"unfrozen-{_sha(docs[0])[:12]}"
     if dest.exists():
         return str(dest)
     dest.mkdir(parents=True)
@@ -528,6 +654,18 @@ def _sha(path: Path) -> str:
     import hashlib
 
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def printed_wording(ws) -> list[tuple[str, str, str]]:
+    """(path, text, origin) of every overlay text that prints (Gate 2)."""
+    from coquill_engine.authoring import enrich as enrich_mod
+
+    overlay = enrich_mod.load_draft(ws)[0]
+    acc = enrich_mod.load_accepted(ws)["wording"]
+    return [
+        (p, t, acc.get(p, {}).get("origin", "?"))
+        for p, t in sorted(enrich_mod.printed_texts(overlay).items())
+    ]
 
 
 def model_wording_rows(ws) -> list[tuple[str, dict[str, str]]]:

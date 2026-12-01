@@ -329,3 +329,123 @@ def _row(table, pid: str, quote_start: str) -> str:
     assert hits, (pid, quote_start, [(r.id, r.quote) for r in table.rows])
     exact = [r for r in hits if r.evidence[0].text.startswith(quote_start)]
     return (exact or hits)[0].id
+
+
+def _copy(root: Path, tmp_path: Path, name: str):
+    dst = tmp_path / name / "proj"
+    shutil.copytree(root, dst)
+    return dst, Cli(dst)
+
+
+def _tamper_plan(root: Path, pack: str) -> None:
+    plan = root / "authoring" / pack / "plan.json"
+    text = plan.read_text("utf-8")
+    assert "{{ supplier_name }}" in text
+    plan.write_text(
+        text.replace("{{ supplier_name }}", "{{ supplier_name }} or its nominee", 1),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.req("AUT-7", "AUT-6", "AUT-4")
+def test_tampering_after_gate1_and_tag_is_refused_at_s5_s6_s7(tmp_path):
+    """The verifier's cases through the real commands: the template edited
+    after `author tag`, and plan.json edited after Gate 1, are refused by
+    enrich, prove and freeze. Also finding 5: the bracketed optional clause
+    accepted as a whole-paragraph option with empty wording proves clean."""
+    root, cli = start(tmp_path, FORM, "services", "fictitious services form")
+    from coquill_engine.authoring import proposal as prop
+
+    table = prop.load_table(root / "authoring" / "services")
+    qa = QA % "definition only"
+    decide(
+        root,
+        cli,
+        "services",
+        {
+            _row(table, "src1/body/0002", "[insert name of Supplier]"): (
+                f"{{action: accept, class: variable, name: supplier_name, {qa}}}"
+            ),
+            _row(table, "src1/body/0007", "[The Supplier shall"): (
+                "{action: accept, class: option, name: has_pi_insurance, "
+                f"wording: {{'true': '', 'false': ''}}, {qa}}}"
+            ),
+        },
+        turn=2,
+    )
+    code, out = cli("author", "tag", "author/services")
+    assert code == 0, out.get("error")
+    overlay = (
+        "coquill: 3\nfields:\n  supplier_name: {label: Supplier}\n"
+        "  has_pi_insurance: {label: Insurance clause}\n!end\n"
+    )
+    answers = (
+        "src1:\n  supplier_name: Example Supplies Pte. Ltd.\n"
+        "  has_pi_insurance: 'yes'\n!end\n"
+    )
+
+    # S5: an edited template (finding 1), an edited plan (H's binding)
+    r1, c1 = _copy(root, tmp_path, "t5")
+    from test_prove_support import replace_in_part
+
+    replace_in_part(
+        r1 / "authoring" / "services" / "build" / "template.docx",
+        "word/document.xml",
+        "within thirty (30) days",
+        "within ninety (90) days",
+    )
+    code, out = c1("author", "enrich", "author/services", body=overlay)
+    assert code == 13 and out["error"]["code"] == "E_INVARIANT", out
+    r2, c2 = _copy(root, tmp_path, "p5")
+    _tamper_plan(r2, "services")
+    code, out = c2("author", "enrich", "author/services", body=overlay)
+    assert code == 13 and out["error"]["code"] == "E_GATE1", out
+
+    code, out = cli("author", "enrich", "author/services", body=overlay)
+    assert code == 0, out.get("error")
+    r3, c3 = _copy(root, tmp_path, "p6")
+    _tamper_plan(r3, "services")
+    code, out = c3("author", "prove", "author/services", body=answers)
+    assert code == 13 and out["error"]["code"] == "E_GATE1", out
+
+    code, out = cli("author", "prove", "author/services", body=answers)
+    assert code == 0, (out.get("error"), out["payload"]["summary"])  # finding 5
+    r4, c4 = _copy(root, tmp_path, "p7")
+    _tamper_plan(r4, "services")
+    code, out = c4(
+        "author",
+        "freeze",
+        "author/services",
+        "--version",
+        "1.0.0",
+        body="by: Pat Example\n!end\n",
+    )
+    assert code == 13 and out["error"]["code"] == "E_GATE1", out
+    assert not (r4 / "templates" / "services").exists()
+    r5, c5 = _copy(root, tmp_path, "t7")
+    replace_in_part(
+        r5 / "authoring" / "services" / "build" / "template.docx",
+        "word/document.xml",
+        "within thirty (30) days",
+        "within thirty (30) days and {{ supplier_name }} may charge interest at "
+        "24% per annum",
+    )
+    code, out = c5(
+        "author",
+        "freeze",
+        "author/services",
+        "--version",
+        "1.0.0",
+        body="by: Pat Example\n!end\n",
+    )
+    assert code == 13 and out["error"]["code"] == "E_INVARIANT", out
+    assert not (r5 / "templates" / "services").exists()
+    code, out = cli(
+        "author",
+        "freeze",
+        "author/services",
+        "--version",
+        "1.0.0",
+        body="by: Pat Example\n!end\n",
+    )
+    assert code == 0, out.get("error")

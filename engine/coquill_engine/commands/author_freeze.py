@@ -18,7 +18,6 @@ from coquill_engine.schema.response import Response
 
 
 def run(args: argparse.Namespace, ctx: RunContext) -> Response:
-    from coquill_engine.authoring import enrich as enrich_mod
     from coquill_engine.authoring import freeze as freeze_mod
     from coquill_engine.authoring import workspace as wsmod
     from coquill_engine.commands.author_enrich import finish_turn, stage_response
@@ -41,10 +40,12 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
                 return wsmod.replay_response(stored)
         first_seq = len(ws.record.events) + 1
         rec = freeze_mod.freeze(ws, by=by, version=args.pack_version, now=now)
-        table = [["Row", "Branch", "Wording drafted by Claude and accepted"]]
+        table = [["Row or overlay path", "Branch", "Added wording", "Origin"]]
         for row_id, wording in freeze_mod.model_wording_rows(ws):
             for branch in sorted(wording):
-                table.append([row_id, branch, wording[branch]])
+                table.append([row_id, branch, wording[branch], "model_accepted"])
+        for path, text, origin in freeze_mod.printed_wording(ws):
+            table.append([path, "", text, origin])
         summary = [
             f"{rec.pack} {rec.version} frozen: status ready, approved by "
             f"{rec.approved_by} on {rec.approved_on}",
@@ -62,13 +63,6 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
                 "Gate 2: read again the wording Claude drafted "
                 f"({', '.join(rec.model_wording_rows)}) in the table"
             )
-        accepted = set(enrich_mod.accepted_defaults(ws))
-        compiled_defaults = _proposed_defaults(ws, accepted)
-        if compiled_defaults:
-            summary.append(
-                "defaults still proposed by Claude (not accepted): "
-                + ", ".join(compiled_defaults)
-            )
         summary.append(
             f"the workspace holds client documents: `purge {ws.id}` when done"
         )
@@ -83,21 +77,6 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         finish_turn(ws, turn, sha, first_seq, resp, now)
         wsmod.save(ctx.paths, ws)
     return resp
-
-
-def _proposed_defaults(ws, accepted: set[str]) -> list[str]:
-    from coquill_engine.template.overlay import parse_overlay
-
-    path = ws.paths.templates / ws.record.pack / "coquill.yaml"
-    overlay, _ = parse_overlay(path.read_text(encoding="utf-8"))
-    out = []
-    for name, f in overlay.fields.items():
-        if f.default is not None and name not in accepted:
-            out.append(name)
-        for attr, g in f.fields.items():
-            if g.default is not None and f"{name}.{attr}" not in accepted:
-                out.append(f"{name}.{attr}")
-    return out
 
 
 def _cases(files: list[str], generated: bool) -> int:

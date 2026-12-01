@@ -203,191 +203,104 @@ def _sections(root: ET.Element) -> list[str]:
 # --- comparing ------------------------------------------------------------------
 
 
-class _Labeller:
-    """Decides KNOWN / NOISE / UNEXPECTED for one source."""
+class Expectation:
+    """What one source's render must say, paragraph by paragraph.
+
+    The render from a source's answers must equal that source's text. The
+    only differences allowed are exact spans:
+
+    * base source, from the plan: a span ``remove_scaffolding`` removes, an
+      inline ``remove_alternative`` (``[s]``), the outer brackets of a
+      bracketed option written as one inline tag, and a form placeholder
+      (``[…]``, ``____``) a ``wrap_variable`` fills, which must read the
+      answer exactly as printed;
+    * another source: the span a ``one_off`` decision cites in this source,
+      where the base's text stands instead.
+
+    Conditions, loops (``loop_rows``, and the further units a loop folds in
+    as block ``remove_alternative``) and precedent values change nothing: the
+    rendered content must be the source's content. KNOWN is per span, never
+    "a row cites this paragraph".
+    """
 
     def __init__(self, source_id: str, plan, table, displays: dict[str, str]) -> None:
         self.sid = source_id
         self.displays = displays
-        self.entries: dict[str, list] = {}
-        self.covered: dict[str, list[str]] = {}
+        self.spans: dict[str, list] = {}
+        self.one_off: list[tuple[str, str, str, str]] = []  # pid, this, base, row
         self.base = plan is not None and plan.base_source_id == source_id
         if self.base:
             for e in plan.entries:
-                self.entries.setdefault(e.paragraph_id, []).append(e)
-                if e.end_paragraph_id and e.end_paragraph_id != e.paragraph_id:
-                    for pid in _pid_range(e.paragraph_id, e.end_paragraph_id):
-                        self.covered.setdefault(pid, []).append(e.row_id)
-        self.one_off: dict[str, list[str]] = {}
-        if table is not None:
+                self.spans.setdefault(e.paragraph_id, []).append(e)
+        elif table is not None and plan is not None:
             from coquill_engine.authoring.proposal import effective_class
 
             for row in table.rows:
-                if effective_class(row) not in ("one_off", "rejected"):
+                if effective_class(row) != "one_off":
                     continue
+                base_text = next(
+                    (
+                        ev.text
+                        for ev in row.evidence
+                        if ev.source_id == plan.base_source_id
+                    ),
+                    "",
+                )
                 for ev in row.evidence:
-                    if ev.source_id == source_id:
-                        self.one_off.setdefault(ev.paragraph_id, []).append(row.id)
+                    if ev.source_id == source_id and ev.text:
+                        self.one_off.append(
+                            (ev.paragraph_id, ev.text, base_text, row.id)
+                        )
 
-    def label(self, pid: str | None, before: str | None, after: str | None):
-        """-> (label, reason)."""
-        if before is not None and after is not None and before.strip() == after.strip():
-            return "NOISE", "edge whitespace"
-        if pid is None:
-            return "UNEXPECTED", None
-        if pid in self.covered:
-            return "KNOWN", ", ".join(sorted(set(self.covered[pid])))
-        entries = self.entries.get(pid, [])
-        if entries:
-            rows = ", ".join(sorted({e.row_id for e in entries}))
-            if any(e.op in _TEXT_OPS or "{%" in (e.tag or "") for e in entries):
-                return "KNOWN", rows
-            if before is not None and after is not None:
-                expected = self._expected(before, entries)
-                if expected is not None and expected == after:
-                    return "KNOWN", rows
-                if expected is not None and expected.strip() == after.strip():
-                    return "NOISE", "edge whitespace"
-            return "UNEXPECTED", f"differs from plan rows {rows}"
-        if pid in self.one_off:
-            return "KNOWN", ", ".join(sorted(set(self.one_off[pid])))
-        return "UNEXPECTED", None
-
-    def _expected(self, before: str, entries) -> str | None:
-        text = before
-        for e in sorted(entries, key=lambda e: e.span[0], reverse=True):
-            if e.op != "wrap_variable" or not _SCAFFOLD.match(e.literal or ""):
+    def _sub(self, e, text: str):
+        """(start, end, replacement) for one plan entry, or None."""
+        s, end = e.span
+        if text[s:end] != e.literal:
+            return None
+        lit = e.literal or ""
+        if e.op == "remove_scaffolding":
+            return s, end, ""
+        if e.op == "remove_alternative":
+            return None if e.block in ("p", "tr", "tc") else (s, end, "")
+        if e.op == "wrap_variable":
+            if "{%" in (e.tag or ""):
+                if len(lit) >= 2 and lit[0] == "[" and lit[-1] == "]":
+                    return s, end, lit[1:-1]
                 return None
-            m = _TAG_NAME.search(e.tag or "")
-            if m is None or m.group(1) not in self.displays:
-                return None
-            if text[e.span[0] : e.span[1]] != e.literal:
-                return None
-            text = text[: e.span[0]] + self.displays[m.group(1)] + text[e.span[1] :]
-        return text
+            if _SCAFFOLD.match(lit):
+                m = _TAG_NAME.search(e.tag or "")
+                if m is not None and m.group(1) in self.displays:
+                    return s, end, self.displays[m.group(1)]
+            return None
+        return None
+
+    def expected(self, pid: str, text: str) -> tuple[str, list[str]]:
+        """(expected text, row ids whose spans changed it)."""
+        rows: list[str] = []
+        subs = []
+        for e in self.spans.get(pid, []):
+            sub = self._sub(e, text)
+            if sub is not None:
+                subs.append((*sub, e.row_id))
+        taken: list[tuple[int, int]] = []
+        out = text
+        for s, end, rep, row in sorted(subs, key=lambda x: (-x[0], x[1])):
+            if any(s < b and a < end for a, b in taken):
+                continue
+            taken.append((s, end))
+            out = out[:s] + rep + out[end:]
+            rows.append(row)
+        for opid, this, base_text, row in self.one_off:
+            if opid == pid and this in out:
+                out = out.replace(this, base_text, 1)
+                rows.append(row)
+        return out, sorted(set(rows))
 
 
-def _pid_range(first: str, last: str) -> list[str]:
-    head, _, a = first.rpartition("/")
-    head2, _, b = last.rpartition("/")
-    if head != head2 or not (a.isdigit() and b.isdigit()):
-        return [first, last]
-    return [f"{head}/{i:04d}" for i in range(int(a), int(b) + 1)]
-
-
-def compare(source: Path, render: Path, labeller: _Labeller) -> list:
-    """Deviations of ``render`` from ``source``."""
+def _dev(part, index, pid, kind, before, after, label, reason):
     from coquill_engine.schema.authoring import Deviation
     from coquill_engine.schema.common import SourceLocation
 
-    devs: list[Deviation] = []
-    with zipfile.ZipFile(source) as zs, zipfile.ZipFile(render) as zr:
-        s_names, r_names = set(zs.namelist()), set(zr.namelist())
-        stories = sorted(n for n in s_names | r_names if _STORY.match(n))
-        for part in stories:
-            story = _story_name(part)
-            if part not in s_names or part not in r_names:
-                devs.append(
-                    _dev(
-                        part,
-                        None,
-                        None,
-                        "part",
-                        part if part in s_names else None,
-                        part if part in r_names else None,
-                        labeller,
-                        None,
-                    )
-                )
-                continue
-            s_root = ET.fromstring(zs.read(part))
-            r_root = ET.fromstring(zr.read(part))
-            devs += _compare_story(part, story, s_root, r_root, labeller)
-            if _tables(s_root) != _tables(r_root):
-                devs.append(
-                    _dev(
-                        part,
-                        None,
-                        None,
-                        "table",
-                        str(_tables(s_root)),
-                        str(_tables(r_root)),
-                        labeller,
-                        None,
-                        force=_has_rows(labeller),
-                    )
-                )
-            if _sections(s_root) != _sections(r_root):
-                devs.append(
-                    _dev(
-                        part,
-                        None,
-                        None,
-                        "section",
-                        "section properties",
-                        "changed",
-                        labeller,
-                        None,
-                    )
-                )
-        for name in sorted(s_names | r_names):
-            if _STORY.match(name):
-                continue
-            a = zs.read(name) if name in s_names else None
-            b = zr.read(name) if name in r_names else None
-            if a == b:
-                continue
-            if _SCRUB_PARTS.match(name):
-                devs.append(
-                    Deviation(
-                        location=SourceLocation(part=name, story=_other()),
-                        kind="part",
-                        before=None if a is None else f"{len(a)} bytes",
-                        after=None if b is None else f"{len(b)} bytes",
-                        label="NOISE",
-                        reason="metadata scrub (ENG-18)",
-                    )
-                )
-            else:
-                devs.append(
-                    Deviation(
-                        location=SourceLocation(part=name, story=_other()),
-                        kind="part",
-                        before=None if a is None else f"{len(a)} bytes",
-                        after=None if b is None else f"{len(b)} bytes",
-                        label="UNEXPECTED",
-                        reason=None,
-                    )
-                )
-    return devs
-
-
-def _has_rows(labeller: _Labeller) -> bool:
-    return any(
-        e.op == "loop_rows" or e.block in ("tr", "tc")
-        for es in labeller.entries.values()
-        for e in es
-    )
-
-
-def _other():
-    from coquill_engine.schema.common import Story
-
-    return Story.OTHER
-
-
-def _dev(part, index, pid, kind, before, after, labeller, _p, *, force=None):
-    from coquill_engine.schema.authoring import Deviation
-    from coquill_engine.schema.common import SourceLocation
-
-    if force is True:
-        label, reason = "KNOWN", "loop or row plan entry"
-    elif kind in ("text", "text_whitespace_only"):
-        label, reason = labeller.label(pid, before, after)
-    else:
-        label, reason = labeller.label(pid, None, None)
-    if kind == "text" and label == "NOISE":
-        kind = "text_whitespace_only"
     return Deviation(
         location=SourceLocation(
             part=part,
@@ -404,56 +317,160 @@ def _dev(part, index, pid, kind, before, after, labeller, _p, *, force=None):
     )
 
 
-def _compare_story(part, story, s_root, r_root, labeller) -> list:
-    s = [_Para(i, p) for i, p in enumerate(s_root.iter(w("p")))]
-    r = [_Para(i, p) for i, p in enumerate(r_root.iter(w("p")))]
-    sid = labeller.sid
+def _xml_equal(a: bytes, b: bytes) -> bool:
+    """XML parts compare canonically (C14N): a re-serialised declaration,
+    quotes or line ends are not a difference."""
+    from coquill_engine.word import ox
 
-    def pid(i: int) -> str:
-        return f"{sid}/{story}/{i:04d}"
+    try:
+        return ox.c14n(ox.parse_xml(a)) == ox.c14n(ox.parse_xml(b))
+    except Exception:  # noqa: BLE001 - not well-formed: fall back to bytes
+        return a == b
 
+
+def compare(source: Path, render: Path, expect: Expectation) -> list:
+    """Deviations of ``render`` from ``source`` (DESIGN §12.6, as amended)."""
     devs = []
-    sm = SequenceMatcher(None, [p.text for p in s], [p.text for p in r], autojunk=False)
-    for op, i1, i2, j1, j2 in sm.get_opcodes():
-        if op == "equal":
-            for a, b in zip(s[i1:i2], r[j1:j2]):
-                devs += _compare_equal(part, a, b, pid(a.index), labeller)
-            continue
-        pairs = list(zip(range(i1, i2), range(j1, j2)))
-        for i, j in pairs:
+    with zipfile.ZipFile(source) as zs, zipfile.ZipFile(render) as zr:
+        s_names, r_names = set(zs.namelist()), set(zr.namelist())
+        for part in sorted(n for n in s_names | r_names if _STORY.match(n)):
+            if part not in s_names or part not in r_names:
+                devs.append(
+                    _dev(
+                        part,
+                        None,
+                        None,
+                        "part",
+                        part if part in s_names else None,
+                        part if part in r_names else None,
+                        "UNEXPECTED",
+                        None,
+                    )
+                )
+                continue
+            s_root = ET.fromstring(zs.read(part))
+            r_root = ET.fromstring(zr.read(part))
+            devs += _compare_story(part, _story_name(part), s_root, r_root, expect)
+            if _tables(s_root) != _tables(r_root):
+                devs.append(
+                    _dev(
+                        part,
+                        None,
+                        None,
+                        "table",
+                        str(_tables(s_root)),
+                        str(_tables(r_root)),
+                        "UNEXPECTED",
+                        None,
+                    )
+                )
+            if _sections(s_root) != _sections(r_root):
+                devs.append(
+                    _dev(
+                        part,
+                        None,
+                        None,
+                        "section",
+                        "section properties",
+                        "changed",
+                        "UNEXPECTED",
+                        None,
+                    )
+                )
+        for name in sorted(s_names | r_names):
+            if _STORY.match(name):
+                continue
+            a = zs.read(name) if name in s_names else None
+            b = zr.read(name) if name in r_names else None
+            if a == b:
+                continue
+            if (
+                a is not None
+                and b is not None
+                and name.endswith((".xml", ".rels"))
+                and _xml_equal(a, b)
+            ):
+                continue
+            noise = bool(_SCRUB_PARTS.match(name))
             devs.append(
-                _dev(part, i, pid(i), "text", s[i].text, r[j].text, labeller, None)
-            )
-        for i in range(i1 + len(pairs), i2):
-            devs.append(_dev(part, i, pid(i), "text", s[i].text, None, labeller, None))
-        for j in range(j1 + len(pairs), j2):
-            # A paragraph only the render has: explained by the paragraph
-            # before or after it in the source.
-            near = [k for k in (i2 - 1, i2) if 0 <= k < len(s)]
-            label_pid = next(
-                (
-                    pid(k)
-                    for k in near
-                    if pid(k) in labeller.covered or pid(k) in labeller.entries
-                ),
-                None,
-            )
-            devs.append(
-                _dev(part, None, label_pid, "text", None, r[j].text, labeller, None)
+                _dev(
+                    name,
+                    None,
+                    None,
+                    "part",
+                    None if a is None else f"{len(a)} bytes",
+                    None if b is None else f"{len(b)} bytes",
+                    "NOISE" if noise else "UNEXPECTED",
+                    "metadata scrub (ENG-18)" if noise else None,
+                )
             )
     return devs
 
 
-def _compare_equal(part, a: _Para, b: _Para, pid: str, labeller) -> list:
+def _compare_story(part, story, s_root, r_root, expect: Expectation) -> list:
+    s = [_Para(i, p) for i, p in enumerate(s_root.iter(w("p")))]
+    r = [_Para(i, p) for i, p in enumerate(r_root.iter(w("p")))]
+
+    def pid(i: int) -> str:
+        return f"{expect.sid}/{story}/{i:04d}"
+
+    exp = [expect.expected(pid(p.index), p.text) for p in s]
+    devs = []
+
+    def judge(i: int, rendered: str | None):
+        want, rows = exp[i]
+        src = s[i].text
+        if rendered is None:  # the paragraph is not in the render
+            if want == "":
+                return _dev(
+                    part, i, pid(i), "text", src, None, "KNOWN", ", ".join(rows)
+                )
+            return _dev(part, i, pid(i), "text", src, None, "UNEXPECTED", None)
+        if rendered == want:
+            if rendered == src:
+                return None
+            return _dev(
+                part, i, pid(i), "text", src, rendered, "KNOWN", ", ".join(rows)
+            )
+        if rendered.strip() == want.strip():
+            return _dev(
+                part,
+                i,
+                pid(i),
+                "text_whitespace_only",
+                src,
+                rendered,
+                "NOISE",
+                "edge whitespace",
+            )
+        why = f"expected {_short(want)}" if want != src else None
+        return _dev(part, i, pid(i), "text", src, rendered, "UNEXPECTED", why)
+
+    sm = SequenceMatcher(None, [t for t, _ in exp], [p.text for p in r], autojunk=False)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        pairs = list(zip(range(i1, i2), range(j1, j2)))
+        for i, j in pairs:
+            d = judge(i, r[j].text)
+            if d is not None:
+                devs.append(d)
+            if s[i].text == r[j].text:
+                devs += _compare_equal(part, s[i], r[j], pid(i))
+        for i in range(i1 + len(pairs), i2):
+            devs.append(judge(i, None))
+        for j in range(j1 + len(pairs), j2):
+            devs.append(
+                _dev(part, None, None, "text", None, r[j].text, "UNEXPECTED", None)
+            )
+    return devs
+
+
+def _compare_equal(part, a: _Para, b: _Para, pid: str) -> list:
     devs = []
     fa = [f for _, f in a.chars]
     fb = [f for _, f in b.chars]
     if fa != fb:
-        k = (
-            next(i for i, (x, y) in enumerate(zip(fa, fb)) if x != y)
-            if any(x != y for x, y in zip(fa, fb))
-            else min(len(fa), len(fb))
-        )
+        diffs = [i for i, (x, y) in enumerate(zip(fa, fb)) if x != y]
+        k = diffs[0] if diffs else min(len(fa), len(fb))
         devs.append(
             _dev(
                 part,
@@ -462,16 +479,16 @@ def _compare_equal(part, a: _Para, b: _Para, pid: str, labeller) -> list:
                 "formatting",
                 f"at {k}: {fa[k] if k < len(fa) else ''}",
                 f"at {k}: {fb[k] if k < len(fb) else ''}",
-                labeller,
+                "UNEXPECTED",
                 None,
             )
         )
     if a.numpr != b.numpr:
         devs.append(
-            _dev(part, a.index, pid, "numbering", a.numpr, b.numpr, labeller, None)
+            _dev(part, a.index, pid, "numbering", a.numpr, b.numpr, "UNEXPECTED", None)
         )
     if a.ppr != b.ppr:
-        devs.append(_dev(part, a.index, pid, "ppr", a.ppr, b.ppr, labeller, None))
+        devs.append(_dev(part, a.index, pid, "ppr", a.ppr, b.ppr, "UNEXPECTED", None))
     return devs
 
 
@@ -526,6 +543,29 @@ def _para_map(source: Path, render: Path, part: str) -> dict[int, str]:
     return out
 
 
+def _removed_brackets(text: str, entries) -> int:
+    """How many ``[`` of the source paragraph the plan takes out: every
+    position inside a removal span or a filled placeholder, and the opening
+    bracket of a bracketed option written as one inline tag; counted once
+    each (a ``wrap_condition`` removes nothing)."""
+    gone: set[int] = set()
+    for e in entries:
+        s, end = e.span
+        if text[s:end] != e.literal:
+            continue
+        lit = e.literal or ""
+        if e.op == "remove_scaffolding" or (
+            e.op == "remove_alternative" and e.block not in ("p", "tr", "tc")
+        ):
+            gone.update(range(s, end))
+        elif e.op == "wrap_variable" and "{%" in (e.tag or ""):
+            if lit.startswith("[") and lit.endswith("]"):
+                gone.add(s)
+        elif e.op == "wrap_variable" and _SCAFFOLD.match(lit):
+            gone.update(range(s, end))
+    return sum(1 for k in gone if 0 <= k < len(text) and text[k] == "[")
+
+
 def scaffold_survivors(base: Path, render: Path, plan, table, where: str) -> list:
     """UNEXPECTED deviations for every plan row whose scaffolding (brackets,
     blanks) is still in a proving render at that row's paragraph. This does
@@ -542,6 +582,11 @@ def scaffold_survivors(base: Path, render: Path, plan, table, where: str) -> lis
     out = []
     seen = set()
     by_para: dict[tuple[str, int], list] = {}
+    plan_by_para: dict[tuple[str, int], list] = {}
+    for entry in plan.entries:
+        _sid, _story, _idx = entry.paragraph_id.split("/")
+        _part = "word/document.xml" if _story == "body" else f"word/{_story}.xml"
+        plan_by_para.setdefault((_part, int(_idx)), []).append(entry)
     for entry in plan.entries:
         if not _is_scaffold(entry, signals):
             continue
@@ -587,9 +632,7 @@ def scaffold_survivors(base: Path, render: Path, plan, table, where: str) -> lis
         if rendered is None:
             continue
         source = src_text[part].get(i, "")
-        removed = sum(
-            (e.literal or "").count("[") for e in entries if _is_scaffold(e, signals)
-        )
+        removed = _removed_brackets(source, plan_by_para.get((part, i), []))
         if rendered.count("[") > source.count("[") - removed:
             pid = entries[0].paragraph_id
             if any(d.location.path == pid for d in out):
@@ -683,12 +726,19 @@ def _displays(job, compiled) -> dict[str, str]:
 
 
 def gate_choices(compiled) -> dict[str, list[Any]]:
-    """Top-level boolean and choice fields the template tests -> their values."""
+    """Top-level boolean and choice fields the template tests, and every
+    choice that prints its label (overlay wording the author must read) ->
+    their values."""
     from coquill_engine.render.checks import tested_names
     from coquill_engine.schema.common import FieldType
 
     out: dict[str, list[Any]] = {}
-    for name in sorted(tested_names(compiled)):
+    printed = {
+        n
+        for n, s in compiled.fields.items()
+        if s.type is FieldType.CHOICE and s.display == "label"
+    }
+    for name in sorted(tested_names(compiled) | printed):
         spec = compiled.fields.get(name)
         if spec is None:
             continue
@@ -832,9 +882,9 @@ def prove(ws, answers: dict, *, now: str):
         files.append(str(docx.relative_to(ws.dir)))
         result = RoundTripResult(source_id=sid, answers_file=rel)
         if not adopted:
-            labeller = _Labeller(sid, plan, table, _displays(job, compiled))
+            expect = Expectation(sid, plan, table, _displays(job, compiled))
             result.deviations = compare(
-                ws.dir / "sources" / f"{sid}.docx", docx, labeller
+                ws.dir / "sources" / f"{sid}.docx", docx, expect
             )
         report.results.append(result)
         if base_docx is not None:

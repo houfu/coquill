@@ -14,7 +14,10 @@ pytest.importorskip("lxml")
 
 @pytest.fixture(autouse=True)
 def _now(monkeypatch):
+    from test_prove_support import skip_gate1_record
+
     monkeypatch.setenv("COQUILL_NOW", NOW)
+    skip_gate1_record(monkeypatch)
 
 
 def cli(paths, argv, body, tmp_path):
@@ -129,7 +132,10 @@ def test_wrapper_body_keys_are_checked():
         {"coquill": "3"},
         ["a"],
         None,
+        {},
     )
-    assert split_body({"coquill": "3"}) == ({"coquill": "3"}, [], None)
+    assert split_body({"coquill": "3"}) == ({"coquill": "3"}, [], None, {})
+    with pytest.raises(GrammarError):
+        split_body({"overlay": {}, "wording_origins": {"fields.x.format": "model"}})
     with pytest.raises(GrammarError):
         split_body({"overlay": {}, "accept_all": True})

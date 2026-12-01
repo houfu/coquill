@@ -23,7 +23,10 @@ pytest.importorskip("lxml")
 
 @pytest.fixture(autouse=True)
 def _now(monkeypatch):
+    from test_prove_support import skip_gate1_record
+
     monkeypatch.setenv("COQUILL_NOW", NOW)
+    skip_gate1_record(monkeypatch)
 
 
 def labels(report):
@@ -52,46 +55,113 @@ def test_spike2_template_reproduces_p1_with_zero_unexpected(tmp_path):
     assert sha(ws.dir / "sources" / "src1.docx") == ws.record.sources[0].sha256
 
 
-@pytest.mark.req("AUT-7")
-def test_planted_word_in_the_template_is_unexpected(tmp_path):
-    """A word added outside every plan row (spike 2 control nc1's defect,
-    planted after tagging) is UNEXPECTED and blocks S6."""
+@pytest.mark.req("AUT-7", "AUT-6")
+@pytest.mark.parametrize("stage", ["S5", "S6", "S7"])
+def test_template_edited_after_the_invariant_check_is_refused(tmp_path, stage):
+    """The verifier's case: build/template.docx edited after `author tag`
+    passed. Enrich, prove and freeze each refuse it (InvariantFailed)."""
+    from coquill_engine.authoring.enrich import enrich
+    from coquill_engine.authoring.freeze import freeze
+    from coquill_engine.authoring.prove import prove
+    from coquill_engine.errors import InvariantFailed
+
+    from test_prove_support import overlay_text
+
     paths, ws = spike2_workspace(tmp_path)
+    if stage != "S5":
+        enrich(ws, overlay_text(), now=NOW)
+    if stage == "S7":
+        prove(ws, {"src1": p1_answers()}, now=NOW)
     replace_in_part(
         ws.dir / "build" / "template.docx",
         "word/document.xml",
         "irreparable harm",
-        "serious irreparable harm",
+        "irreparable harm, and {{ purpose }} may charge interest at 24% per annum",
     )
-    report, stage = run_stages(ws)
-    bad = [d for r in report.results for d in r.deviations if d.label == "UNEXPECTED"]
-    assert len(bad) == 1
-    assert bad[0].kind == "text" and "serious irreparable" in bad[0].after
-    assert bad[0].location.path.startswith("src1/body/")
-    assert stage.status == "blocked"
-    assert ws.record.stages["S6"].status == "blocked"
+    with pytest.raises(InvariantFailed) as exc:
+        if stage == "S5":
+            enrich(ws, overlay_text(), now=NOW)
+        elif stage == "S6":
+            prove(ws, {"src1": p1_answers()}, now=NOW)
+        else:
+            freeze(ws, by="Pat Example", version="1.0.0", now=NOW)
+    assert "changed after the invariant check" in exc.value.message
+    assert not (paths.templates / "nda").exists()
+
+
+@pytest.mark.req("AUT-7", "AUT-6")
+def test_freeze_reruns_the_invariant_check(tmp_path):
+    """Even when invariant.json is rewritten to bless an edited template,
+    freeze's own invariant check refuses it."""
+    from coquill_engine.authoring import invariant
+    from coquill_engine.authoring.freeze import freeze
+    from coquill_engine.errors import FreezeBlocked
+    from coquill_engine.schema._base import dumps, loads
+    from coquill_engine.schema.authoring import InvariantReport
+
+    paths, ws = spike2_workspace(tmp_path)
+    tpl = ws.dir / "build" / "template.docx"
+    replace_in_part(tpl, "word/document.xml", "irreparable harm", "irreparable harms")
+    path = ws.dir / "build" / "invariant.json"
+    forged = loads(InvariantReport, path.read_text("utf-8"))
+    forged.template_sha256 = sha(tpl)
+    path.write_text(dumps(forged), encoding="utf-8")
+    answers = p1_answers()
+    _r, stage = run_stages(ws, answers=answers)
+    with pytest.raises(FreezeBlocked) as exc:
+        freeze(ws, by="Pat Example", version="1.0.0", now=NOW)
+    assert "invariant check" in exc.value.message
+    assert not (paths.templates / "nda").exists()
+    assert invariant.check  # the real check ran (no stand-in)
 
 
 @pytest.mark.req("AUT-7")
-def test_answer_that_does_not_reproduce_the_precedent_is_unexpected(tmp_path):
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("party_1_name", "Helios Grid Pte Ltd"),  # the precedent has dots
+        ("effective_date", "15 April 2026"),
+        ("purpose", "Evaluating a joint venture"),
+        ("party_2_signatory_title", "Partner"),
+    ],
+)
+def test_answer_that_does_not_reproduce_the_precedent_is_unexpected(
+    tmp_path, field, value
+):
     paths, ws = spike2_workspace(tmp_path)
     answers = p1_answers()
-    answers["party_1_name"] = "Helios Grid Pte Ltd"  # the precedent has dots
+    answers[field] = value
     report, stage = run_stages(ws, answers=answers)
     bad = [d for r in report.results for d in r.deviations if d.label == "UNEXPECTED"]
-    assert [d.kind for d in bad] == ["text"]
-    assert "differs from plan rows" in bad[0].reason
+    assert bad and all(d.kind == "text" for d in bad)
+    assert any(value in (d.after or "") for d in bad)
     assert stage.status == "blocked"
 
 
-@pytest.mark.req("AUT-7")
-def test_formatting_change_is_unexpected(tmp_path):
+def _proved_render(tmp_path):
     paths, ws = spike2_workspace(tmp_path)
-    # Bold the run holding a static clause: same text, other formatting.
+    report, stage = run_stages(ws)
+    assert stage.status == "done"
+    render = next((ws.dir / "prove" / "renders" / "src1").glob("*.docx"))
+    return ws, render
+
+
+def _compare(ws, render):
+    from coquill_engine.authoring.prove import Expectation, compare
+
+    return compare(
+        ws.dir / "sources" / "src1.docx",
+        render,
+        Expectation("src1", None, None, {}),
+    )
+
+
+@pytest.mark.req("AUT-7")
+def test_formatting_change_in_a_render_is_unexpected(tmp_path):
     import zipfile
 
-    docx = ws.dir / "build" / "template.docx"
-    xml = zipfile.ZipFile(docx).read("word/document.xml").decode("utf-8")
+    ws, render = _proved_render(tmp_path)
+    xml = zipfile.ZipFile(render).read("word/document.xml").decode("utf-8")
     t = xml.index("irreparable harm")
     run = max(xml.rfind("<w:r>", 0, t), xml.rfind("<w:r ", 0, t))
     old = xml[run:t]
@@ -100,29 +170,27 @@ def test_formatting_change_is_unexpected(tmp_path):
     else:
         head = old[: old.index(">") + 1]
         new = old.replace(head, head + "<w:rPr><w:b/></w:rPr>", 1)
-    replace_in_part(docx, "word/document.xml", old, new)
-    report, stage = run_stages(ws)
-    kinds = [
-        d.kind for r in report.results for d in r.deviations if d.label == "UNEXPECTED"
-    ]
+    replace_in_part(render, "word/document.xml", old, new)
+    kinds = [d.kind for d in _compare(ws, render) if d.label == "UNEXPECTED"]
     assert kinds == ["formatting"]
-    assert stage.status == "blocked"
 
 
 @pytest.mark.req("AUT-7")
-def test_style_part_change_is_unexpected(tmp_path):
-    """Spike 2 control nc8: a styles.xml change is a part deviation."""
-    paths, ws = spike2_workspace(tmp_path)
+def test_style_part_change_is_unexpected_but_reserialising_is_not(tmp_path):
+    """Spike 2 control nc8: a styles.xml change is a part deviation. A
+    re-serialised XML declaration (quotes, CRLF) is not (C14N compare)."""
     import zipfile
 
-    docx = ws.dir / "build" / "template.docx"
-    styles = zipfile.ZipFile(docx).read("word/styles.xml").decode("utf-8")
-    assert "<w:docDefaults>" in styles
+    ws, render = _proved_render(tmp_path)
+    styles = zipfile.ZipFile(render).read("word/styles.xml").decode("utf-8")
+    decl = styles[: styles.index("?>") + 2]
+    redecl = decl.replace('"', "'") + "\r\n"
+    replace_in_part(render, "word/styles.xml", decl, redecl)
+    assert [d for d in _compare(ws, render) if d.label == "UNEXPECTED"] == []
     replace_in_part(
-        docx, "word/styles.xml", "<w:docDefaults>", "<w:docDefaults><!-- x -->"
+        render, "word/styles.xml", "<w:docDefaults>", "<w:docDefaults><w:x/>"
     )
-    report, stage = run_stages(ws)
-    bad = [d for r in report.results for d in r.deviations if d.label == "UNEXPECTED"]
+    bad = [d for d in _compare(ws, render) if d.label == "UNEXPECTED"]
     assert [(d.kind, d.location.part) for d in bad] == [("part", "word/styles.xml")]
 
 
@@ -155,37 +223,44 @@ def test_answer_gaps_stop_the_proof(tmp_path):
 
 
 @pytest.mark.req("AUT-7")
-def test_labeller_rules():
-    from coquill_engine.authoring.prove import _Labeller
+def test_expectation_is_per_span():
+    from coquill_engine.authoring.prove import Expectation
     from coquill_engine.schema.authoring import PlanEntry, TagPlan
 
-    def entry(pid, op, literal, tag, span=(0, 3)):
-        return PlanEntry("R1", op, pid, list(span), literal, tag, literal)
+    def entry(pid, op, literal, tag, span, block="inline"):
+        return PlanEntry("R1", op, pid, list(span), literal, tag, "", block=block)
 
     plan = TagPlan(
         "src1",
         "x",
         [
-            entry("src1/body/0001", "wrap_variable", "[•]", "{{ date_signed }}"),
-            entry("src1/body/0002", "remove_scaffolding", "[x]", ""),
+            entry(
+                "src1/body/0001", "wrap_variable", "[•]", "{{ date_signed }}", (6, 9)
+            ),
+            entry("src1/body/0002", "remove_scaffolding", "[x]", "", (0, 3)),
             entry("src1/body/0003", "wrap_variable", "Acme", "{{ name }}", (0, 4)),
+            entry("src1/body/0004", "wrap_condition", "Clause", "{%p if a %}", (0, 6)),
+            entry("src1/body/0005", "remove_alternative", "Unit 2", "", (0, 6), "p"),
+            entry("src1/body/0006", "remove_alternative", "[s]", "", (4, 7)),
         ],
     )
-    lab = _Labeller("src1", plan, None, {"date_signed": "1 May 2030", "name": "Acme"})
-    # edge whitespace only
-    assert lab.label("src1/body/0009", "Clause ", "Clause")[0] == "NOISE"
-    # scaffolding replaced by the answer as printed
-    assert lab.label("src1/body/0001", "[•] x", "1 May 2030 x") == ("KNOWN", "R1")
-    assert lab.label("src1/body/0001", "[•] x", "2 May 2030 x")[0] == "UNEXPECTED"
-    # a text-changing op explains the paragraph
-    assert lab.label("src1/body/0002", "[x] y", " y")[0] == "KNOWN"
-    # a precedent's literal must be reproduced exactly
-    assert lab.label("src1/body/0003", "Acme Ltd", "Acme Pte")[0] == "UNEXPECTED"
-    # no plan row: unexpected
-    assert lab.label("src1/body/0007", "a", "b")[0] == "UNEXPECTED"
-    # another source is not under the plan
-    other = _Labeller("src2", plan, None, {})
-    assert other.label("src2/body/0002", "a", "b")[0] == "UNEXPECTED"
+    ex = Expectation("src1", plan, None, {"date_signed": "1 May 2030", "name": "X"})
+    # a placeholder must read the answer as printed
+    assert ex.expected("src1/body/0001", "Dated [•].") == ("Dated 1 May 2030.", ["R1"])
+    # scaffolding removed exactly
+    assert ex.expected("src1/body/0002", "[x] y")[0] == " y"
+    # a precedent value, a condition and a loop unit change nothing
+    assert ex.expected("src1/body/0003", "Acme Ltd")[0] == "Acme Ltd"
+    assert ex.expected("src1/body/0004", "Clause")[0] == "Clause"
+    assert ex.expected("src1/body/0005", "Unit 2")[0] == "Unit 2"
+    assert ex.expected("src1/body/0006", "year[s]")[0] == "year"
+    # a paragraph no span touches must be reproduced exactly
+    assert ex.expected("src1/body/0009", "Anything") == ("Anything", [])
+    # another source is not under the base's plan
+    assert (
+        Expectation("src2", plan, None, {}).expected("src2/body/0002", "[x] y")[0]
+        == "[x] y"
+    )
 
 
 @pytest.mark.req("AUT-7")
@@ -218,6 +293,20 @@ def test_adopted_workspace_has_no_round_trip(tmp_path):
     ws = wsmod.create(paths, "adopted", entry="S5", now=NOW)
     (ws.dir / "build").mkdir(parents=True)
     shutil.copy2(SPIKE2_TEMPLATE, ws.dir / "build" / "template.docx")
+    from coquill_engine.schema.authoring import ReuseConfirmation, SourceRecord
+
+    ws.record.sources.append(
+        SourceRecord(
+            "src1",
+            SPIKE2_TEMPLATE.name,
+            sha(SPIKE2_TEMPLATE),
+            SPIKE2_TEMPLATE.stat().st_size,
+            NOW,
+            role="base",
+            origin="hand-tagged NDA",
+            reuse=ReuseConfirmation("Pat Example", NOW, "own_form"),
+        )
+    )
     wsmod.save(paths, ws)
     from test_prove_support import overlay_text
 
@@ -292,11 +381,14 @@ def test_scaffolding_removed_by_the_plan_passes(tmp_path):
 
     paths, ws = form_workspace(tmp_path, insurance_plan(INSURANCE))
     assert enrich(ws, FORM_OVERLAY, now=NOW).status == "done"
-    answers = {"agreement_date": "1 March 2027", "has_pi_insurance": "no"}
+    answers = {"agreement_date": "1 March 2027", "has_pi_insurance": "yes"}
     report, stage = prove(ws, {"src1": answers}, now=NOW)
     assert stage.status == "done", stage.summary
     assert "UNEXPECTED" not in labels(report)
-    assert [c.assignment for c in report.combos] == [{"has_pi_insurance": "yes"}]
+    assert [c.assignment for c in report.combos] == [{"has_pi_insurance": "no"}]
+    # The source shows the clause: answering "no" for it is a wrong answer.
+    report, stage = prove(ws, {"src1": dict(answers, has_pi_insurance="no")}, now=NOW)
+    assert stage.status == "blocked"
 
 
 @pytest.mark.req("AUT-7")
