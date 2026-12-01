@@ -236,10 +236,6 @@ FIELD_LINK = (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD4: text inside a field instruction (w:instrText) is not searched for leaks",
-)
 @pytest.mark.req("AUT-9", "ENG-18")
 def test_rd4_a_client_name_in_a_field_instruction_is_a_leak(tmp_path):
     """RD4 a HYPERLINK field instruction holding `merlion` left in the template: freeze refuses (exit 13)."""
@@ -252,10 +248,6 @@ def test_rd4_a_client_name_in_a_field_instruction_is_a_leak(tmp_path):
 # ----------------------------------------------------------------------- RD6
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD6: a non-zip `~$draft.docx` kept in the pack crashes freeze with E_INTERNAL",
-)
 @pytest.mark.req("AUT-9", "ENG-18")
 def test_rd6_a_word_lock_file_in_the_pack_does_not_stop_freeze(tmp_path):
     """RD6 a Word lock file templates/<pack>/notes/~$draft.docx (not a zip): freeze does not crash and freezes ready."""
@@ -296,10 +288,6 @@ def cell_option(tmp_path, name):
     return root, cli
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD7: an option on the sole paragraph of a table cell takes the block form and enrich refuses it (DOC007)",
-)
 @pytest.mark.req("AUT-6", "AUT-7")
 def test_rd7_an_option_on_a_cells_only_paragraph_reaches_ready_and_fills(tmp_path):
     """RD7 option on the sole paragraph of a table cell with {true: '', false: words}: enrich lints without DOC007, prove and freeze pass, `yes` leaves an empty paragraph in the cell, `no` prints the clause."""
@@ -359,10 +347,6 @@ def bracket_option(tmp_path, name):
     return root, cli
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD8: a bracket paragraph reworded as an option proves UNEXPECTED (exit 13) with the clause shown",
-)
 @pytest.mark.req("AUT-5", "AUT-7")
 def test_rd8_a_reworded_bracket_option_proves_freezes_and_fills(tmp_path):
     """RD8 whole-paragraph bracket accepted as option {true: 'Time is critical.', false: ''}: prove with yes passes, freeze ready, fill yes prints the words, no prints nothing there."""

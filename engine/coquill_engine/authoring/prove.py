@@ -323,6 +323,16 @@ class Expectation:
         if text[s:end] != e.literal:
             return None
         lit = e.literal or ""
+        tag = e.tag or ""
+        if e.op == "wrap_variable" and tag and "{%" not in tag and "{{" not in tag:
+            # Bare words planned in place of the span (a bracket reworded as
+            # an option, inside its block condition): S6 expects exactly the
+            # author's recorded words there (DESIGN §25), nothing else.
+            row = self.rows.get(e.row_id)
+            words = (
+                set(row.decision.wording.values()) if row and row.decision else set()
+            )
+            return (s, end, tag) if tag in words else None
         if e.op == "remove_scaffolding":
             return s, end, ""
         if e.op == "remove_alternative":

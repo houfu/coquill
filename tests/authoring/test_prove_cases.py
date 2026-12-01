@@ -262,3 +262,38 @@ def test_on_a_form_a_wrong_choice_wording_is_still_unexpected(tmp_path):
         stop="prove",
     )
     assert done["prove"][0] != 0
+
+
+@pytest.mark.req("AUT-5", "AUT-7")
+@pytest.mark.parametrize("answer,ok", [("'yes'", True), ("'no'", False)])
+def test_a_bracket_reworded_as_an_option_proves_with_the_authors_words(
+    tmp_path, answer, ok
+):
+    """RD8 through the real commands: the optional clause reworded by the
+    author. 'yes' expects exactly the author's words and proves; on this
+    form recorded as a precedent, 'no' drops a clause the source shows and is
+    UNEXPECTED."""
+    root, cli = intake(tmp_path, f"rw{ok}", [FORM])
+    rid = _row(
+        root,
+        lambda r: (r["evidence"][0].get("text") or "").startswith(
+            "[The Supplier shall"
+        ),
+    )
+    special = dict(SPECIAL)
+    special[rid] = (
+        "{action: accept, class: option, name: has_pi_insurance, wording: "
+        "{'true': 'The Supplier keeps insurance.', 'false': ''}, "
+        f"wording_origin: author, {QA}}}"
+    )
+    rc, out = decide_all(root, cli, "t", special, ONE)
+    assert rc == 0, out[-800:]
+    assert stage(cli, "t", "tag")[0] == 0
+    done = run_stages(
+        cli,
+        answers=ANSWERS.replace("!end\n", f"  has_pi_insurance: {answer}\n!end\n"),
+        stop="prove",
+    )
+    assert (done["prove"][0] == 0) is ok, _err(done)
+    if not ok:
+        assert unexpected(root)

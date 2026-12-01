@@ -1234,6 +1234,24 @@ def gate1(ws):
                     "this block is only in another source; tagging cannot insert it "
                     "(reject it, or make the source that has it the base)",
                 )
+            elif (
+                basis == "presence"
+                and klass in ("option", "artefact")
+                and not removable(
+                    base.paragraphs,
+                    [
+                        e.paragraph_id
+                        for e in row.evidence
+                        if e.signal == "present" and e.source_id == base.source_id
+                    ],
+                )
+            ):
+                fail(
+                    row,
+                    "this block is every paragraph of its table cell, header, footer "
+                    "or note, which Word requires to keep a paragraph: it cannot be "
+                    "an option or removed",
+                )
             elif basis == "presence" and klass == "variable":
                 fail(
                     row, "a paragraph block is an option or an artefact, not a variable"
@@ -1485,6 +1503,35 @@ def _q_text(q: str) -> str:
     return GATE1_QUESTIONS[q]
 
 
+def _container(p) -> tuple | None:
+    """(part, container path) of a paragraph, from its structural path
+    (``document/tbl1/tr2/tc1/p0`` -> the cell); None when the model does not
+    say (paragraphs of foot/endnotes and text boxes carry no path)."""
+    path = p.location.path
+    if not path or "/" not in path or p.in_textbox:
+        return None
+    return (p.location.part, path.rsplit("/", 1)[0])
+
+
+def removable(paragraphs, ids) -> bool:
+    """True when removing the paragraphs ``ids`` leaves every container they
+    sit in (body, table cell, header, footer, note) at least one paragraph.
+    Unknown containers count as not removable: the inline form is always
+    valid Word, the block form is not where a paragraph is required."""
+    ids = set(ids)
+    touched = set()
+    for p in paragraphs:
+        if p.id in ids:
+            c = _container(p)
+            if c is None:
+                return False
+            touched.add(c)
+    if not touched:
+        return False
+    kept = {_container(p) for p in paragraphs if p.id not in ids}
+    return touched <= kept
+
+
 def _block_when_false(row, base) -> bool:
     """A paragraph block worded ``{true: "", false: <the block>}``: it prints
     when the option is false (``{%p if not name %}``, DESIGN §24)."""
@@ -1707,7 +1754,12 @@ def plan_entries(table, models, cs=None) -> list:
             continue  # a block accepted as a variable: no entry (gate1)
         s0, e0 = row.where.span
         lit = p.text[s0:e0]
-        whole = bool(lit.strip()) and lit.strip() == p.text.strip()
+        # the block form only where the paragraph may be removed (DESIGN §25)
+        whole = (
+            bool(lit.strip())
+            and lit.strip() == p.text.strip()
+            and removable(models[0].paragraphs, [p.id])
+        )
         if row.id in owner_rows and klass == "artefact":
             # an instruction with a row of its own: its whole extent goes
             ins = owner_rows[row.id]

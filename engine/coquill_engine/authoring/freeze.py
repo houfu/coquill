@@ -330,23 +330,37 @@ def _file_texts(
         if path.name.startswith(GENERATED):
             continue  # the engine's fictitious sample vocabulary only
         if path.suffix.lower() == ".docx":
-            with zipfile.ZipFile(path) as z:
-                for name in sorted(z.namelist()):
-                    data = z.read(name)
-                    raw = data.decode("utf-8", "replace")
-                    if _STORY_PART.match(name):
-                        try:
-                            text = _story_text(data)
-                        except Exception:  # noqa: BLE001 - not XML: as plain text
-                            text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
-                        out.append((f"{rel}:{name}", text, html.unescape(raw)))
-                    elif name.endswith((".xml", ".rels")):
-                        text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
-                        out.append((f"{rel}:{name}", text, html.unescape(raw)))
-                    else:
-                        out.append((f"{rel}:{name}", raw, ""))
-        else:
-            out.append((rel, path.read_bytes().decode("utf-8", "replace"), ""))
+            try:
+                out += _docx_texts(rel, path)
+                continue
+            except (zipfile.BadZipFile, OSError, KeyError):
+                pass  # not a Word package (a "~$" lock file): plain bytes below
+        out.append((rel, path.read_bytes().decode("utf-8", "replace"), ""))
+    return out
+
+
+def _docx_texts(rel: str, path: Path) -> list[tuple[str, str, str]]:
+    """One entry per part. A story part is searched twice, as separate
+    entries so the two readings never join into one match (DESIGN §25):
+    paragraph by paragraph with the runs joined (a value split across runs),
+    and with every tag replaced by a space (field instructions and any other
+    text node: a link target in a HYPERLINK field)."""
+    out = []
+    with zipfile.ZipFile(path) as z:
+        for name in sorted(z.namelist()):
+            data = z.read(name)
+            raw = data.decode("utf-8", "replace")
+            spaced = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+            if _STORY_PART.match(name):
+                try:
+                    out.append((f"{rel}:{name}", _story_text(data), ""))
+                except Exception:  # noqa: BLE001 - not XML: the spaced reading
+                    pass
+                out.append((f"{rel}:{name}", spaced, html.unescape(raw)))
+            elif name.endswith((".xml", ".rels")):
+                out.append((f"{rel}:{name}", spaced, html.unescape(raw)))
+            else:
+                out.append((f"{rel}:{name}", raw, ""))
     return out
 
 
@@ -394,6 +408,7 @@ def leak_check(
     """Findings: {file, matching, value, source_id, origin}."""
     prepared = [(g, *_needles(g, fixed)) for g in guarded]
     findings = []
+    merged: dict[tuple, dict] = {}
     for name, text, markup in _file_texts(pack_dir, extra):
         hay = f" {norm(text)} "
         full = f" {norm(text + ' ' + markup)} " if markup else hay
@@ -407,15 +422,20 @@ def leak_check(
             if amount and amount in nums:
                 hits.append(amount)
             if hits:
-                findings.append(
-                    {
-                        "file": name,
-                        "matching": sorted(set(hits)),
-                        "value": g.value,
-                        "source_id": g.source_id,
-                        "origin": g.origin,
-                    }
-                )
+                key = (name, g.value, g.source_id)
+                if key in merged:  # the same part read the other way
+                    merged[key]["matching"] = sorted(
+                        set(merged[key]["matching"]) | set(hits)
+                    )
+                    continue
+                merged[key] = {
+                    "file": name,
+                    "matching": sorted(set(hits)),
+                    "value": g.value,
+                    "source_id": g.source_id,
+                    "origin": g.origin,
+                }
+                findings.append(merged[key])
     return findings
 
 

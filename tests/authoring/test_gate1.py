@@ -1355,3 +1355,108 @@ def test_rc4_paragraph_block_printed_when_false(ws):
     )
     passed, gaps = prop.gate1(ws)
     assert not passed and "cannot be planned yet" in gaps[0]["reason"]
+
+
+# --- re-check (DESIGN §25, RD7): sole paragraph keeps the inline form --------
+
+
+def _cell_doc(tmp_path, cell_paras):
+    from test_align_support import para_xml, write_docx_parts
+
+    cell = "".join(para_xml(t) for t in cell_paras)
+    body = (
+        para_xml("AGREEMENT")
+        + '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>'
+        + '<w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid>'
+        + f'<w:tr><w:tc><w:tcPr><w:tcW w:w="9000" w:type="dxa"/></w:tcPr>{cell}'
+        + "</w:tc></w:tr></w:tbl>"
+        + para_xml("The Buyer shall pay.")
+    )
+    return write_docx_parts(tmp_path / "src.docx", body)
+
+
+@pytest.mark.req("AUT-4", "AUT-7")
+@pytest.mark.parametrize(
+    "where,cell,block",
+    [
+        ("cell", ["Time is of the essence."], False),
+        ("cell", ["Time is of the essence.", "Notes follow."], True),
+        ("header", None, False),
+    ],
+    ids=["sole-in-cell", "cell-with-sibling", "sole-in-header"],
+)
+def test_rd7_sole_paragraph_option_stays_inline(tmp_path, where, cell, block):
+    """A whole-paragraph option with one empty side: the block form only where
+    the paragraph may be removed; the only paragraph of a table cell or a
+    header keeps the inline form and stays, empty, on the empty branch."""
+    from coquill_engine.authoring import invariant, tagger
+    from test_align_support import para_xml, write_docx_parts
+
+    if where == "cell":
+        src = _cell_doc(tmp_path, cell)
+        pid = "src1/body/0001"
+    else:
+        src = write_docx_parts(
+            tmp_path / "src.docx",
+            para_xml("AGREEMENT") + para_xml("The Buyer shall pay."),
+            header_xml=para_xml("Time is of the essence."),
+        )
+        pid = "src1/header1/0000"
+    model = build_real(src, "src1")
+    assert any(p.id == pid for p in model.paragraphs), [p.id for p in model.paragraphs]
+    w = make_ws(tmp_path / "ws", [model])
+    prop.build_candidates(w)
+    add = {
+        "where": {"paragraph": pid},
+        "class": "option",
+        "name": "strict_time",
+        "wording": {"true": "", "false": "Time is of the essence."},
+        "wording_origin": "author",
+        "answers": ALL_Q,
+    }
+    prop.record_decisions(w, {"add": [add]}, by="J", now=NOW)
+    assert prop.gate1(w) == (True, [])
+    plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
+    assert any(e.block == "p" for e in plan.entries) is block, plan.entries
+    if not block:
+        assert [e.tag for e in plan.entries] == [
+            "{% if strict_time %}{% else %}Time is of the essence.{% endif %}"
+        ]
+    out = tmp_path / "template.docx"
+    tagger.apply_plan(src, plan, out)
+    assert invariant.check(src, out, plan).result == "PASS"
+    for value in (True, False):
+        rendered = tmp_path / f"{value}.docx"
+        texts = {
+            p.id: p.text
+            for p in [*_render_paragraphs(out, {"strict_time": value}, rendered)]
+        }
+        target = [t for i, t in texts.items() if i.split("/")[1] == pid.split("/")[1]]
+        if value is False:
+            assert "Time is of the essence." in target
+        elif not block:
+            assert "" in target  # the required paragraph stays, empty
+        else:
+            assert "Time is of the essence." not in target and "" not in target
+
+
+def _render_paragraphs(template, ctx, out):
+    from coquill_engine.expr.environment import make_environment
+    from coquill_engine.word import adapter
+
+    adapter.render(template, ctx, make_environment(), out)
+    return build_real(out, "src1").paragraphs
+
+
+@pytest.mark.req("AUT-4")
+def test_rd7_removable_knows_the_container(tmp_path):
+    """The only paragraph of a cell may not be removed; one of two may; a
+    body paragraph may; removing every paragraph of a cell may not."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    one = build_real(_cell_doc(tmp_path / "a", ["Only line."]), "src1").paragraphs
+    assert not prop.removable(one, ["src1/body/0001"])
+    assert prop.removable(one, ["src1/body/0000"])
+    two = build_real(_cell_doc(tmp_path / "b", ["A.", "B."]), "src1").paragraphs
+    assert prop.removable(two, ["src1/body/0001"])
+    assert not prop.removable(two, ["src1/body/0001", "src1/body/0002"])

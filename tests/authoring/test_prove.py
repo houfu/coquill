@@ -411,3 +411,44 @@ def test_a_form_with_no_accepted_bracket_or_blank_row_is_refused(tmp_path):
     with pytest.raises(StateConflict) as exc:
         prove(ws, {"src1": p1_answers()}, now=NOW)
     assert "recorded as a blank form" in exc.value.message
+
+
+@pytest.mark.req("AUT-7")
+def test_bare_words_planned_for_a_bracket_are_expected_exactly():
+    """RD8: a bracket reworded as an option is planned as the author's bare
+    words in a block; S6 expects exactly those words there, and other words
+    are UNEXPECTED."""
+    from types import SimpleNamespace
+
+    from coquill_engine.authoring.prove import Expectation
+    from coquill_engine.schema.authoring import Decision, PlanEntry, TagPlan
+
+    lit = "[Time is of the essence.]"
+    plan = TagPlan(
+        "src1",
+        "x",
+        [
+            PlanEntry(
+                "R1",
+                "wrap_variable",
+                "src1/body/0001",
+                [0, len(lit)],
+                lit,
+                "Time is critical.",
+                lit,
+            )
+        ],
+    )
+    row = SimpleNamespace(
+        id="R1",
+        decision=Decision(
+            "accept", "P", NOW, wording={"true": "Time is critical.", "false": ""}
+        ),
+        evidence=[],
+    )
+    table = SimpleNamespace(rows=[row])
+    ex = Expectation("src1", plan, table, {})
+    assert ex.expected("src1/body/0001", lit)[0] == "Time is critical."
+    row.decision.wording = {"true": "Time is short.", "false": ""}
+    ex = Expectation("src1", plan, table, {})
+    assert ex.expected("src1/body/0001", lit)[0] == lit  # not the author's words

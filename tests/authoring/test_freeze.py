@@ -889,3 +889,59 @@ def test_a_leak_ack_overrules_only_the_word_it_names():
         [finding], [{"value": "Merlion Robotics Pte. Ltd.", "reason": "z"}]
     )
     assert left == [] and done[0]["reason"] == "z"
+
+
+def _docx_with_field(path, instr: str) -> None:
+    W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    p = (
+        '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+        f'<w:r><w:instrText xml:space="preserve">{instr}</w:instrText></w:r>'
+        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        "<w:r><w:t>terms</w:t></w:r>"
+        '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>'
+    )
+    doc = (
+        f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{W}">'
+        f"<w:body>{p}</w:body></w:document>"
+    )
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", doc)
+
+
+@pytest.mark.req("AUT-8")
+@pytest.mark.parametrize(
+    "instr,leaks",
+    [
+        (' HYPERLINK "https://www.merlion.example/terms" ', True),
+        (' HYPERLINK "https://www.example.com/terms" ', False),
+    ],
+)
+def test_field_instructions_are_searched(tmp_path, instr, leaks):
+    """RD4: a story part is also read with every tag a space, so text in a
+    field instruction (a link target) is searched."""
+    from coquill_engine.authoring.freeze import Guarded, leak_check
+
+    root = tmp_path / "pack"
+    root.mkdir()
+    _docx_with_field(root / "t.docx", instr)
+    found = leak_check(
+        root, [Guarded("Merlion Robotics Pte Ltd", "src1", "R004")], fixed=set()
+    )
+    assert bool(found) is leaks
+    if leaks:  # one finding for the part, not one per reading
+        assert len(found) == 1 and found[0]["matching"] == ["merlion"]
+
+
+@pytest.mark.req("AUT-8")
+@pytest.mark.parametrize(
+    "content,leaks", [(b"\x00\x01 junk", False), (b"Merlion", True)]
+)
+def test_a_docx_that_is_not_a_zip_is_searched_as_bytes(tmp_path, content, leaks):
+    """RD6: a Word lock file (`~$draft.docx`) never stops freeze."""
+    from coquill_engine.authoring.freeze import Guarded, leak_check
+
+    root = tmp_path / "pack"
+    (root / "notes").mkdir(parents=True)
+    (root / "notes" / "~$draft.docx").write_bytes(content)
+    found = leak_check(root, [Guarded("Merlion Robotics", "src1", "R004")], fixed=set())
+    assert bool(found) is leaks

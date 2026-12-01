@@ -179,3 +179,61 @@ def write_docx(path: Path, paragraphs: list[str]) -> Path:
         for name, data in parts.items():
             z.writestr(name, data)
     return Path(path)
+
+
+def write_docx_parts(path: Path, body_xml: str, header_xml: str | None = None) -> Path:
+    """A minimal Word document from raw body XML (``w:`` prefix), with an
+    optional default header holding ``header_xml`` (its paragraphs)."""
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ct = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-'
+        'package.relationships+xml"/><Default Extension="xml" '
+        'ContentType="application/xml"/><Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.'
+        'wordprocessingml.document.main+xml"/>'
+    )
+    sect = "<w:sectPr/>"
+    parts = {}
+    if header_xml is not None:
+        ct += (
+            '<Override PartName="/word/header1.xml" ContentType="application/'
+            'vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>'
+        )
+        sect = f'<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/></w:sectPr>'
+        parts["word/_rels/document.xml.rels"] = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+            'relationships"><Relationship Id="rIdH" Type="http://schemas.'
+            'openxmlformats.org/officeDocument/2006/relationships/header" '
+            'Target="header1.xml"/></Relationships>'
+        )
+        parts["word/header1.xml"] = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<w:hdr xmlns:w="{w}" xmlns:r="{r}">{header_xml}</w:hdr>'
+        )
+    parts["[Content_Types].xml"] = ct + "</Types>"
+    parts["_rels/.rels"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+        'relationships"><Relationship Id="rId1" Type="http://schemas.'
+        'openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/></Relationships>'
+    )
+    parts["word/document.xml"] = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{w}" xmlns:r="{r}"><w:body>{body_xml}{sect}'
+        "</w:body></w:document>"
+    )
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    return Path(path)
+
+
+def para_xml(text: str) -> str:
+    from xml.sax.saxutils import escape
+
+    return f'<w:p><w:r><w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>'
