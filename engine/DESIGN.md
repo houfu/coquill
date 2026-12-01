@@ -1918,3 +1918,37 @@ Rules written before the fixes; pinned by `tests/verification/test_review_last_o
   option's span is the whole paragraph and exactly one side of its wording is empty, the tag is the
   block form (`{%p if name %}` or `{%p if not name %}` around the paragraph), so the empty branch
   removes the paragraph with its numbering and leaves no empty paragraph.
+
+## 25. Amendments after the re-check of §24's fixes (2026-12-02)
+
+Rules written before the fixes; pinned by `tests/verification/test_review_recheck_oracle.py` (RD1 to
+RD8). Each case below worked before §24's fixes and must work again, without reopening §24's cases.
+
+- **Empty-string tests claim nothing (RD1, RD2; refines §24).** A comparison with `''` contributes
+  nothing to a field's type: it does not make it text, boolean or a choice, and it does not stop other
+  tests from doing so. A field also compared with non-empty string literals is a choice as before
+  (`tier == 'gold'` beside `tier != ''`). A field with a bare truth test beside a `''` comparison
+  (`{% if x %}` and `{% if x != '' %}`) is text. A field tested only against `''` is text. This holds
+  the same for `==`, `!=`, an `elif` branch, a member of an `in` list, and an overlay rule or `when`.
+- **`iso` against a date (RD3; refines §24 "Filter result against a field").** A date value equals its
+  ISO string (§5.2), so `x|iso` compared with a date field or a date-shaped literal is allowed. Every
+  other text-class filter result against a non-text field stays TPL027.
+- **Leak search text (RD4, RD6; refines §24).** The story parts are searched twice: paragraph by
+  paragraph with runs joined, and as before with every tag replaced by a space, so text that is not in
+  a `w:t` node (a field instruction, a link target written in a field) is still searched. A kept pack
+  file that cannot be read as the format its name suggests (a `.docx` that is not a zip) is searched as
+  plain bytes and never stops freeze.
+- **Whole-paragraph option in a sole paragraph (RD7; refines §24).** The block form is used only where
+  a paragraph may be removed. When the paragraph is the only one in its table cell, header, footer,
+  footnote or endnote, the option keeps the inline form (the paragraph stays, empty on the empty
+  branch), because Word requires a paragraph there.
+- **Other words on a form (RD8).** A whole-paragraph bracket on a blank form accepted as an option whose
+  non-empty side is the author's own words (not the bracket's words) proves with either answer: S6
+  expects the author's words where the bracket was.
+- **Rules and the empty string (RD9).** An overlay rule's `check` or `when` that compares a skipped
+  value with `''` is evaluated, with the same result as in the template (§24): it is the one comparison
+  with a skipped value that is not "unknown".
+
+Recorded, not changed: a value split across two paragraphs or two table cells is still found by the
+tag-stripped search (a refusal the author can overrule); a kept root file named `coquill_generated_*`
+and a UTF-16 readme are not searched.
