@@ -351,3 +351,44 @@ def test_a_computed_gate_reading_a_pending_value_stays_unknown(tmp_path):
     from coquill_engine.values.display import PendingValue
 
     assert isinstance(draft["total"], PendingValue)
+
+
+# --- inputs to a computed gate (DESIGN §23, RB10) -------------------------------
+
+
+@pytest.mark.req("ENG-4", "ENG-10")
+def test_a_pending_input_of_a_computed_gate_is_a_pending_gate_on_a_draft(tmp_path):
+    from coquill_engine.render.checks import tested_names
+
+    template = make_docx(tmp_path / "g.docx", GATE_BODY)
+    ov = GATE_OV + '  big: "total * 2"\n'
+    compiled = compile_docx(template, ov, tmp=tmp_path)
+    assert {"total", "fee", "qty"} <= tested_names(compiled)
+    job = job_with({"fee": "50", "qty": entry(None, state=ValueState.PENDING)})
+    gaps = completeness(job, compiled, draft=True)
+    assert [(g.field, g.reason) for g in gaps] == [("qty", "pending_gate")]
+    d = jobdir(tmp_path)
+    with pytest.raises(IncompleteError):
+        render_job(job, compiled, template, d, pdf=False, draft=True)
+    assert listing(d) == ["job.job.json"]
+
+
+@pytest.mark.req("ENG-4", "ENG-10")
+def test_a_pending_value_read_only_by_a_printed_computed_value_still_drafts(tmp_path):
+    from coquill_engine.render.checks import tested_names
+
+    template = make_docx(
+        tmp_path / "p.docx", ["Fee {{ fee }} qty {{ qty }} total {{ total }}."]
+    )
+    compiled = compile_docx(
+        template,
+        "coquill: 3\nfields:\n  fee: {type: number}\n  qty: {type: number}\n"
+        'computed:\n  total: "fee * qty"\n',
+        tmp=tmp_path,
+    )
+    assert not {"fee", "qty"} & tested_names(compiled)
+    job = job_with({"fee": "50", "qty": entry(None, state=ValueState.PENDING)})
+    assert completeness(job, compiled, draft=True) == []
+    d = jobdir(tmp_path)
+    out = render_job(job, compiled, template, d, pdf=False, draft=True)
+    assert "total [PENDING: total]" in docx_text(d / out.outputs[0].path)

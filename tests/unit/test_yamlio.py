@@ -77,3 +77,43 @@ def test_may_stay_pending_loads_and_warns_ovl014(tmp_path):
         tmp_path, "coquill: 3\nfields:\n  notes: {may_stay_pending: false}\n"
     )
     assert not [f for f in none if f.code == "OVL014"]
+
+
+# --- DESIGN §23: the same judgement for JSON ------------------------------------
+
+
+@pytest.mark.req("ENG-19", "GEN-8")
+@pytest.mark.parametrize(
+    "text, key",
+    [
+        ('{"client": "Acme Pte Ltd", "fee": "100", "client": "Beta LLP"}', "client"),
+        ('{"items": [{"a": 1, "a": 2}]}', "a"),
+        ('{"outer": {"x": 1, "y": {"z": 1, "z": 2}}}', "z"),
+    ],
+    ids=["top_level", "in_list_item", "nested"],
+)
+def test_json_duplicate_key_refused(text, key):
+    with pytest.raises(DuplicateKey) as info:
+        yamlio.load_json(text, where="answers.json")
+    err = info.value
+    assert err.exit_code is ExitCode.INPUT_REFUSED and err.key == key
+    assert err.line is None and err.message.startswith("answers.json: ")
+
+
+@pytest.mark.req("ENG-19", "GEN-8")
+def test_json_without_duplicates_loads():
+    from decimal import Decimal
+
+    data = yamlio.load_json(
+        '{"client": "Acme", "fee": 100.5, "items": [{"a": 1}, {"a": 2}]}',
+        parse_float=Decimal,
+    )
+    assert data["fee"] == Decimal("100.5") and data["items"][1]["a"] == 2
+
+
+@pytest.mark.req("ENG-19")
+def test_yaml_duplicate_names_the_file():
+    with pytest.raises(DuplicateKey) as info:
+        yamlio.load("a: 1\na: 2\n", where="answers.yaml")
+    assert info.value.message.startswith("answers.yaml: `a` is given twice (line 2")
+    assert info.value.details["where"] == "answers.yaml"

@@ -461,9 +461,6 @@ def test_rb4_twin_a_value_that_is_also_fixed_template_text_does_not_block(tmp_pa
 JSON_BODY = ["Client {{ client }}. Fee {{ fee }}."]
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RB5: JSON answers are read without a duplicate-key check"
-)
 @pytest.mark.req("ENG-5", "GEN-8")
 def test_rb5_a_repeated_key_in_a_json_answers_file_is_refused(tmp_path):
     """RB5 `fill --answers a.json` with a repeated "client" key is refused (exit 5)."""
@@ -602,10 +599,6 @@ GATE_OV = (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB10: inputs to a computed gate are not gates, so no quote is required",
-)
 @pytest.mark.req("ENG-3", "GEN-15")
 def test_rb10_an_input_to_a_computed_gate_needs_quoted_words(tmp_path):
     """RB10 `fee: 50` sent without `!quote` is rejected like a directly tested field; with quotes it is accepted."""
@@ -618,10 +611,6 @@ def test_rb10_an_input_to_a_computed_gate_needs_quoted_words(tmp_path):
     assert jobfile(root, job)["scalars"].get("fee"), "fee was not stored"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB10: a pending input fails the render (exit 11) instead of a pending_gate gap",
-)
 @pytest.mark.req("ENG-3", "GEN-15")
 def test_rb10_a_pending_input_to_a_computed_gate_is_a_gap_not_a_render_failure(
     tmp_path,

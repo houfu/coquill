@@ -125,26 +125,39 @@ class BodyTooLarge(InputRefused):
 
 
 class DuplicateKey(InputRefused):
-    """A YAML mapping gives one key twice (``yamlio.load``). ``key`` and
-    ``line`` (1-based, of the second occurrence) are attributes and in
-    ``details``; ``first_line`` is the earlier one. In ``coquill.yaml`` the
-    overlay loader reports it as lint error OVL015 instead."""
+    """A YAML mapping or JSON object gives one key twice (``yamlio.load``,
+    ``yamlio.load_json``). ``key``, ``line`` (1-based, of the second
+    occurrence; None for JSON, whose parser gives no position) and
+    ``first_line`` are attributes and in ``details``; ``where`` names the file
+    or body. In ``coquill.yaml`` the overlay loader reports it as lint error
+    OVL015 instead."""
 
     code = "E_DUPLICATE_KEY"
 
     def __init__(
-        self, key: str, line: int, first_line: int, *, where: str = ""
+        self,
+        key: str,
+        line: int | None,
+        first_line: int | None,
+        *,
+        where: str = "",
     ) -> None:
         place = f"{where}: " if where else ""
+        at = f" (line {line}; first at line {first_line})" if line is not None else ""
         super().__init__(
-            f"{place}`{key}` is given twice (line {line}; first at line {first_line}); "
-            "nothing was read",
+            f"{place}`{key}` is given twice{at}; nothing was read",
             hint="give each key once: merge the two blocks into one",
-            details={"key": key, "line": line, "first_line": first_line},
+            details={
+                "key": key,
+                "line": line,
+                "first_line": first_line,
+                "where": where,
+            },
         )
         self.key = key
         self.line = line
         self.first_line = first_line
+        self.where = where
 
 
 class GrammarError(InputRefused):

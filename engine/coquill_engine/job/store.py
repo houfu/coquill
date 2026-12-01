@@ -122,7 +122,9 @@ def create(paths: ProjectPaths, *, pack: str, today: str) -> JobFile:
 def _parse(data: bytes, where: str) -> JobFile:
     """Bytes -> JobFile, or InputRefused naming what is wrong."""
     try:
-        raw = json.loads(data.decode("utf-8-sig"))
+        from coquill_engine import yamlio
+
+        raw = yamlio.load_json(data.decode("utf-8-sig"), where=where)
     except (UnicodeDecodeError, ValueError) as exc:
         raise InputRefused(
             f"{where} is not a CoQuill job file (not valid JSON: {exc})"

@@ -67,7 +67,7 @@ def read_map(path: Path | None) -> dict[str, str]:
     path = Path(path)
     if not path.is_file():
         raise FileMissing(f"map file not found: {path}", details={"path": str(path)})
-    data = yamlio.load(path.read_text(encoding="utf-8-sig")) or {}
+    data = yamlio.load(path.read_text(encoding="utf-8-sig"), where=path.name) or {}
     if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
         raise InputRefused(f"{path.name} must map column names to field names")
     return {str(k): v for k, v in data.items()}

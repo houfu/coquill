@@ -18,7 +18,7 @@ from typing import Any
 from coquill_engine.errors import OverlayInvalid
 
 
-def load(text: str) -> Any:
+def load(text: str, *, where: str = "") -> Any:
     """Parse YAML with ``yaml.BaseLoader`` (all scalars are ``str``; empty
     values are ``""``). Raises ``yaml.YAMLError`` to the caller, who turns it
     into OVL001 / GrammarError with the line.
@@ -44,11 +44,33 @@ def load(text: str) -> Any:
                     continue
                 line = key_node.start_mark.line + 1
                 if first is not None:
-                    raise DuplicateKey(str(key), line, first)
+                    raise DuplicateKey(str(key), line, first, where=where)
                 seen[key] = line
             return super().construct_mapping(node, deep=deep)
 
     return yaml.load(text, Loader=_Loader)  # noqa: S506 - BaseLoader builds no objects
+
+
+def load_json(text: str, *, where: str = "", parse_float: Any = None) -> Any:
+    """Parse a user- or model-supplied JSON document with the same judgement
+    as :func:`load`: an object that gives one key twice, at any depth, raises
+    :class:`~coquill_engine.errors.DuplicateKey` (exit 5) naming the key and
+    ``where`` (JSON gives no line, so ``line`` is None). Invalid JSON raises
+    ``ValueError`` (``json.JSONDecodeError``) to the caller, as before.
+    ``parse_float`` is passed to ``json.loads`` (fill uses ``Decimal``)."""
+    import json
+
+    from coquill_engine.errors import DuplicateKey
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, value in items:
+            if key in out:
+                raise DuplicateKey(key, None, None, where=where)
+            out[key] = value
+        return out
+
+    return json.loads(text, object_pairs_hook=pairs, parse_float=parse_float)
 
 
 def dump(obj: Any) -> str:

@@ -50,6 +50,20 @@ def tested_names(compiled: CompiledTemplate) -> set[str]:
             if any(o.kind == "test" for o in ispec.occurrences):
                 out.add(f"{name}.{attr}")
             add(ispec.when, {spec.loop_var or "item": name})
+    # DESIGN §23: a field read by a computed value that a condition tests is
+    # a gate too, through other computed values as well.
+    todo = [n for n in out if n in compiled.computed]
+    seen: set[str] = set()
+    while todo:
+        cname = todo.pop()
+        if cname in seen:
+            continue
+        seen.add(cname)
+        for n in compiled.computed[cname].expr.names:
+            root = n.split(".", 1)[0].split("[", 1)[0]
+            out.add(root)
+            if root in compiled.computed:
+                todo.append(root)
     return out
 
 

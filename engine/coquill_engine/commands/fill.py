@@ -62,15 +62,21 @@ def load_answers(path: Path) -> dict[str, Any]:
             hint="save the answers file as UTF-8",
         ) from None
     if path.suffix.lower() == ".json":
+        from coquill_engine import yamlio
+
         try:
-            data = json.loads(text, parse_float=Decimal)
+            data = yamlio.load_json(text, where=path.name, parse_float=Decimal)
         except json.JSONDecodeError as exc:
             raise InputRefused(f"{path.name} is not valid JSON: {exc}") from None
     else:
         from coquill_engine import yamlio
 
+        from coquill_engine.errors import DuplicateKey
+
         try:
-            data = yamlio.load(text)
+            data = yamlio.load(text, where=path.name)
+        except DuplicateKey:
+            raise
         except Exception as exc:  # noqa: BLE001 - any YAML error
             raise InputRefused(f"{path.name} is not valid YAML: {exc}") from None
     if data is None:
