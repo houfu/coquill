@@ -194,7 +194,7 @@ lxml and docxtpl; under ENG-16 they report `DependencyMissing`.
 
 ### 4.3 Derivation (ENG-1)
 
-Walk each rendered part's AST in order. Precedence for every attribute: overlay > template > name > default.
+**Types: the table's type rows are superseded by §4.3a.** Walk each rendered part's AST in order. Precedence for every attribute: overlay > template > name > default.
 
 | Template usage | Derived |
 |---|---|
@@ -235,6 +235,74 @@ Walk each rendered part's AST in order. Precedence for every attribute: overlay 
   then headers, footers, footnotes, docProps). Fields not named in any overlay group go after the
   groups, in document order.
 - **Structure lint.** `word.structure.lint_structure(source, tree)` emits DOC findings (§6.3).
+
+### 4.3a The type rule (supersedes the type rows of the §4.3 table and §18's type text)
+
+Types are decided once, for the whole pack, by one algorithm that does not depend on document order.
+
+**Nodes.** Every top-level field, every item field (named `list.attr`; a loop variable resolves to its
+list) and every overlay computed value. Loop built-ins are not nodes. A filtered term has the filter's
+result type: `x|length` is a `number` term whatever `x` is (`x` is then a list), `x|date(...)` is text.
+A computed value takes its overlay `type`, else the type of its expression (arithmetic over money is
+`money`, over numbers or lengths `number`), and joins the class of what it is compared with.
+
+**Claims** a node can carry, in three tiers:
+1. *Declared:* the overlay's `type`.
+2. *Fixed by use:*
+   - iterated → `list`;
+   - filtered by `date`/`iso` → `date`; by `money` → `money`; by `in_words` → `number`;
+   - in an ordered comparison (`<`, `<=`, `>`, `>=`) or an arithmetic operand (overlay computed) with a
+     number literal → `number`;
+   - in an ordered comparison with a string literal of ISO date form `'YYYY-MM-DD'` → `date`.
+3. *Named:*
+   - suffix `_date` → `date`; `_amount`/`_value` → `money`; `_email` → `email`;
+   - prefix `is_`/`has_`/`include_` → `boolean`.
+
+**Edges.** Every comparison `==`, `!=`, `<`, `<=`, `>`, `>=` or `in` whose two sides are both nodes joins them.
+So does every arithmetic operation between two nodes in an overlay computed value. Edges are collected
+from all template conditions (body, headers, footers, footnotes), every overlay rule's `check` and
+`when`, and every computed value, before anything is decided. A class is a connected component of this
+graph; it is computed once, so the result is the same whatever the order of the clauses.
+
+**Deciding a class's type** (one type per class, applied to every member):
+1. The strongest tier present wins: declared, then fixed by use, then named.
+2. If two members carry different types at that tier, compilation fails:
+   - OVL004 when any of the claims comes from the overlay;
+   - TPL027 when the members are compared in the template or a rule;
+   - TPL012 otherwise.
+   Each error names every member, its type and the claim's location. Types never merge: `number`
+   with `money` and `email` with `text_block` are conflicts.
+3. No claim: `choice` if every comparison of a member is `==`, `!=` or `in` against string literals.
+   Its keys are those literals, plus `other` (ruling 1). Otherwise `boolean` if members are only
+   truth-tested and never printed; otherwise `text` (with TPL025 for a printed, truth-tested member).
+
+**Literals against a typed class.** A literal never creates a choice in a class that has a claim.
+- `date` class: a string literal must be ISO form and is compared as a date; anything else is TPL027.
+- `number`/`money` class: a number literal is compared numerically; a string literal is TPL027.
+- `boolean` class: `true`/`false` only.
+- `text`/`email` class: string literals are compared after the class's normalisation.
+
+**At render and at finish.** Values are stored and compared in their class's canonical form, so two
+members always compare like with like. A condition or rule that raises a type error at evaluation is
+never skipped. It is a refusal (`RenderError`, exit 11, or a RUL001 error at finish) naming the fields
+and their values. A rule that reads a skipped, pending or unanswered value is still not evaluated (§18).
+
+**Cases.**
+- `delivery == completion` then `completion == signing_date`: one class; `signing_date` is named
+  `date`, so all three are dates. The first test compares dates, in either clause order.
+- `m.due_date == completion`: `milestones.due_date` and `completion` join, so both are dates.
+  `m.start_date == m.finish`: `finish` is a date.
+- `a == b`, `b == c_date`, `a == fee_amount`: one class with named `date` and named `money`. TPL027
+  names all four fields.
+- Rule `end >= start_date`: `end` is a date, and the rule is enforced.
+- Rule `qty <= 10`: an ordered comparison with a number literal makes `qty` a number. 500 fails the rule.
+- `start == '2026-01-02'` with `start` dated by any claim: the literal is a date, not a choice key.
+  With `start` unclaimed and only `==` tests, it is a choice (`2026-01-02`, `other`).
+- Rule `milestones|length < 1`: a `number` term against a number literal is type-checked and enforced.
+  Rule `total_due < 100` with `total_due` computed from money fields: `total_due` is `money`, and `100`
+  is compared as an amount. Any type error at finish is a refusal, not a skipped rule.
+- An email field compared with an unclaimed text field: one class, `email`. Both values are normalised
+  alike, so identical input compares equal.
 
 ### 4.4 Cache (ENG-8, D13)
 
@@ -1216,12 +1284,55 @@ S5: YAML overlay draft body → `load_overlay` → compile the tagged template w
 block) → `StageReport.table` with one row per question: label, ask, help, type, default (marked
 "proposed by Claude" until accepted), rule (decision 17).
 
-S6: YAML body `{src1: {field: value, …}, src2: …}` (the model drafts one answer set per source). For each,
-render and compare with the source on text, per-character formatting, pPr/numbering, tables, sections and
-other parts; `Deviation.label` KNOWN (a plan row explains it), NOISE (declared normalisation: paragraph
-edge whitespace), UNEXPECTED. For a blank form, the comparison source is a completed example the author
-supplies. Branch combinations no source shows are rendered to text (all gate assignments when ≤ 16, else
-pairwise) for the author to read. S7 requires zero UNEXPECTED.
+#### 12.6a The S6 expectation (supersedes the earlier S6 text and §20's "exact per span")
+
+**Definition.** For each comparison source `s`, render the S4 template with `s`'s answer set. Compare the
+render with `s` on text, per-character formatting, numbering, tables, sections and other parts. Align by
+paragraph as S2 did (`align`). Every deviation is classified by the plan row whose span (in `s`, through
+the alignment) contains it:
+
+| Row, as decided | Expected in the render | A deviation there is |
+|---|---|---|
+| `variable` | the answer, printed in its format | KNOWN only if it is paragraph-edge whitespace (NOISE); any other difference is UNEXPECTED (a wrong answer) |
+| `option` (present or absent) | the branch the answer selects, with the wording recorded for it | KNOWN when `s` shows that branch's wording; UNEXPECTED otherwise |
+| choice from an alternatives bracket (`[cheque / bank transfer]`, `[one/two]`) | the wording of the selected key | KNOWN when `s` holds the bracket and the render shows exactly one of its alternatives, the selected one, and no brackets |
+| `artefact` (scaffolding) | absent | KNOWN when `s` has exactly the removed scaffolding there |
+| loop (`wrap_condition` on `p`/`tr`) | one copy of the block per answered item | compared copy by copy; a fixed "3.1" printed in every copy is UNEXPECTED |
+| `one_off` or rejected, difference in a non-base source | the base text (the template keeps it) | KNOWN when the deviation is exactly the row's recorded difference for `s`, both sides and extent; anything wider is UNEXPECTED |
+| rejected, in the base | the base text, brackets included | no deviation for the base |
+| no row | identical | UNEXPECTED, except paragraph-edge whitespace (NOISE) |
+
+A clause present only in a non-base source is one of the last three rows by its decision: an option
+renders it when the answer says present, and a one-off or rejected row is KNOWN at its exact extent.
+This holds whichever source is the base (hard rule 2: nothing is an option until the author says so).
+
+**Blank forms.** Intake records each source's kind: `precedent` (executed), `form` (blank) or `example`
+(a completed example of a form, which the author supplies). This needs a new additive field
+`SourceRecord.kind`, with `precedent` as the default. The comparison sources are every precedent and
+every example; a form is never compared with its own render, because a form has no answers.
+- **With an example:** the model drafts the example's answer set from the example, and the table above
+  applies to it. A wrong answer, a fixed "3.1" and an edited clause are all UNEXPECTED.
+- **Without an example:** S6 checks containment only. The render of any answer set for the form may
+  differ from the form only inside plan rows. Blanks may hold any answer, a choice must show one of its
+  alternatives, and an option may be present or absent. Any difference outside a row is UNEXPECTED.
+  The report and Gate 2 say "no completed example: round trip limited to containment" (PRD §5.4a counts
+  the round trip only for a completed example).
+- The proof answers for a form need not set every optional clause present: either answer is KNOWN.
+
+**Freeze** re-runs this comparison on the frozen template and the stored answer sets. It never trusts
+`prove/roundtrip.json`, as it already does for the invariant check.
+
+**Cases.**
+- `[cheque / bank transfer]` and `[one/two]` accepted as a choice on a blank form: KNOWN (third row),
+  with or without an example.
+- A negotiated present-or-absent clause decided one-off or rejected: KNOWN at its extent, whichever
+  source is the base.
+- A wrong answer, a fixed "3.1" in a loop, an edited clause: UNEXPECTED against a precedent or an
+  example. Against a bare form without an example, a wrong answer cannot be seen; this is stated, not
+  hidden.
+
+Branch combinations no source shows are rendered to text (every gate assignment when there are at most
+16, else pairwise) for the author to read. S7 requires zero UNEXPECTED.
 
 A workspace with `entry: S5` (`adopt`) has no source under a plan, so S6 has **no round-trip
 comparison**: it renders the branch combinations and runs the pack's own `tests/` (if any) and records
@@ -1232,10 +1343,9 @@ leak checks still apply.
 
 `author freeze author/<pack> --version 1.0.0` with body `by: <name>`:
 
-1. Refuse (`FreezeBlocked`) when any source lacks provenance or a reuse confirmation, any UNEXPECTED
-   deviation exists, or the leak check finds a source value (any accepted row's literal from any source,
-   ≥ 4 characters, absent from the template's base text) in any pack file, including `docProps`,
-   `coquill.yaml` and tests.
+1. Refuse (`FreezeBlocked`) when any source lacks provenance or a reuse confirmation, when the re-run
+   S6 comparison (§12.6a) finds an UNEXPECTED deviation, or when the leak check (§12.7a) finds a
+   source value in any pack file.
 2. Scrub metadata (`word.scrub`) after the invariant check; list removed and reported items.
 3. Write fictitious regression tests `tests/<case>.answers.yaml` + `<case>.expected.txt` (values
    generated, never from sources).
@@ -1246,6 +1356,56 @@ leak checks still apply.
    template file; earlier versions are never overwritten (AUT-9).
 6. Show again every row whose wording came from the model (`model_wording_rows`) for Gate 2.
 7. `FreezeRecord` → `freeze.json`; offer `purge author/<pack>`.
+
+#### 12.7a The leak check (supersedes §20's leak rule)
+
+**Guarded values.** For every source that was not refused, the guarded values are:
+- the text, in that source, of every row of every class (the literal, and each piece of its evidence);
+- every value in that source's S6 answer set (precedents and examples).
+
+**Normalisation.** NFKC, casefold, every non-alphanumeric character becomes a space, and runs of spaces
+collapse. Tokens are the resulting words. A value with six or more digits is also guarded by its digit
+string with all separators removed (`123-456-789` becomes `123456789`).
+
+**Never guarded.** A token is not guarded when it is any of:
+- a word that appears in the S4 template's own text (tags removed), all parts;
+- a word of the engine's fixed fictitious vocabulary, from which the freeze generates test values;
+- a date, or a part of one (day numbers, month names, years 1900–2100);
+- a number of at most three digits;
+- a common word from `authoring/common_words.txt`, which the engine ships. It holds the 3,000 most
+  frequent words of a named public English frequency list, plus country, capital and nationality
+  names (ISO 3166), plus the legal boilerplate words of `GATE1_QUESTIONS` and the row classes.
+  The file records its sources.
+
+A guarded token that survives these exclusions and has at least three letters, or at least four digits,
+is **distinctive**.
+
+**Where.** Every file freeze writes into the pack:
+- every string scalar of `coquill.yaml`, including `meta`, provenance, labels, help, examples,
+  defaults, rule messages and computed values;
+- every `tests/` file;
+- the template's text in every part: body, headers, footers, footnotes, document properties
+  (core, app and custom), alt text and hyperlink targets.
+
+**Matching, in one sentence.** After normalising both sides, a pack file leaks when it contains a
+distinctive token of a guarded value as a whole word, or contains a guarded digit string as a run of
+digits once separators are removed.
+
+**What the author sees.** One finding per match: the file and where in it (YAML key or part and
+paragraph), the matching words, and the guarded value they came from, with its source id and row id or
+answer field. Example: `coquill.yaml fields.client_name.help: 'merlion' from src1 R004 'Merlion Robotics Pte. Ltd.'`.
+
+**Cases.**
+- "e.g. Merlion", "ask Raman": refused (one distinctive token each).
+- An account number without its dashes: refused (digit string).
+- "due date 15" in an engine-generated test: passes (common words and a small number).
+- "Usually Singapore law for Singapore companies": passes (country name, common words).
+- A distinctive surname that is also in the template text (a party named in fixed wording): passes,
+  because the template is the author's approved wording and is checked by the invariant and S6, not here.
+
+**Open question for the owner:** may the author overrule a finding with a recorded acknowledgement
+(their words, the finding and the file, kept in `freeze.json` and shown at Gate 2)? Until decided, every
+finding blocks freeze.
 
 `adopt <pack> [--in F]` with the intake provenance body for its one source (the template), so freeze's
 AUT-16 check can pass: lint (errors block), workspace with `entry: S5`, the template as base and as S4 output,
