@@ -19,8 +19,12 @@ from coquill_engine.schema.response import ReviewRow
 
 #: Interview responses (start/set/status/explain/skip/undo/...): hard cap.
 INTERVIEW_BUDGET = 1100
-#: One page of the confirmation table (the whole review response).
-TABLE_PAGE_BUDGET = 1100
+#: One page of the confirmation table (the whole review response). T2: "the
+#: final confirmation table is paged and bounded separately". 80 rows of a
+#: ~25-character label, a value up to ~75 characters and a short source are
+#: about 40 estimated tokens each (3,200 in all), so two pages of 1,600 rows
+#: plus ~300 for the rest of the response: two pages, one extra call (T4a).
+TABLE_PAGE_BUDGET = 1900
 #: status <job> resume card.
 RESUME_CARD_BUDGET = 400
 #: Echoed values longer than this are always shortened to ECHO_KEEP_CHARS
@@ -59,7 +63,14 @@ MAX_OUTPUT_PRESSED = 5
 MAX_STATUS_LISTED = 15
 MAX_STATUS_PRESSED = 5
 #: Rows of one review-table page must fit this many estimated tokens.
-TABLE_ROWS_BUDGET = 800
+TABLE_ROWS_BUDGET = 1600
+#: ``status <job> --fields N``: the index line of one page fits this.
+FIELDS_PAGE_BUDGET = 900
+#: A host question card takes 2 to 4 options (AskUserQuestion); a choice
+#: with more is an ``ask:`` with its keys.
+CARD_MAX_OPTIONS = 4
+#: Choice keys listed on an ``ask:`` line before ``+N more``.
+ASK_CHOICES_LISTED = 8
 
 
 def estimate_tokens(text: str) -> int:

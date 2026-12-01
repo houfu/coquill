@@ -59,6 +59,7 @@ def build(
     long_help: bool = False,
     value: str = "Baker & Finch Energy LLP",
     n: int = 80,
+    card_options: int = 2,
 ) -> Response:
     names = field_names(n)
     entries = []
@@ -138,6 +139,14 @@ def build(
                 options=[
                     CardOption("Singapore", "singapore", "Courts of Singapore"),
                     CardOption("England and Wales", "england", "Courts of England"),
+                ]
+                + [
+                    CardOption(
+                        f"Arbitration centre number {k} (regional)",
+                        f"c{k:02d}",
+                        f"Adds the model clause of centre {k} and its schedule of fees",
+                    )
+                    for k in range(3, card_options + 1)
                 ],
             )
             for _ in range(cards)

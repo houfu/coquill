@@ -176,7 +176,11 @@ def _header(text: str) -> str:
 
 def _card_for(spec: FieldSpec, path: str) -> Card | None:
     label = spec.label or spec.name
-    if spec.type is FieldType.CHOICE and spec.choices:
+    from coquill_engine.protocol.budget import CARD_MAX_OPTIONS
+
+    if spec.type is FieldType.CHOICE and 2 <= len(spec.choices) <= CARD_MAX_OPTIONS:
+        # a host question card takes 2 to 4 options; a bigger choice is an
+        # ``ask:`` with its keys (the formatter points at ``explain``)
         return Card(
             kind="choice",
             question=spec.ask or f"{label}?",
@@ -258,7 +262,19 @@ def view(
             continue
         if spec.type is FieldType.LIST:
             mark, count = _list_mark(job, spec, res)
-            entries.append(IndexEntry(name, _short(spec), spec.required, mark, count))
+            entries.append(
+                IndexEntry(
+                    name,
+                    _short(spec),
+                    spec.required,
+                    mark,
+                    count,
+                    item_fields=[
+                        a + ("*" if ispec.required else "")
+                        for a, ispec in spec.item_fields.items()
+                    ],
+                )
+            )
             rows = job.lists.get(name) or []
             if not rows and mark in ("missing", "optional"):
                 candidates.append((name, spec, name))
@@ -382,9 +398,9 @@ def _asks(
             first = next(iter(spec.item_fields.values()), None)
             a = _ask(spec, path, today)
             a.type = "list"
-            if first is not None:
+            if first is not None:  # the item fields are named in the index
                 a.help = (a.help + " " if a.help else "") + (
-                    f"add items with {path}[+].{first.name}"
+                    f"add items with {path}[+].{first.name} then {path}[-1].<field>"
                 )
             asks.append(a)
             continue
@@ -434,10 +450,11 @@ def _add_another(job: JobFile, compiled: CompiledTemplate, res: Any) -> list[Car
 # ------------------------------------------------------------- review table
 
 
-def source_text(entry: ValueEntry | None) -> str:
-    """The table's Source column (DESIGN.md §9.3), without the flag."""
+def source_text(entry: ValueEntry | None, *, has_default: bool = True) -> str:
+    """The table's Source column (DESIGN.md §9.3), without the flag. Empty for
+    something nobody supplied (no entry and no author default)."""
     if entry is None:
-        return "default"
+        return "default" if has_default else ""
     src = entry.source
     kind = src.kind
     if kind is SourceKind.USER:
@@ -500,7 +517,11 @@ def _rows(
                 flag = "changed"
             rows.append(
                 ReviewRow(
-                    name, label, _value_text(spec, e, today), source_text(e), flag
+                    name,
+                    label,
+                    _value_text(spec, e, today),
+                    source_text(e, has_default=spec.default is not None),
+                    flag,
                 )
             )
             continue
@@ -519,7 +540,7 @@ def _rows(
                 )
             )
             rows.append(
-                ReviewRow(name, label, value, source_text(e) if e else "you", _flag(e))
+                ReviewRow(name, label, value, source_text(e) if e else "", _flag(e))
             )
             continue
         for i, item in enumerate(items, start=1):
@@ -534,8 +555,8 @@ def _rows(
                 e = item.fields.get(attr)
                 touched |= e is not None and e.turn == only_turn
                 parts.append(f"{ispec.label or attr}: {_value_text(ispec, e, today)}")
-                s = source_text(e)
-                if s not in sources:
+                s = source_text(e, has_default=ispec.default is not None)
+                if s and s not in sources:
                     sources.append(s)
                 f = _flag(e)
                 if f and f not in flags:

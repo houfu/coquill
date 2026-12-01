@@ -144,6 +144,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--table", type=int, metavar="PAGE", help="page of the confirmation table"
     )
+    p.add_argument(
+        "--fields",
+        type=int,
+        metavar="PAGE",
+        help="page of the field index (every reachable field, by name)",
+    )
 
     p = add("resume", "import an attached job file and print its resume card")
     p.add_argument("job_file")

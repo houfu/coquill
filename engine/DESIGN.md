@@ -762,6 +762,8 @@ directive  = "!from" SP source                               ; applies to follow
            / "!remove" SP name "[" n "]"
            / "!ack" SP rule-id [ ":" SP text ]               ; escalate rule, with the user's words
            / "!asked" SP name *( "," name )                  ; optional: what was asked (record only)
+           / "!role" SP ( "lawyer" / "supervised" / "self" ) ; start bodies only: records the
+                                                             ;   first-run notice acknowledgement
 source     = "user" / "suggested" / "default" / "file:" text / "tool:" name / "job:" job-id
 ```
 
@@ -770,6 +772,10 @@ source     = "user" / "suggested" / "default" / "file:" text / "tool:" name / "j
   non-blank line after `!end` is `GrammarError`. A line equal to `COQUILL_END…` inside the body is
   `GrammarError` (a broken here-document).
 - An empty body (zero logical lines, `!end` optional) is legal for `start` only.
+- Line structure comes from LF only. After decoding, CRLF is LF; a lone CR inside a line is data (it
+  reaches the value and is normalised by type), never a line break, so it cannot inject a directive.
+- `!role <role>` (start bodies only) records the GEN-16 acknowledgement in the same call as the opening
+  answers, so a first interview whose opening message also gives the role stays within T4a.
 - Lines are applied in order, each on its own. Per-line problems (no `:`, unknown directive, unknown
   field, wrong mode, parse rejection, hidden field, gate without quote) reject that line only and are
   reported `rejected: line <n> <path>: <reason>; did you mean <a>, <b>?`. A dependant set before its
@@ -918,7 +924,8 @@ with the pinned model tokenizer.
 | Response | Budget (estimated tokens) |
 |---|---|
 | Any interview response (start, set, status, explain, skip, undo, …) | 1,100 (T2's 1,200 with margin) |
-| One page of the confirmation table | 1,100 |
+| One page of the confirmation table (rows 1,600 + the rest) | 1,900 (T2: "paged and bounded separately") |
+| One page of `status <job> --fields N` (the index line) | 900 |
 | Resume card (`status <job>`) | 400 |
 
 Arithmetic (reviewer, bytes/3): an 80-field index with nothing filled is 687; ten rejected lines add
@@ -933,31 +940,47 @@ Shrink order when over budget, re-measuring after each step:
 Always (no pressure needed): echoed values over 80 characters print as 60 + `… (N chars)`, help is cut
 at 160, line breaks in values print as ` / `.
 
-1. Truncate harder: echoes to 24 characters, help to 60.
+1. Drop help: `ask:` help and card option descriptions go; echoes shorten to 24 characters.
 2. Drop `:type` codes from filled index entries.
 3. Reduce `ask:` lines from 3 to 1; drop all but the first `card:`.
 4. Print `hidden:` as names only, then as a count.
 5. Collapse filled index entries to `+N filled (status <job> lists them)`; `FieldIndex.collapsed_filled = N`.
-6. Drop `:type` codes from **all** index entries.
-7. Reduce `rejected:` to 3 lines plus `+M more`; `confirm:` and gate lines to 3 plus a count.
-8. Limit `accepted:` to a count.
+6. Drop the remaining `card:` (cards and asks are offers; they never crowd out the index).
+7. Drop `:type` codes from **all** index entries.
+8. Reduce `rejected:` to 3 lines plus `+M more`; `confirm:`, gate, `changed:`, findings, `gaps:`,
+   `checks:` and status-list lines to their pressed caps.
+9. Limit `accepted:` to a count.
+10. Drop the `ask:` lines.
+11. Last resort, `index_page`: keep as many unfilled, pending and to-confirm names as fit and end the
+    index with `+M more fields (status <job> --fields 1 lists them all)`. Unfilled names are never
+    dropped while they fit the budget on their own. `status <job> --fields N` pages the whole index
+    (every reachable field, filled ones too) at 900 tokens a page, ends each page with
+    `fields page: i/n` and `more: status <job> --fields <i+1>`, so the pointer always works in text.
 
-Last resort, reached only by the 400-token resume card: keep as many index entries as fit and add
-`+M more fields (status <job>)`. Interview responses never reach it (tested).
+Cards: a card is offered only for a closed question with 2 to 4 options (the host's question card,
+AskUserQuestion, takes 2 to 4). A choice with more options is an `ask:` whose `choices:` lists the first 8
+keys, then `+N more; labels and help: explain <job> <field>`.
+
+Lists: an index entry for a list names its item fields with required marks,
+`repayments:list[0]{amount*,due_date*,note}*` (`IndexEntry.item_fields`), so a whole item can be
+recorded from one message (GEN-2).
 
 Never dropped: the state line, at least 3 `confirm:` and `rejected:` lines with their counts, gate
-changes (capped), `progress:`, `error:`, `next:`. A response still over budget after step 8 is a bug;
+changes (capped), `progress:`, `error:`, `next:`. A response still over budget after step 11 is a bug;
 `tests/unit/protocol/test_budget.py` asserts T2 on an 80-field fixture for every interview state,
 including "nothing filled + 10 rejected lines".
 
-Table paging: rows in `compiled.order`; a page holds as many rows as fit `TABLE_ROWS_BUDGET` = 800
-estimated tokens, measured with `protocol.budget.row_tokens(label, value, source)` on **raw** strings (it
+Table paging: rows in `compiled.order`; a page holds as many rows as fit `TABLE_ROWS_BUDGET` = 1,600
+estimated tokens (why 1,600: 80 rows of a ~25-character label, a value up to ~75 characters and a short
+source are about 40 tokens each, 3,200 in all, so two pages; measured through the real CLI: 20-character
+values 1 page, 40 and 75 characters 2 pages, 11 or 12 calls for ten messages), measured with `protocol.budget.row_tokens(label, value, source)` on **raw** strings (it
 truncates values at 160 → 140 + count and escapes pipes exactly as the formatter prints them; fold a
 flag into the source with `budget.source_cell(source, flag)`). F should call
-`budget.paginate_rows(rows)` (pages in order, each ≤ 800, a lone oversized row gets its own page) and
+`budget.paginate_rows(rows)` (pages in order, each ≤ 1,600, a lone oversized row gets its own page) and
 put raw values into `ReviewRow`. The formatter omits the index, `hidden:` and `ask:` in `review`. The rest of a review response
 (state, accepted, card, progress, next) fits the remaining ~300, so the whole response stays within
-1,100. `review … page i/n`; the next page is `status <job> --table <i+1>`. For an 80-field fixture that
+1,900. The Source column is empty for a row nobody supplied (no entry and no author default, or an
+empty list). `review … page i/n`; the next page is `status <job> --table <i+1>`. For an 80-field fixture that
 is about two pages (T4a's "+2"). A correction after review re-shows only changed rows
 (`ReviewTable.changed_only`). Resume card (≤ 400): template + status line, progress, index (collapsed per
 steps 5–6 if needed), unconfirmed values, last three events, and the two-line reminder: "one `set` per
@@ -978,7 +1001,7 @@ never travel in arguments**: identifiers, field names, file paths and flags do; 
 | `start` | interview | `<template> [--from-job JOB] [--in F]` | optional values | 0, 4, 5, 6, 9, 10 |
 | `set` | interview | `<job> [--in F]` | `!turn n` + values | 0, 4, 5, 6, 7, 8, 12 |
 | `explain` | interview | `<job> <field>` | — | 0, 6, 7 |
-| `status` | interview | `[<job>] [--table N]` | — | 0, 6 |
+| `status` | interview | `[<job>] [--table N \| --fields N]` | — | 0, 6 |
 | `resume` | interview | `<job-file> [--template PATH]` | — | 0, 5, 6 |
 | `finish` | interview | `<job> [--draft] [--no-pdf] [--review-copy]` | — | 0, 3, 8, 9, 10, 11, 12 |
 | `fill` | interview | `<template> --answers F [--draft] [--no-pdf]` | — | 0, 3, 6, 9, 10, 11 |
@@ -1517,3 +1540,32 @@ marker); `tests/replay/test_d_resume.py::test_status_lists_stale_jobs_and_report
 expects oldest-first `open:` lines and `checks: damaged` (update to newest first and
 `StatusList.damaged`); `commands/status.py` must fill `StatusList.damaged`; `commands/start.py` (and
 find/fill/batch) must emit PCK007 instead of `checks: template_status warn`.
+
+## 19. Amendments after the protocol verification (2026-12-02)
+
+Where this section and an earlier one differ, this section governs.
+
+- **T2, cards and the index (§10.5).** New shrink order (help first, cards and asks before any index
+  name), the 2-to-4-option card rule, `status <job> --fields N` (new CLI flag, frozen file `cli.py`),
+  `FieldIndex.page`/`pages` and `IndexEntry.item_fields` (schema, ENG-13 snapshot regenerated).
+  Measured through the real CLI on the 80-field pack plus a choice of K options (bytes/3): K=6, 10,
+  20 and 30 all list every field name, at about 800 estimated tokens. 120 fields fit at 1,094. With
+  40-character names, 68 of 80 names fit and the rest are reached through `--fields`, two pages.
+- **T4a and the table.** Table page budget 1,900 (rows 1,600): 20-, 40- and 75-character values give
+  1, 2 and 2 pages, so 11, 12 and 12 calls for ten messages.
+- **`!role`** in start bodies (§10.1); `start` records the acknowledgement (D implements; F's parser
+  accepts the directive as `SetLine(kind="role", value=<role>)`).
+- **Set bodies:** line structure from LF only; a lone CR is data.
+- **Replays and retries.** A retried `finish` on a done job whose outputs exist is a replay of the
+  done response, not exit 12 (supersedes §18). After `undo`, the same turn number sent again is applied
+  afresh (it is no longer a replay). The start replay fingerprint covers the pack and overlay hashes
+  as well as the body.
+- **find:** no match returns `match: none` with `confirm: false`, and the skill says stop.
+- **Acknowledgements:** an `!ack` carries the user's words, and it lapses when a value its rule reads
+  changes. The rule must then be acknowledged again.
+- **doctor <pack>** exits 9 for a pack v4 refuses.
+- **Expressions (core re-verification).** `==` and `!=` between two fields unify types as ordered
+  comparisons do, and a real mismatch is a lint error. Every comparison involving a skipped value is
+  false, including one between two skipped values. Block tags at different nesting depths are a lint
+  error.
+- **`status <job>`** on a done job lists the latest version's outputs (`Response.outputs`).

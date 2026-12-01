@@ -4,6 +4,8 @@ survives; the review table is paged by one shared row-size function."""
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from coquill_engine.protocol import budget as B
@@ -29,6 +31,8 @@ CASES = {
     "gate_opens_twenty": {"gate_fields": 20, "hidden": 20, "accepted": 10},
     "non_latin": {"accepted": 30, "value": "東京海上日動火災保険株式会社 ミュラー" * 3},
     # accepted values are filled values: a consistent worst case
+    # a large card (as before the card cap) must not crowd out the index
+    "big_card_nothing_filled": {"card_options": 30, "cards": 2},
     "worst_of_all": {
         "filled": 40,
         "rejected": 25,
@@ -63,9 +67,13 @@ def _never_dropped(resp: Response, text: str) -> None:
         assert any(x.startswith(f"{g.kind}: ") for x in lines)
     # every reachable field is still accounted for: listed, or counted as filled
     index_line = next(x for x in lines if x.startswith("fields ("))
+    listed = {
+        re.split(r"[:=?~\-*\[{]", part.strip(), maxsplit=1)[0]
+        for part in index_line.split(": ", 1)[1].split(" | ")
+    }
     unfilled = [e.name for e in resp.index.entries if e.mark != "filled"]
-    for name in unfilled:
-        assert name in index_line
+    for name in unfilled:  # by exact name, not substring
+        assert name in listed, name
     filled = len(resp.index.entries) - len(unfilled)
     listed_filled = sum(
         1 for e in resp.index.entries if e.mark == "filled" and e.name in index_line
@@ -81,7 +89,7 @@ def test_80_field_interview_response_within_budget(build80, case):
     text, steps = format_text_traced(resp)
     assert B.estimate_tokens(text) <= B.INTERVIEW_BUDGET, (case, steps)
     assert B.INTERVIEW_BUDGET < 1200  # margin under T2's 1,200
-    assert "index_truncate" not in steps  # never drops a reachable field
+    assert "index_page" not in steps  # never drops a reachable field
     assert steps == list(SHRINK_STEPS[: len(steps)])
     _never_dropped(resp, text)
 
@@ -134,34 +142,42 @@ def test_each_step_has_its_documented_effect(build80, change):
     resp.changes = [change("consultant_signat_00", "Baker", long_value)]
     full, _ = format_text_traced(resp, budget=10**6)
     assert long_value[: B.ECHO_KEEP_CHARS] in full
-    t1 = at(1)
+    assert '"description":' in full
+    t1 = at(1)  # drop_help
     assert long_value[: B.ECHO_KEEP_CHARS] not in t1
     assert long_value[: B.ECHO_PRESSED_CHARS] in t1
+    assert "help: " not in t1 and '"description":' not in t1
     typed_filled = [e for e in resp.index.entries if e.mark == "filled" and e.type][0]
     assert f"{typed_filled.name}:{typed_filled.type}=" in t1
-    t2 = at(2)
+    t2 = at(2)  # drop_filled_types
     assert f"{typed_filled.name}:{typed_filled.type}" not in t2
-    t3 = at(3)
+    t3 = at(3)  # one_ask_one_card
     assert sum(1 for x in t3.splitlines() if x.startswith("ask: ")) == 1
     assert sum(1 for x in t3.splitlines() if x.startswith("card: ")) == 1
     t4a = at(4)
     assert "hidden: hidden_field_number_00, " in t4a and "(when" not in t4a
     t4b = at(5)
     assert "hidden: 30 fields behind gates" in t4b
-    t5 = at(6)
+    t5 = at(6)  # collapse_filled
     assert "+40 filled (status consulting_agreement_2026-11-29_01 lists them)" in t5
-    t6 = at(7)
+    t6 = at(7)  # drop_cards: a card never crowds out the index
+    assert "card: " not in t6 and "ask: " in t6
+    t7 = at(8)  # drop_all_types
     missing_typed = [e for e in resp.index.entries if e.mark != "filled" and e.type][0]
-    assert f"{missing_typed.name}:" not in t6
-    t7 = at(8)
-    assert sum(1 for x in t7.splitlines() if x.startswith("rejected: line")) == 3
-    assert "rejected: +22 more" in t7
+    assert f"{missing_typed.name}:" not in t7
+    t8 = at(9)  # press_line_caps
+    assert sum(1 for x in t8.splitlines() if x.startswith("rejected: line")) == 3
+    assert "rejected: +22 more" in t8
     assert (
-        sum(1 for x in t7.splitlines() if x.startswith("confirm: ") and "more" not in x)
+        sum(1 for x in t8.splitlines() if x.startswith("confirm: ") and "more" not in x)
         == 3
     )
-    t8 = at(9)
-    assert "accepted: 40 values" in t8
+    t9 = at(10)  # accepted_count
+    assert "accepted: 40 values" in t9
+    t10 = at(11)  # drop_asks
+    assert "ask: " not in t10
+    t11 = at(12)  # index_page: unfilled names cut only now, with a working pointer
+    assert "--fields 1 lists them all)" in t11
 
 
 @pytest.mark.req("T2")
@@ -294,7 +310,7 @@ def test_confirming_eighty_values_at_once(build80):
     changed = [x for x in lines if x.startswith("changed: ") and "more" not in x]
     assert len(changed) <= B.MAX_CHANGED_LISTED
     assert "changed: +" in text
-    assert "index_truncate" not in steps
+    assert "index_page" not in steps
 
 
 @pytest.mark.req("T2", "ENG-21")

@@ -81,6 +81,9 @@ class IndexEntry:
     ``type``: short code (`` `` text, ``blk``, ``num``, ``money``, ``date``,
     ``bool``, ``choice``, ``email``, ``list``). ``mark``: missing | filled |
     pending | confirm | skipped | optional. ``items``: count for lists.
+    ``item_fields``: for a list, its item field names, each with ``*`` when
+    required (``["amount*", "due_date*", "note"]``), so a whole item can be
+    recorded from one message (GEN-2). Printed ``name:list[n]{amount*,...}``.
     """
 
     name: str
@@ -88,6 +91,7 @@ class IndexEntry:
     required: bool
     mark: str
     items: int | None = None
+    item_fields: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -97,6 +101,10 @@ class FieldIndex:
 
     entries: list[IndexEntry] = field(default_factory=list)
     collapsed_filled: int = 0
+    #: ``status <job> --fields N``: this is page ``page`` of ``pages`` of the
+    #: whole index (``protocol.text.index_pages``); 1/1 elsewhere.
+    page: int = 1
+    pages: int = 1
 
 
 @dataclass

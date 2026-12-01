@@ -2,8 +2,10 @@
 
 ``status`` (list; state info, payload StatusList incl. stale jobs and
 workspaces, last event more than 14 days ago; DESIGN.md §9.9, §17) or
-``status <job> [--table N]`` (resume card <= 400 tokens, or page N of the
-review table).
+``status <job> [--table N | --fields N]`` (resume card <= 400 tokens, page N
+of the review table, or page N of the whole field index: every reachable
+field by name, so an index too long for one response is never a dead end).
+A done job's outputs travel in ``Response.outputs`` on the resume card.
 
 Read-only: it never takes a lock and never saves. The list shows open jobs
 (collecting, review) and every stale job or workspace whatever its state
@@ -110,6 +112,15 @@ def resume_card(paths, job, compiled, view, *, command: str, changed=None) -> Re
     )
     if changed is not None:
         resp.findings.append(changed)
+    if not resp.outputs and job.outputs:  # a done job's files (latest version)
+        from coquill_engine.schema.response import OutputInfo
+
+        latest = max(o.version for o in job.outputs)
+        resp.outputs = [
+            OutputInfo(o.kind, o.path, o.draft)
+            for o in job.outputs
+            if o.version == latest
+        ]
     if not paths.connected:  # scratch: status <job> always hands the file over
         from coquill_engine.paths import job_file
 
@@ -129,6 +140,18 @@ def _job_status(args, ctx, paths) -> Response:
     _pack, compiled, changed = compile_for_job(paths, job)
     today = today_str(compiled)
     view = state.view(job, compiled, today=today)
+    if getattr(args, "fields", None) is not None:
+        from coquill_engine.protocol.text import index_pages
+        from coquill_engine.schema.response import FieldIndex
+
+        resp = job_response("status", paths, job, view, asks=False, review=False)
+        resp.hidden = []
+        pages = index_pages(list(view.index.entries))
+        n = min(max(args.fields, 1), len(pages))
+        resp.index = FieldIndex(entries=pages[n - 1], page=n, pages=len(pages))
+        if changed is not None:
+            resp.findings.append(changed)
+        return resp
     if args.table is not None:
         resp = job_response("status", paths, job, view, asks=False, review=False)
         resp.index = None

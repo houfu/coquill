@@ -38,7 +38,7 @@ class ValuePath:
 @dataclass
 class SetLine:
     """One logical line. ``kind``: assign | pending | skip | unset | confirm |
-    remove | ack | quote | invalid (a per-line grammar error, reported as rejected; ``value`` holds the reason). ``lineno`` is the 1-based line of the body where the
+    remove | ack | quote | role (start bodies only; ``value`` is the role) | invalid (a per-line grammar error, reported as rejected; ``value`` holds the reason). ``lineno`` is the 1-based line of the body where the
     logical line starts (multi-line values span several physical lines)."""
 
     lineno: int

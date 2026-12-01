@@ -91,6 +91,7 @@ Severity: **error** stops compilation, **warning** is shown to the author, **not
 | TPL024 | error | Tag form not supported | `{tag}` is a docxtpl-specific tag form that CoQuill does not support. | Use a plain `{{{{ name }}}}` or a `{{%p %}}`, `{{%tr %}}` or `{{%tc %}}` block tag. |
 | TPL025 | warning | Truth test on a printed text field | `{name}` is tested as true or false and also printed, so any answer, including 'No', counts as true. | Compare it with a value, or declare `type: boolean` in the overlay. |
 | TPL026 | warning | Optional field in an ordered comparison | `{name}` is optional and compared with `<` or `>`; when it is skipped the comparison is false. | Make the field required, or test that it is present first. |
+| TPL027 | error | Comparison between different types | `{left}` ({left_type}) is compared with `{right}` ({right_type}); the comparison can never hold. | Give both fields the same type in the overlay, or compare like with like. |
 
 ### DOC: Word structure
 
@@ -120,6 +121,7 @@ Severity: **error** stops compilation, **warning** is shown to the author, **not
 | DOC022 | error | Text shares a block-tag paragraph or row | The {scope} holding `{tag}` also holds other text, which the renderer deletes. | Put the block tag in a paragraph or row of its own. |
 | DOC023 | error | Condition can empty a header, footer or footnote | Every paragraph of this {story} sits inside a condition or loop, so it can be left with no paragraph. | Leave one paragraph outside the block. |
 | DOC024 | error | Range marker split by a condition | The start and end of {kind} '{name}' fall on different sides of a condition or loop. | Move both markers inside the block, or both outside it. |
+| DOC025 | error | Block opens and closes at different depths | `{open}` and its closing tag sit at different levels of the document ({open_scope} and {close_scope}). | Put the opening and closing tags in the same paragraph, cell or level. |
 
 ### OVL: The overlay (coquill.yaml)
 
@@ -166,6 +168,7 @@ Severity: **error** stops compilation, **warning** is shown to the author, **not
 | OUT011 | error | Table row with no cell | A table row was left with no cell. |  |
 | OUT012 | error | Header, footer or footnote with no paragraph | This {story} was left with no paragraph. |  |
 | OUT013 | error | Text outside a run | Text was written outside any run and would not be shown: '{excerpt}'. |  |
+| OUT014 | error | Section properties out of place | The section properties are no longer the last element of the body. |  |
 
 ### RUL: Overlay rules
 

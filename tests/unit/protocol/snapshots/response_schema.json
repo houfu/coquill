@@ -133,7 +133,9 @@
   },
   "FieldIndex": {
    "entries": "list[IndexEntry]",
-   "collapsed_filled": "int"
+   "collapsed_filled": "int",
+   "page": "int",
+   "pages": "int"
   },
   "FindCandidate": {
    "pack": "str",
@@ -184,7 +186,8 @@
    "type": "str",
    "required": "bool",
    "mark": "str",
-   "items": "int | null"
+   "items": "int | null",
+   "item_fields": "list[str]"
   },
   "JobSummary": {
    "job": "str",

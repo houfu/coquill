@@ -43,20 +43,22 @@ from coquill_engine.schema.response import (
 
 RULE_CODES = frozenset({"RUL001", "RUL002"})
 
-#: The shrink steps of DESIGN.md §10.5, in order. ``hidden_names`` and
-#: ``hidden_count`` are the two halves of step 4; ``index_truncate`` is a last
-#: resort used only by the 400-token resume card.
+#: The shrink steps of DESIGN.md §10.5, in order. Offers (help, cards, asks)
+#: go before anything in the index; ``index_page`` is the last resort and
+#: points at ``status <job> --fields 1``, never at a dead end.
 SHRINK_STEPS: tuple[str, ...] = (
-    "truncate_harder",  # 1
+    "drop_help",  # 1: help, card descriptions; echoes shortened
     "drop_filled_types",  # 2
     "one_ask_one_card",  # 3
     "hidden_names",  # 4a
     "hidden_count",  # 4b
     "collapse_filled",  # 5
-    "drop_all_types",  # 6
-    "press_line_caps",  # 7
-    "accepted_count",  # 8
-    "index_truncate",  # last resort (resume card)
+    "drop_cards",  # 6
+    "drop_all_types",  # 7
+    "press_line_caps",  # 8
+    "accepted_count",  # 9
+    "drop_asks",  # 10
+    "index_page",  # last resort
 )
 
 _INDEX_HEAD = "fields (* required, = filled, ? pending, ~ confirm, - skipped): "
@@ -72,6 +74,7 @@ class _Knobs:
     all_types: bool = True
     asks: int = B.MAX_ASKS
     cards: int = 1000
+    card_desc: bool = True
     hidden: str = "full"  # full | names | count
     collapse_filled: bool = False
     rejected: int | None = None  # None = uncapped (unbudgeted responses)
@@ -89,10 +92,13 @@ class _Knobs:
 
 
 def budget_for(resp: Response) -> int | None:
-    """400 for a resume card, 1,100 for any other interview-mode response,
-    None (no shrinking, no line caps) otherwise."""
+    """400 for a resume card, 1,900 for a review-table page (T2: "paged and
+    bounded separately"), 1,100 for any other interview-mode response, None
+    (no shrinking, no line caps) otherwise."""
     if isinstance(resp.payload, ResumeCard):
         return B.RESUME_CARD_BUDGET
+    if resp.mode is Mode.INTERVIEW and resp.review is not None:
+        return B.TABLE_PAGE_BUDGET
     if resp.mode is Mode.INTERVIEW:
         return B.INTERVIEW_BUDGET
     return None
@@ -126,7 +132,7 @@ def format_text_traced(
     for step in SHRINK_STEPS:
         if B.estimate_tokens(text) <= limit:
             break
-        if step == "index_truncate":
+        if step == "index_page":
             text = _truncate_index_to_fit(resp, knobs, limit)
         else:
             _STEP_ACTIONS[step](knobs)
@@ -165,10 +171,11 @@ def _step(name: str) -> Callable[[Callable[[_Knobs], None]], Callable[[_Knobs], 
 _STEP_ACTIONS: dict[str, Callable[[_Knobs], None]] = {}
 
 
-@_step("truncate_harder")
+@_step("drop_help")
 def _s1(k: _Knobs) -> None:
     k.echo = k.echo_keep = B.ECHO_PRESSED_CHARS
-    k.help = B.HELP_PRESSED_CHARS
+    k.help = 0
+    k.card_desc = False
 
 
 @_step("drop_filled_types")
@@ -197,13 +204,18 @@ def _s5(k: _Knobs) -> None:
     k.collapse_filled = True
 
 
-@_step("drop_all_types")
+@_step("drop_cards")
 def _s6(k: _Knobs) -> None:
+    k.cards = 0
+
+
+@_step("drop_all_types")
+def _s7(k: _Knobs) -> None:
     k.all_types = False
 
 
 @_step("press_line_caps")
-def _s7(k: _Knobs) -> None:
+def _s8(k: _Knobs) -> None:
     k.rejected = B.MAX_REJECTED_PRESSED
     k.confirm = B.MAX_CONFIRM_PRESSED
     k.gates = B.MAX_GATE_PRESSED
@@ -216,8 +228,13 @@ def _s7(k: _Knobs) -> None:
 
 
 @_step("accepted_count")
-def _s8(k: _Knobs) -> None:
+def _s9(k: _Knobs) -> None:
     k.accepted_count = True
+
+
+@_step("drop_asks")
+def _s10(k: _Knobs) -> None:
+    k.asks = 0
 
 
 # --------------------------------------------------------------------------
@@ -307,6 +324,10 @@ def _render(resp: Response, k: _Knobs) -> str:
     in_review = resp.state is State.REVIEW
     if resp.index is not None and not in_review:
         add(_index_line(resp, k))
+        if resp.index.pages > 1:
+            add(f"fields page: {resp.index.page}/{resp.index.pages}")
+            if resp.index.page < resp.index.pages and resp.job:
+                add(f"more: status {resp.job} --fields {resp.index.page + 1}")
     if resp.hidden and not in_review:
         if k.hidden == "full":
             add(
@@ -324,12 +345,12 @@ def _render(resp: Response, k: _Knobs) -> str:
         if a.default:
             bits.append(f"default {_echo(a.default, k)}")
         if a.choices:
-            bits.append("choices: " + " | ".join(a.choices))
-        if a.help:
+            bits.append(_choices(a.choices, a.field, resp))
+        if a.help and k.help:
             bits.append("help: " + B.truncate(a.help, k.help))
         add(f'ask: "{a.question}" (' + ", ".join(bits) + ")")
     for c in resp.cards[: k.cards]:
-        add("card: " + card_json(c))
+        add("card: " + card_json(c, descriptions=k.card_desc))
     for h in resp.handoffs:
         line = f"handoff: {h.step}: {h.reason}"
         if h.path:
@@ -421,6 +442,8 @@ def _entry(e: IndexEntry, k: _Knobs) -> str:
         s += f":{e.type}"
     if e.items is not None:
         s += f"[{e.items}]"
+    if e.item_fields:
+        s += "{" + ",".join(e.item_fields) + "}"
     return s + _SIGIL.get(e.mark, "") + ("*" if e.required else "")
 
 
@@ -437,21 +460,54 @@ def _index_line(resp: Response, k: _Knobs) -> str:
     if k.index_limit is not None and len(entries) > k.index_limit:
         dropped = len(entries) - k.index_limit
         entries = entries[: k.index_limit]
-        tail.append(
-            f"+{dropped} more fields ({'status ' + resp.job if resp.job else 'status'})"
-        )
+        where = f"status {resp.job} --fields 1" if resp.job else "status"
+        tail.append(f"+{dropped} more fields ({where} lists them all)")
     if collapsed:
         where = f"status {resp.job}" if resp.job else "status"
         tail.append(f"+{collapsed} filled ({where} lists them)")
     return _INDEX_HEAD + " | ".join([_entry(e, k) for e in entries] + tail)
 
 
+def _choices(keys: list[str], fieldname: str, resp: Response) -> str:
+    """``choices: a | b | ...``; more than ASK_CHOICES_LISTED keys end with a
+    count, and a choice too big for a card points at ``explain`` for labels."""
+    shown = keys[: B.ASK_CHOICES_LISTED]
+    text = "choices: " + " | ".join(shown)
+    extra = []
+    if len(keys) > len(shown):
+        extra.append(f"+{len(keys) - len(shown)} more")
+    if len(keys) > B.CARD_MAX_OPTIONS:
+        job = resp.job or "<job>"
+        extra.append(f"labels and help: explain {job} {fieldname}")
+    return text + (f" ({'; '.join(extra)})" if extra else "")
+
+
+def index_pages(
+    entries: list[IndexEntry], budget: int = B.FIELDS_PAGE_BUDGET
+) -> list[list[IndexEntry]]:
+    """Split the whole index, in order, into pages whose rendered entries fit
+    ``budget`` estimated tokens (``status <job> --fields N``). Always at least
+    one page."""
+    k = _Knobs()
+    pages: list[list[IndexEntry]] = [[]]
+    used = B.estimate_tokens(_INDEX_HEAD)
+    for e in entries:
+        cost = B.estimate_tokens(_entry(e, k) + " | ")
+        if pages[-1] and used + cost > budget:
+            pages.append([])
+            used = B.estimate_tokens(_INDEX_HEAD)
+        pages[-1].append(e)
+        used += cost
+    return pages
+
+
 # --------------------------------------------------------------------------
 # cards (GEN-3)
 
 
-def card_json(card: Card) -> str:
-    """Compact one-line JSON for the ``card:`` line."""
+def card_json(card: Card, *, descriptions: bool = True) -> str:
+    """Compact one-line JSON for the ``card:`` line. Under budget pressure
+    the option descriptions are dropped first (shrink step 1)."""
     body: dict[str, Any] = {"kind": card.kind}
     if card.field:
         body["field"] = card.field
@@ -460,7 +516,7 @@ def card_json(card: Card) -> str:
     opts = []
     for o in card.options:
         d: dict[str, Any] = {"label": o.label, "value": o.value}
-        if o.description:
+        if o.description and descriptions:
             d["description"] = o.description
         opts.append(d)
     body["options"] = opts
@@ -611,6 +667,7 @@ def format_error_minimal(
 __all__ = [
     "SHRINK_STEPS",
     "budget_for",
+    "index_pages",
     "card_json",
     "card_plain",
     "format_error_minimal",
