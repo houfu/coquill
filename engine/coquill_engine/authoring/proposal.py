@@ -1515,19 +1515,16 @@ def _container(p) -> tuple | None:
 
 def removable(paragraphs, ids) -> bool:
     """True when removing the paragraphs ``ids`` leaves every container they
-    sit in (body, table cell, header, footer, note) at least one paragraph.
-    Unknown containers count as not removable: the inline form is always
-    valid Word, the block form is not where a paragraph is required."""
+    sit in (body, table cell, header, footer) at least one paragraph. A
+    paragraph with no recorded container (notes, text boxes) is not judged:
+    it stays removable, as before the container check existed (DESIGN §26)."""
     ids = set(ids)
     touched = set()
     for p in paragraphs:
         if p.id in ids:
             c = _container(p)
-            if c is None:
-                return False
-            touched.add(c)
-    if not touched:
-        return False
+            if c is not None:
+                touched.add(c)
     kept = {_container(p) for p in paragraphs if p.id not in ids}
     return touched <= kept
 

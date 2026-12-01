@@ -324,7 +324,13 @@ class Expectation:
             return None
         lit = e.literal or ""
         tag = e.tag or ""
-        if e.op == "wrap_variable" and tag and "{%" not in tag and "{{" not in tag:
+        if (
+            e.op == "wrap_variable"
+            and tag
+            and "{%" not in tag
+            and "{{" not in tag
+            and (self.mode == "form" or lit.startswith("["))
+        ):
             # Bare words planned in place of the span (a bracket reworded as
             # an option, inside its block condition): S6 expects exactly the
             # author's recorded words there (DESIGN §25), nothing else.

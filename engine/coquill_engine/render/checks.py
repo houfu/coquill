@@ -307,6 +307,16 @@ def rule_truth(ref: ExprRef, res: Any) -> Any:
         result = value(ExprRef(src, sorted(roots)), res.context)
         return Truth.TRUE if result else Truth.FALSE
 
+    def unknown(node: Any) -> bool:
+        if node.op in ("and", "or", "not"):
+            return any(unknown(a) for a in node.args)
+        roots = {n.split(".", 1)[0].split("[", 1)[0] for n in model.names(node)}
+        if any(r not in res.answered or r not in res.context for r in roots):
+            return True
+        return bool(roots & skipped) and not _is_empty_test(node, skipped)
+
+    if unknown(tree):
+        return Truth.UNKNOWN
     return tri(tree)
 
 

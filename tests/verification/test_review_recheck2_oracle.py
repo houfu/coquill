@@ -39,10 +39,6 @@ GATED = "has_renewal and renewal_notice_days >= 30"
 NO_RENEWAL = "notice_days: 40\nhas_renewal: no\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RE1: a rule with a false leaf and an unknown leaf is decided false and fires",
-)
 @pytest.mark.req("ENG-3", "ENG-5")
 def test_re1_an_error_rule_over_a_closed_value_is_not_evaluated(tmp_path):
     """RE1 `has_renewal and renewal_notice_days >= 30` (error), has_renewal no: `fill` exits 0 with the document rendered."""
@@ -52,10 +48,6 @@ def test_re1_an_error_rule_over_a_closed_value_is_not_evaluated(tmp_path):
     assert outs(root)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RE1: the same rule at warning severity prints a rules warning",
-)
 @pytest.mark.req("ENG-3", "ENG-5")
 def test_re1_the_same_rule_as_a_warning_prints_no_rules_warning(tmp_path):
     """RE1 the same rule at severity warning prints no rules warning."""
@@ -65,10 +57,6 @@ def test_re1_the_same_rule_as_a_warning_prints_no_rules_warning(tmp_path):
     assert not [l for l in out.splitlines() if l.startswith("rules:")], out[:600]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RE1: the same rule at escalate severity asks for an acknowledgement",
-)
 @pytest.mark.req("ENG-3", "ENG-5")
 def test_re1_the_same_rule_as_an_escalation_needs_no_ack(tmp_path):
     """RE1 the same rule at escalate needs no ack."""
@@ -78,10 +66,6 @@ def test_re1_the_same_rule_as_an_escalation_needs_no_ack(tmp_path):
     assert "ack" not in "\n".join(l for l in out.splitlines() if l.startswith("gaps"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RE1: a rule reading a skipped optional is decided by its other leaf and fires",
-)
 @pytest.mark.req("ENG-3", "ENG-5")
 def test_re1_a_rule_over_a_skipped_optional_is_not_evaluated(tmp_path):
     """RE1 `notice_days >= 30 and cap >= 30` with `cap` skipped and `notice_days: 14`: not evaluated, `fill` exits 0."""
@@ -184,10 +168,6 @@ def freeze(cli):
 # ----------------------------------------------------------------------- RE2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RE2: a reworded clause in a precedent proves clean (KNOWN) instead of UNEXPECTED",
-)
 @pytest.mark.req("AUT-5", "AUT-7")
 def test_re2_a_reworded_clause_in_a_precedent_is_unexpected(tmp_path):
     """RE2 option on the whole second paragraph with {'true': 'Time is critical.', 'false': ''} proved with `yes`: `author prove` exits 13 with an UNEXPECTED deviation."""
@@ -229,10 +209,6 @@ def footnote_paragraphs(docx: Path) -> int:
     return len(re.findall(r"<w:p[ >]", note))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RE3: removing the second paragraph of a footnote leaves an empty paragraph behind",
-)
 @pytest.mark.req("AUT-6", "AUT-7")
 def test_re3_a_footnote_option_answered_no_leaves_one_paragraph(tmp_path):
     """RE3 footnote `See clause 2.` plus a second paragraph accepted as a default whole-paragraph option: after freeze, `fill` with the option answered no leaves the footnote with one paragraph."""
@@ -252,10 +228,6 @@ def test_re3_a_footnote_option_answered_no_leaves_one_paragraph(tmp_path):
     assert footnote_paragraphs(docx) == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RE3: Gate 1 refuses a presence block that is only the second paragraph of a footnote",
-)
 @pytest.mark.req("AUT-5", "AUT-7")
 def test_re3_a_footnote_paragraph_present_in_one_precedent_only(tmp_path):
     """RE3 two precedents where the base's footnote has a second paragraph the other lacks, accepted as an option: Gate 1 passes, freeze ready, fills both ways."""
