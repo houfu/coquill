@@ -6,7 +6,9 @@ Every check is a ``CheckResult`` in ``DoctorReport.checks`` (``ok``, ``warn``,
 ``fail``); a missing library names itself and what it stops ("lxml is not
 available: Word templates cannot be read"). The command never raises for
 what it finds: it returns ``state: info`` with exit 10 (DEPENDENCY) when Word
-templates cannot be read or rendered, else 0.
+templates cannot be read or rendered, 9 (TEMPLATE_INVALID, as ``lint``)
+when a pack in the library is refused (ENG-9: a v3 Markdown/HTML pack, no or
+several .docx files), else 0.
 """
 
 from __future__ import annotations
@@ -135,6 +137,16 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             checks.append(
                 CheckResult(mod, "fail", f"{mod} is not available: {_NEEDED_FOR[mod]}")
             )
+        elif str(av.versions.get(mod, "")).startswith("present (needs "):
+            needs = str(av.versions[mod])[len("present (needs ") : -1]
+            checks.append(
+                CheckResult(
+                    mod,
+                    "fail",
+                    f"{mod} is installed but cannot load without {needs}: "
+                    f"{_NEEDED_FOR[mod]}",
+                )
+            )
         else:
             checks.append(CheckResult(mod, "ok", av.versions.get(mod)))
     report.can_read_word = av.can_read
@@ -209,7 +221,13 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         except Exception:  # noqa: BLE001 - notices not built yet
             checks.append(CheckResult("notice", "skip", "notice check unavailable"))
 
-    exit_code = 0 if (report.can_read_word and report.can_render) else 10
+    refused = [c for c in checks if c.name.startswith("pack ") and c.status == "fail"]
+    if not (report.can_read_word and report.can_render):
+        exit_code = 10
+    elif refused:
+        exit_code = 9  # ENG-9: a refused pack, the code lint uses
+    else:
+        exit_code = 0
     return Response(
         state=State.INFO,
         mode=Mode.ADMIN,

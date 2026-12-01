@@ -243,3 +243,44 @@ def test_build_context_still_supports_item_iteration(tmp_path):
     _, compiled = orders_pack(tmp_path)
     ctx = build_context(job_with(lists={"orders": [ROW]}), compiled)
     assert [o.name for o in ctx["orders"]] == ["N"]
+
+
+# --- second verifier round ------------------------------------------------------
+
+
+@pytest.mark.req("ENG-4", "D5")
+def test_a_required_field_stored_as_skipped_is_a_gap(tmp_path):
+    template = make_docx(tmp_path / "t.docx", ["Name: {{ name }}."])
+    compiled = compile_docx(template, tmp=tmp_path)
+    job = job_with({"name": entry(None, state=ValueState.SKIPPED)})
+    gaps = completeness(job, compiled)
+    assert [g.field for g in gaps] == ["name"]
+    assert "required" in gaps[0].detail
+    d = jobdir(tmp_path)
+    with pytest.raises(IncompleteError):
+        render_job(job, compiled, template, d, pdf=False)
+    assert listing(d) == ["job.job.json"]
+
+
+@pytest.mark.req("ENG-3")
+def test_a_comparison_of_incompatible_types_is_a_named_render_error(tmp_path):
+    from coquill_engine.errors import RenderError
+
+    template = make_docx(
+        tmp_path / "t.docx", ["Fee {{ fee }}.{% if fee > limit %} Over.{% endif %}"]
+    )
+    compiled = compile_docx(
+        template,
+        "coquill: 3\nfields:\n  fee: {type: money, currency: SGD}\n"
+        "  limit: {type: number}\n",
+        tmp=tmp_path,
+    )
+    job = job_with({"fee": {"amount": "10.00", "currency": "SGD"}, "limit": "5"})
+    d = jobdir(tmp_path)
+    with pytest.raises(RenderError) as exc:
+        render_job(job, compiled, template, d, pdf=False)
+    msg = exc.value.message
+    assert "fee (money)" in msg and "limit (number)" in msg
+    assert "not supported between" not in msg and "TypeError" not in msg
+    assert exc.value.details["types"] == {"fee": "money", "limit": "number"}
+    assert listing(d) == ["job.job.json"]

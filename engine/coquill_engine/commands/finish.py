@@ -174,6 +174,109 @@ def _checks(outcome: Any, *, pdf: bool, review_copy: bool) -> list[CheckResult]:
     return checks
 
 
+def last_render_outputs(job: JobFile) -> list[Any]:
+    """The outputs of the job's latest successful render (one ``finish``),
+    as their current records (paths after any sign-off rename). ``status``
+    can list them with :func:`output_infos`."""
+    run: list[Any] = []
+    for ev in reversed(job.events):
+        if ev.kind == "render":
+            run.append(ev)
+        elif run:
+            break
+    found: list[Any] = []
+    for ev in reversed(run):
+        sha, kind = ev.data.get("sha256"), ev.data.get("output_kind")
+        if not sha:
+            continue
+        for o in reversed(job.outputs):
+            if o.sha256 == sha and o.kind == kind:
+                if o not in found:
+                    found.append(o)
+                break
+    return found
+
+
+def output_infos(paths: Any, job: JobFile) -> list[OutputInfo]:
+    """``outputs:`` lines for the latest render (and the record), for
+    ``finish`` replays and ``status <job>``."""
+    from coquill_engine import paths as P
+
+    d = P.job_dir(paths, job.job_id)
+    infos = [
+        OutputInfo(o.kind, rel(paths, d / o.path), o.draft)
+        for o in last_render_outputs(job)
+        if (d / o.path).is_file()
+    ]
+    if infos and (d / "record.md").is_file():
+        infos.append(OutputInfo("record", rel(paths, d / "record.md")))
+    return infos
+
+
+def replay_done(paths: Any, job: JobFile, *, command: str) -> Response:
+    """``finish`` on a done job is a retry (PRD §5.2: retries are harmless):
+    the same outputs again, nothing rendered, nothing written."""
+    return Response(
+        state=State.DONE,
+        mode=Mode.INTERVIEW,
+        command=command,
+        exit_code=0,
+        job=job.job_id,
+        replayed=True,
+        outputs=output_infos(paths, job),
+        checks=[
+            CheckResult(
+                "finish",
+                "ok",
+                "already done: these are the outputs of the earlier finish; "
+                "nothing was rendered again",
+            )
+        ],
+        findings=list(job.warnings),
+        deliver=deliver(paths, job),
+    )
+
+
+_OUTPUT_SUFFIXES = (".docx", ".txt", ".pdf")
+
+
+def remove_orphans(paths: Any, job: JobFile, compiled: Any, *, now: str) -> list[str]:
+    """Files a killed ``finish`` left behind: outputs moved into place whose
+    render the job file never recorded. They carry this job's output names
+    but no ``job.outputs`` record; remove them (and stale staging folders)
+    before rendering again, and log it, so the next finish heals the folder
+    deliberately (DESIGN.md §9.7)."""
+    import shutil
+
+    from coquill_engine import paths as P
+    from coquill_engine.job import events
+    from coquill_engine.render.renderer import DRAFT_SUFFIX, output_stem
+
+    d = P.job_dir(paths, job.job_id)
+    if not d.is_dir():
+        return []
+    stem = output_stem(job, compiled)
+    if stem.endswith(DRAFT_SUFFIX):
+        stem = stem[: -len(DRAFT_SUFFIX)]
+    known = {o.path for o in job.outputs}
+    removed: list[str] = []
+    for p in sorted(d.iterdir()):
+        if p.is_dir() and p.name.startswith(".") and p.name.endswith(".partial"):
+            shutil.rmtree(p, ignore_errors=True)
+            continue
+        if (
+            p.is_file()
+            and p.suffix in _OUTPUT_SUFFIXES
+            and p.name.startswith(stem)
+            and p.name not in known
+        ):
+            p.unlink()
+            removed.append(p.name)
+    if removed:
+        events.append(job, "status_warning", at=now, orphans_removed=removed)
+    return removed
+
+
 def finish_job(
     paths: Any,
     job: JobFile,
@@ -199,12 +302,10 @@ def finish_job(
     if job.status is JobStatus.CANCELLED:
         raise StateConflict(f"job {job.job_id} is cancelled; it cannot be rendered")
     if job.status is JobStatus.DONE:
-        raise StateConflict(
-            f"job {job.job_id} is already done",
-            hint=f"reopen {job.job_id} to change it and render a new version",
-        )
+        return replay_done(paths, job, command=command)
     now = util.utc_now_iso()
     job_dir = P.job_dir(paths, job.job_id)
+    recovered = remove_orphans(paths, job, compiled, now=now)
     try:
         outcome = render_job(
             job,
@@ -271,6 +372,14 @@ def finish_job(
     ]
     outputs.append(OutputInfo("record", rel(paths, records[0])))
     checks = _checks(outcome, pdf=pdf, review_copy=review_copy)
+    if recovered:
+        checks.append(
+            CheckResult(
+                "recovered",
+                "warn",
+                "removed files left by an interrupted render: " + ", ".join(recovered),
+            )
+        )
     signed = job.signoff is not None
     if any(o.draft for o in outcome.outputs) and not draft and not signed:
         checks.append(
@@ -315,6 +424,8 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     paths = require_paths(ctx)
     check_job_id(args.job, "finish")
     with store.open_job(paths, args.job, command="finish") as job:
+        if job.status is JobStatus.DONE:
+            return replay_done(paths, job, command="finish")
         events_before = len(job.events)
         try:
             pack, compiled = compile_for_job(paths, job, now=util.utc_now_iso())

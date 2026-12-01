@@ -134,6 +134,10 @@ def test_doctor_with_lxml_hidden_names_it_and_says_word_cannot_be_read(project):
         "checks: lxml fail: lxml is not available: Word templates cannot be read" in out
     )
     assert "Word templates cannot be read" in out
+    for mod in ("docx", "docxtpl"):
+        line = next(ln for ln in out.splitlines() if ln.startswith(f"checks: {mod} "))
+        assert line.startswith(f"checks: {mod} fail: ") and "lxml" in line, line
+        assert "ok" not in line.split(":")[0]
     data = json.loads(doctor_without_lxml(project, "--json").stdout)
     assert data["exit_code"] == 10
     assert data["payload"]["can_read_word"] is False
@@ -177,6 +181,7 @@ def test_doctor_refuses_the_v3_invoice_pack_with_the_eng9_message(project):
         CORPUS / "v3_packs" / "invoice", project.root / "templates" / "invoice"
     )
     r = project.cli("doctor")
+    assert r.code == 9  # refused, as lint refuses it
     line = next(
         ln for ln in r.out.splitlines() if ln.startswith("checks: pack invoice")
     )

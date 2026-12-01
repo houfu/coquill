@@ -114,6 +114,10 @@ def completeness(
             rows = job.lists.get(name)
             if rows is None:
                 entry = job.scalars.get(name)
+                bad = invalid_value(spec, entry)
+                if bad:
+                    gaps.append(_bad_gap(name, bad))
+                    continue
                 gap = _gap_for(
                     name,
                     label,
@@ -196,14 +200,20 @@ def _bad_gap(path: str, why: str) -> Gap:
 
 
 def invalid_value(spec: Any, entry: ValueEntry | None) -> str | None:
-    """Why a SET entry cannot be printed for ``spec`` (F15): an edited or
-    imported job file, or choices changed since the answer was given. None
-    when it is usable (or not a SET entry)."""
+    """Why a stored entry cannot be printed for ``spec`` (F15): an edited or
+    imported job file, or choices changed since the answer was given; also a
+    required field stored as skipped. None when it is usable (or pending /
+    needs_confirm, which are gaps of their own)."""
     from coquill_engine.errors import RenderError
     from coquill_engine.render.context import _wrap
     from coquill_engine.values.normalise import normalise
 
-    if entry is None or entry.state is not ValueState.SET:
+    if entry is None:
+        return None
+    if entry.state is ValueState.SKIPPED:
+        # only an optional field can be left out (F5: a hand-edited job)
+        return "it is marked left out, but it is required" if spec.required else None
+    if entry.state is not ValueState.SET:
         return None
     value = entry.value
     if value is None:
@@ -246,8 +256,74 @@ def _not_evaluable(names: list[str], res: Any) -> bool:
     return False
 
 
-def _acked(job: JobFile, rule_id: str) -> bool:
-    return any(a.rule_id == rule_id for a in job.acks)
+def _rule_inputs(rule: Any, compiled: CompiledTemplate) -> set[str]:
+    """Top-level names a rule reads, computed values expanded to theirs."""
+    todo = list(rule.check.names) + (list(rule.when.names) if rule.when else [])
+    seen: set[str] = set()
+    while todo:
+        root = todo.pop().split(".", 1)[0].split("[", 1)[0]
+        if root in seen:
+            continue
+        seen.add(root)
+        comp = compiled.computed.get(root)
+        if comp is not None:
+            todo.extend(comp.expr.names)
+    return {n for n in seen if n not in compiled.computed}
+
+
+def _entries(job: JobFile, name: str) -> list[ValueEntry]:
+    out = [job.scalars[name]] if name in job.scalars else []
+    for item in job.lists.get(name, []):
+        out.extend(item.fields.values())
+    return out
+
+
+def ack_covers(job: JobFile, rule: Any, compiled: CompiledTemplate) -> bool:
+    """An acknowledgement covers the rule at the values it was given
+    against: when any value the rule reads differs from the basis stored on
+    the acknowledgement (``job.apply.ack_basis``), the rule needs
+    acknowledging again. An ack with no stored basis (an older job file)
+    falls back to the log: a value changed by a later event outside the
+    acknowledging turn lapses it."""
+    from coquill_engine.schema._base import to_jsonable
+
+    acks = [a for a in job.acks if a.rule_id == rule.id]
+    if not acks:
+        return False
+    ack = acks[-1]
+    event = next(
+        (
+            e
+            for e in reversed(job.events)
+            if e.kind == "rule_ack"
+            and (e.data.get("rule_id") or e.data.get("rule")) == rule.id
+        ),
+        None,
+    )
+    names = _rule_inputs(rule, compiled)
+    from coquill_engine.job.apply import ack_basis
+
+    stored = ack_basis(job, rule.id)  # F: the values the ack was given against
+    if isinstance(stored, dict):
+        for n in sorted(set(stored) | names):
+            entry = job.scalars.get(n)
+            now = (
+                (entry.value if entry is not None else None)
+                if n not in job.lists
+                else to_jsonable(job.lists.get(n))
+            )
+            if stored.get(n) != now:
+                return False
+        return True
+    if event is None:
+        return True  # no log to compare against (an imported job): trust it
+    for n in names:
+        for e in _entries(job, n):
+            if ack.turn is not None and e.turn == ack.turn:
+                continue  # set in the same message as the acknowledgement
+            if e.seq > event.seq:
+                return False
+    return True
 
 
 def evaluate_rules(
@@ -291,11 +367,13 @@ def evaluate_rules(
                 rule=rule.id,
                 fields=list(rule.fields),
                 acknowledged=(
-                    _acked(job, rule.id) if rule.severity is Severity.ESCALATE else None
+                    ack_covers(job, rule, compiled)
+                    if rule.severity is Severity.ESCALATE
+                    else None
                 ),
             )
         )
-        if rule.severity is Severity.ESCALATE and not _acked(job, rule.id):
+        if rule.severity is Severity.ESCALATE and not ack_covers(job, rule, compiled):
             findings.append(
                 make("RUL002", subject=rule.id, rule=rule.id, message=rule.message)
             )

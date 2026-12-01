@@ -99,7 +99,7 @@ def test_every_l_command_json_validates_against_the_snapshot(project, tmp_path):
     run("finish", gappy)  # exit 3, gaps
     jid = project.job("consulting_agreement", answers_body(merlion()))
     run("finish", jid, "--no-pdf", "--review-copy")  # done
-    run("finish", jid)  # error: already done
+    run("finish", jid)  # replay: already done
     run("signoff", jid, stdin="by: A. Reviewer\n!end\n")
     run("signoff", jid, stdin="by: A. Reviewer\n")  # error: truncated
     run(
@@ -124,7 +124,7 @@ def test_every_l_command_json_validates_against_the_snapshot(project, tmp_path):
     for c, state, code in seen:
         codes[c].add(code)
     assert codes == {
-        "finish": {0, 3, 12},
+        "finish": {0, 3},
         "signoff": {0, 5},
         "fill": {0, 3, 6},
         "batch": {3},

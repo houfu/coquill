@@ -191,7 +191,13 @@ def _scrubbed(
         remove=list(compiled.scrub_remove),
         tagged_properties=list(compiled.tagged_properties),
     )
-    return list(word_scrub.verify_scrubbed(out, result, keep=list(compiled.scrub_keep)))
+    # whatever the scrub kept on purpose or could not classify comes back as
+    # findings (when the scrub reports them): surfaced, never dropped
+    findings = list(getattr(result, "findings", None) or [])
+    findings += list(
+        word_scrub.verify_scrubbed(out, result, keep=list(compiled.scrub_keep))
+    )
+    return findings
 
 
 def _check_failure(findings: list[Finding]) -> RenderError | None:
@@ -208,6 +214,86 @@ def _check_failure(findings: list[Finding]) -> RenderError | None:
         )
     return StructuralCheckFailed(
         f"the output failed its structural checks: {summary}", details=details
+    )
+
+
+def _render(adapter: Any, template, context, env, out, compiled) -> None:
+    """``adapter.render``, with a comparison type error (money against a
+    number, a date against text, two currencies) turned into a RenderError
+    that names the fields and their types instead of Python's message."""
+    try:
+        adapter.render(template, context, env, out)
+    except RenderError as exc:
+        err = str(exc.details.get("error", ""))
+        if not err.startswith("TypeError"):
+            raise
+        raise _comparison_error(compiled, context) from None
+
+
+def _comparison_error(compiled: CompiledTemplate, context: dict) -> RenderError:
+    from coquill_engine.expr.evaluate import LoopInfo, value
+
+    def type_of(name: str, loops: dict[str, str]) -> str:
+        head, _, attr = name.partition(".")
+        if attr and head in loops:
+            spec = compiled.fields.get(loops[head])
+            ispec = spec.item_fields.get(attr) if spec else None
+            return ispec.type.value if ispec else "unknown"
+        if head in compiled.fields:
+            return compiled.fields[head].type.value
+        comp = compiled.computed.get(head)
+        if comp is not None:
+            return comp.type.value if comp.type else "computed"
+        return "unknown"
+
+    def scan(nodes, ctx, loops):
+        for node in nodes:
+            if node.kind == "if":
+                for br in node.branches:
+                    if br.test is not None:
+                        try:
+                            value(br.test, ctx)
+                        except TypeError:
+                            return br.test, loops
+                        except Exception:  # noqa: BLE001 - not this test
+                            pass
+                    hit = scan(br.body, ctx, loops)
+                    if hit:
+                        return hit
+            elif node.kind == "for" and node.target and node.iter:
+                rows = ctx.get(node.iter)
+                if isinstance(rows, list):
+                    for i, row in enumerate(rows, start=1):
+                        scoped = dict(ctx)
+                        scoped[node.target] = row
+                        scoped["loop"] = LoopInfo(i, len(rows))
+                        hit = scan(
+                            node.body, scoped, dict(loops, **{node.target: node.iter})
+                        )
+                        if hit:
+                            return hit
+        return None
+
+    hit = scan(compiled.tree, context, {})
+    if hit is None:
+        return RenderError(
+            "a condition in the template compares values of different types",
+            hint="compare like with like (a date with a date, an amount with an "
+            "amount in the same currency)",
+            details={"error": "comparison of incompatible types"},
+        )
+    test, loops = hit
+    typed = [f"{n} ({type_of(n, loops)})" for n in test.names]
+    return RenderError(
+        f"the condition `{test.src}` compares values that cannot be compared: "
+        + " and ".join(typed),
+        hint="compare like with like (a date with a date, an amount with an "
+        "amount in the same currency); the template needs fixing",
+        details={
+            "condition": test.src,
+            "fields": list(test.names),
+            "types": {n: type_of(n, loops) for n in test.names},
+        },
     )
 
 
@@ -289,7 +375,7 @@ def render_job(
     try:
         # 4. strict render; 5. scrub (+ OUT010)
         raw = staging / "render.partial.docx"
-        adapter.render(template, context, env, raw)
+        _render(adapter, template, context, env, raw, compiled)
         _fix_zip_times(raw)
         final = staging / names["docx"]
         outcome.findings.extend(_scrubbed(word_scrub, raw, final, compiled))
@@ -315,7 +401,7 @@ def render_job(
         if review_copy:
             marked = build_context(job, compiled, mode=mode, mark=True)
             raw_r = staging / "review.partial.docx"
-            adapter.render(template, marked, env, raw_r)
+            _render(adapter, template, marked, env, raw_r, compiled)
             _fix_zip_times(raw_r)
             lit = staging / "review_hl.partial.docx"
             review.highlight_marked(raw_r, lit)
@@ -325,7 +411,7 @@ def render_job(
                 for f in _scrubbed(
                     word_scrub, lit, staging / names["review_docx"], compiled
                 )
-                if f.code == "OUT010"
+                if f not in outcome.findings
             )
             lit.unlink()
 

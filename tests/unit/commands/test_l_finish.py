@@ -111,8 +111,8 @@ def test_finish_renders_records_and_marks_the_job_done(project):
         "Email: legal@merlionrobotics.example"
         in (project.job_dir(jid) / f"{jid}.txt").read_text()
     )
-    again = project.cli("finish", jid)
-    assert again.code == 12  # done: reopen first
+    again = project.json("finish", jid, "--no-pdf")
+    assert again.code == 0 and again.data["replayed"] is True  # a retry
 
 
 @pytest.mark.req("GEN-9")
@@ -211,3 +211,107 @@ def test_finish_refuses_an_authoring_id_and_an_unknown_job(project):
     project.consulting()
     assert project.cli("finish", "author/nda").code == 7
     assert project.cli("finish", "nda_2026-11-29_01").code == 6
+
+
+# --- second verifier round ------------------------------------------------------
+
+
+@pytest.mark.req("ENG-4", "ENG-19")
+def test_finish_on_a_done_job_is_a_replay_with_the_same_outputs(project):
+    jid = started(project)
+    first = project.json("finish", jid, "--no-pdf")
+    assert first.code == 0
+    before = project.snapshot()
+    again = project.json("finish", jid, "--no-pdf")
+    assert again.code == 0 and again.data["state"] == "done"
+    assert again.data["replayed"] is True
+    assert again.data["outputs"] == first.data["outputs"]
+    assert project.snapshot() == before  # nothing rendered, nothing written
+    text = project.cli("finish", jid)
+    assert text.code == 0 and "replayed:" in text.out and "reopen" not in text.out
+
+
+@pytest.mark.req("GEN-6", "GEN-9")
+def test_record_lists_what_is_on_disk_after_a_draft_then_a_final_render(project):
+    project.consulting(CA_OVERLAY_REVIEW)
+    jid = project.job("consulting_agreement", answers_body(merlion(client_email=None)))
+    assert project.cli("finish", jid, "--draft", "--no-pdf").code == 0
+    project.set(jid, "!turn 2\nclient_email: legal@merlion.example\n!end\n")
+    assert project.cli("finish", jid, "--no-pdf").code == 0
+    d = project.job_dir(jid)
+    rec = json.loads((d / "record.json").read_text())
+    import hashlib
+
+    for o in rec["outputs"]:
+        disk = hashlib.sha256((d / o["path"]).read_bytes()).hexdigest()
+        assert o["sha256"] == disk and o["on_disk"] == "ok"
+        assert o["pending_markers"] is False and o["render_seq"]
+    assert len({o["path"] for o in rec["outputs"]}) == len(rec["outputs"])
+    replaced = rec["superseded_outputs"]
+    assert {o["path"] for o in replaced} == {f"{jid}_DRAFT.docx", f"{jid}_DRAFT.txt"}
+    md = (d / "record.md").read_text()
+    assert f"- replaced: an earlier {jid}_DRAFT.docx" in md
+    assert "[PENDING] markers" not in md.split("## Outputs")[1].split("- replaced")[0]
+
+
+@pytest.mark.req("ENG-2")
+def test_an_acknowledgement_does_not_cover_a_changed_value(project):
+    project.simple("fees", ["Fee: {{ fee }}"], RULES)
+    jid = project.job("fees", "!turn 1\nfee: SGD 2,000,000\n!end\n")
+    project.set(jid, "!turn 2\n!ack fee_cap: partner approved two million\n!end\n")
+    project.set(jid, "!turn 3\nfee: SGD 3,000,000\n!end\n")
+    r = project.cli("finish", jid, "--no-pdf")
+    assert r.code == 3 and r.lines("gaps")[0].startswith("fee_cap: ack")
+    project.set(jid, "!turn 4\n!ack fee_cap: three million is approved too\n!end\n")
+    r = project.cli("finish", jid, "--no-pdf")
+    assert r.code == 0, r.out
+    md = (project.job_dir(jid) / "record.md").read_text()
+    assert "three million is approved too" in md
+    # in one message: the ack covers the value set before it, not one after
+    jid2 = project.job(
+        "fees", "!turn 1\nfee: SGD 5,000,000\n!ack fee_cap: fine\n!end\n"
+    )
+    assert project.cli("finish", jid2, "--no-pdf").code == 0
+    jid3 = project.job(
+        "fees", "!turn 1\n!ack fee_cap: fine\nfee: SGD 5,000,000\n!end\n"
+    )
+    assert project.cli("finish", jid3, "--no-pdf").code == 3
+
+
+@pytest.mark.req("ENG-4")
+def test_a_killed_finish_leaves_orphans_that_the_next_finish_replaces(
+    project, monkeypatch, capsys
+):
+    """A kill after the outputs were moved into place but before the job file
+    recorded the render: the next finish detects the orphans, removes them,
+    logs it and renders again (the deliberate heal)."""
+    from coquill_engine import cli
+    from coquill_engine.job import store
+
+    jid = started(project)
+    real_save = store.save
+
+    def killed(*a, **k):
+        raise KeyboardInterrupt  # the process dies before the save
+
+    monkeypatch.setattr(store, "save", killed)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["finish", jid, "--no-pdf", "--project", str(project.root)])
+    monkeypatch.setattr(store, "save", real_save)
+    d = project.job_dir(jid)
+    assert (d / f"{jid}.docx").is_file()  # orphan on disk
+    job = project.load(jid)
+    assert job.status.value == "review" and not job.outputs
+    capsys.readouterr()
+    r = project.json("finish", jid, "--no-pdf")
+    assert r.code == 0
+    rec = next(c for c in r.data["checks"] if c["name"] == "recovered")
+    assert f"{jid}.docx" in rec["detail"] and f"{jid}.txt" in rec["detail"]
+    job = project.load(jid)
+    assert any(
+        e.kind == "status_warning" and e.data.get("orphans_removed") for e in job.events
+    )
+    import hashlib
+
+    docx = next(o for o in job.outputs if o.kind == "docx")
+    assert hashlib.sha256((d / docx.path).read_bytes()).hexdigest() == docx.sha256

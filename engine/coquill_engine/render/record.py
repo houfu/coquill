@@ -166,8 +166,62 @@ def _approval(compiled: CompiledTemplate) -> dict[str, Any]:
     }
 
 
-def build_record(job: JobFile, compiled: CompiledTemplate) -> dict[str, Any]:
-    """The machine record (``record.json``) as a plain dict."""
+def _outputs(job: JobFile, job_dir: Path | None) -> tuple[list, list]:
+    """(current, superseded). Current: the last record per file name, with
+    the render it came from (event seq, whether it was a ``--draft`` render)
+    and whether the file on disk still has that hash. Superseded: earlier
+    records of a file a later render overwrote (same name)."""
+    import hashlib
+
+    from coquill_engine.schema._base import to_jsonable
+
+    last: dict[str, Any] = {}
+    superseded = []
+    for o in job.outputs:
+        if o.path in last:
+            superseded.append(last[o.path])
+        last[o.path] = o
+    current = []
+    for o in last.values():
+        row = to_jsonable(o)
+        ev = next(
+            (
+                e
+                for e in reversed(job.events)
+                if e.kind == "render"
+                and e.data.get("sha256") == o.sha256
+                and e.data.get("output_kind") == o.kind
+            ),
+            None,
+        )
+        row["render_seq"] = ev.seq if ev else None
+        row["pending_markers"] = bool(ev and ev.data.get("pending_markers"))
+        on_disk = None
+        if job_dir is not None:
+            f = Path(job_dir) / o.path
+            if not f.is_file():
+                on_disk = "missing"
+            elif hashlib.sha256(f.read_bytes()).hexdigest() != o.sha256:
+                on_disk = "changed"
+            else:
+                on_disk = "ok"
+        row["on_disk"] = on_disk
+        current.append(row)
+    old = []
+    for o in superseded:
+        row = to_jsonable(o)
+        row["overwritten_by_seq"] = next(
+            (r["render_seq"] for r in current if r["path"] == o.path), None
+        )
+        old.append(row)
+    return current, old
+
+
+def build_record(
+    job: JobFile, compiled: CompiledTemplate, job_dir: Path | None = None
+) -> dict[str, Any]:
+    """The machine record (``record.json``) as a plain dict. With
+    ``job_dir`` each output says whether the file on disk still matches."""
     from coquill_engine import ENGINE_VERSION, util
     from coquill_engine.schema._base import to_jsonable
 
@@ -224,7 +278,8 @@ def build_record(job: JobFile, compiled: CompiledTemplate) -> dict[str, Any]:
             }
             for e in job.events
         ],
-        "outputs": [to_jsonable(o) for o in job.outputs],
+        "outputs": _outputs(job, job_dir)[0],
+        "superseded_outputs": _outputs(job, job_dir)[1],
         "signoff": to_jsonable(job.signoff) if job.signoff else None,
     }
 
@@ -326,9 +381,25 @@ def render_markdown(rec: dict[str, Any]) -> str:
     if rec["outputs"]:
         for o in rec["outputs"]:
             draft = " (draft)" if o.get("draft") else ""
+            src = (
+                f"; from the render at event {o['render_seq']}"
+                if o.get("render_seq")
+                else ""
+            )
+            if o.get("pending_markers"):
+                src += " (--draft render with [PENDING] markers)"
+            disk = {
+                "missing": "; MISSING from the job folder",
+                "changed": "; the file on disk has CHANGED since",
+            }.get(o.get("on_disk") or "", "")
             lines.append(
                 f"- {o['path']} ({o['kind']}, version {o['version']}{draft}): "
-                f"sha256 {o['sha256']}"
+                f"sha256 {o['sha256']}{src}{disk}"
+            )
+        for o in rec.get("superseded_outputs") or []:
+            lines.append(
+                f"- replaced: an earlier {o['path']} (sha256 {o['sha256']}) was "
+                f"overwritten by the render at event {o['overwritten_by_seq']}"
             )
     else:
         lines.append("- none")
@@ -350,7 +421,7 @@ def write_record(job: JobFile, compiled: CompiledTemplate, job_dir: Path) -> lis
 
     job_dir = Path(job_dir)
     job_dir.mkdir(parents=True, exist_ok=True)
-    rec = build_record(job, compiled)
+    rec = build_record(job, compiled, job_dir)
     md = job_dir / "record.md"
     js = job_dir / "record.json"
     util.atomic_write(md, render_markdown(rec).encode("utf-8"))
