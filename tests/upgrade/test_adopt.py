@@ -378,7 +378,7 @@ def test_adopt_then_freeze_leaves_no_unscrubbed_original_in_the_pack(project):
     )
     assert p.code == 0, p.out
     f = project.json(
-        "author", "freeze", ws, "--version", "1.0.0", stdin="by: H. Ang\n!end\n"
+        "author", "freeze", ws, "--version", "1.0.0", stdin="by: A. Reviewer\n!end\n"
     )
     assert f.code == 0, f.out
     pack = _pack_bytes(d)
