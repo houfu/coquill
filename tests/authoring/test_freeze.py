@@ -762,3 +762,39 @@ def test_an_adopted_template_says_there_was_nothing_to_guard(tmp_path):
     line = next(r for r in rec.reported if r.startswith("leak check:"))
     assert "no values to guard" in line and "no check was run" in line
     assert "none found" not in line
+
+
+@pytest.mark.req("AUT-8")
+@pytest.mark.parametrize(
+    "planted,value",
+    [
+        ("Short trading name, e.g. adidas", "adidas"),
+        ("Adidas is the usual buyer", "adidas"),
+        ("login jsmith2020", "jsmith2020"),
+        ("e.g. Ikea", "Ikea"),
+    ],
+)
+def test_a_one_word_value_is_looked_for_whole(tmp_path, planted, value):
+    """DESIGN §23: the whole value is always looked for, one word or many."""
+    from coquill_engine.authoring.freeze import Guarded, leak_check
+
+    root = tmp_path / "pack"
+    root.mkdir()
+    (root / "coquill.yaml").write_text(f"help: {planted}\n")
+    found = leak_check(root, [Guarded(value, "src1", "R002")], fixed=set())
+    assert [f["file"] for f in found] == ["coquill.yaml"]
+
+
+@pytest.mark.req("AUT-8")
+def test_a_one_word_value_the_template_itself_says_is_not_a_leak(tmp_path):
+    from coquill_engine.authoring.freeze import Guarded, leak_check
+
+    root = tmp_path / "pack"
+    root.mkdir()
+    (root / "coquill.yaml").write_text("help: the courts of Singapore\n")
+    found = leak_check(
+        root,
+        [Guarded("Singapore", "src1", "R024")],
+        fixed={"the", "courts", "singapore"},
+    )
+    assert found == []

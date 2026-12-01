@@ -422,10 +422,6 @@ def _freeze_with_help(tmp_path, name, b1, b2, help_text):
     return root, done
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB4: a one-word source value is never searched as a whole value in help",
-)
 @pytest.mark.req("AUT-9", "ENG-18")
 @pytest.mark.parametrize(
     "help_text",

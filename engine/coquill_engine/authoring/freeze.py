@@ -269,9 +269,10 @@ def _needles(
     digits of a value with at least 6; (d) an amount's integer part of at
     least 4 digits."""
     whole = norm(g.value)
-    # A one-word value is judged as a token (b): the template's own fixed
-    # text ("the courts of Singapore") does not make "Singapore" a leak.
-    phrases = [whole] if " " in whole else []
+    # (a) the whole value, one word or many (DESIGN §23): only a one-word
+    # value the template's own fixed text already says ("the courts of
+    # Singapore") cannot be told from the template's wording.
+    phrases = [whole] if whole and (" " in whole or whole not in fixed) else []
     words = re.findall(r"[^\W\d_]+", g.value)
     # A sentence's first word is capitalised by grammar, not as a name.
     sentence = any(len(w) >= 3 and w.islower() for w in words[1:])
