@@ -80,10 +80,6 @@ DEPENDANT_FIRST = f"b_note: {NOTE}\ninclude_b: yes\ninclude_a: yes\nclient: Acme
 GATE_FIRST = f"client: Acme\ninclude_a: yes\ninclude_b: yes\nb_note: {NOTE}\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RV1: fill drops the note: a dependant listed before its gates is rejected as not used",
-)
 @pytest.mark.req("ENG-5", "GEN-8")
 def test_rv1_fill_prints_the_note_when_the_answers_list_the_dependant_first(tmp_path):
     """RV1 `fill` with answers in the order b_note, include_b, include_a, client prints the note."""
@@ -101,16 +97,21 @@ def test_rv1_twin_fill_prints_the_note_when_the_gates_come_first(tmp_path):
     assert any(f"Note: {NOTE}" in p for p in final_text(root))
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RV1: the same order in one set body also loses the note"
-)
 @pytest.mark.req("ENG-5", "GEN-5")
 def test_rv1_a_single_set_body_with_the_dependant_first_prints_the_note(tmp_path):
     """RV1 one `set` body in the dependant-first order, then finish: the note prints."""
     root = project(tmp_path, "rv1s", NESTED, NESTED_OV)
     job, rc, out = start(root, "p", "!end\n")
     assert job, out
-    rc, out = set_(root, job, f"!turn 2\n{DEPENDANT_FIRST}!end\n")
+    # a gate is the user's only with their words quoted (GEN-15)
+    body = (
+        f"b_note: {NOTE}\n"
+        "!quote include_b: yes, part B too\ninclude_b: yes\n"
+        "!quote include_a: yes, include part A\ninclude_a: yes\n"
+        "client: Acme\n"
+    )
+    rc, out = set_(root, job, f"!turn 2\n{body}!end\n")
+    assert "rejected" not in out, out[:500]
     rc, out, _ = run(root, ["finish", job, "--no-pdf"])
     assert rc == 0, out[:500]
     assert any(f"Note: {NOTE}" in p for p in final_text(root))

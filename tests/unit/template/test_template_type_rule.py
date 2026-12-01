@@ -246,3 +246,41 @@ def test_literal_of_the_wrong_class_against_a_term_is_tpl027(text):
 )
 def test_literal_of_the_right_class_is_accepted(text):
     assert "TPL027" not in errors(compile_text(text)), text
+
+
+# DESIGN §21 "Computed gates": OVL016 ----------------------------------------
+
+GATED = [
+    "Fee {{ fee }} x {{ qty }}",
+    "{%p if total > 100 %}",
+    "Surcharge {{ surcharge }} approved by {{ approver }}",
+    "{%p endif %}",
+]
+
+
+@pytest.mark.req("ENG-10")
+def test_computed_reading_a_field_behind_its_own_gate_is_ovl016():
+    ov = overlay('computed:\n  total: "fee * qty + surcharge"\n')
+    c = compile_text(*GATED, overlay=ov)
+    o16 = [f for f in c.findings if f.code == "OVL016"]
+    assert [(f.data["name"], f.data["field"], f.severity) for f in o16] == [
+        ("total", "surcharge", Severity.ERROR)
+    ]
+    # through another computed value
+    ov = overlay('computed:\n  base: "fee * qty + surcharge"\n  total: "base + 10"\n')
+    c = compile_text(*GATED, overlay=ov)
+    assert ("total", "surcharge") in [
+        (f.data["name"], f.data["field"]) for f in c.findings if f.code == "OVL016"
+    ]
+
+
+@pytest.mark.req("ENG-10")
+def test_computed_gate_accept_side():
+    # gates a field it does not read
+    ov = overlay('computed:\n  total: "fee * qty"\n')
+    c = compile_text(*GATED, overlay=ov)
+    assert "OVL016" not in [f.code for f in c.findings]
+    # the field also appears outside the block: not behind the gate
+    ov = overlay('computed:\n  total: "fee * qty + surcharge"\n')
+    c = compile_text(*GATED, "Note {{ surcharge }}", overlay=ov)
+    assert "OVL016" not in [f.code for f in c.findings]

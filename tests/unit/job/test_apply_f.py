@@ -786,3 +786,126 @@ def test_ack_over_list_survives_settling_of_optional_item_fields():
     assert completeness(job, c) == []
     F.run_set(job, "!turn 3\nrepayments[+].amount: SGD 400\n!end\n", c)
     assert not ack_holds(job, c, "many_instalments")
+
+
+# --- line order does not matter (DESIGN §21) -----------------------------------
+
+ORDER_TEMPLATE = [
+    "Client {{ client }}",
+    "{%p if include_a %}",
+    "Part A applies.",
+    "{%p if include_b %}",
+    "Part B applies. Note: {{ b_note }}",
+    "{%p if include_c %}",
+    "Part C: {{ c_note }}",
+    "{%p endif %}",
+    "{%p endif %}",
+    "{%p endif %}",
+]
+ORDER_OVERLAY = """\
+coquill: 3
+fields:
+  include_a: {type: boolean, default: "no"}
+  include_b: {type: boolean, default: "no"}
+  include_c: {type: boolean, default: "no"}
+  b_note: {required: false}
+  c_note: {required: false}
+"""
+ORDER_LINES = [
+    "b_note: urgent",
+    "!quote include_b: yes B\ninclude_b: yes",
+    "!quote include_a: yes A\ninclude_a: yes",
+    "client: Acme",
+]
+
+
+def _order_compiled():
+    if "order" not in F._CACHE:
+        F._CACHE["order"] = F.compiled_for(ORDER_TEMPLATE, ORDER_OVERLAY, name="ord")
+    return F._CACHE["order"]
+
+
+def _apply_lines(lines, turn=1, job=None):
+    c = _order_compiled()
+    job = job or F.new_job("ord_2026-12-01_01")
+    out, _ = F.run_set(job, f"!turn {turn}\n" + "\n".join(lines) + "\n!end\n", c)
+    return job, out
+
+
+def _values(job):
+    return {k: (e.state.value, e.value) for k, e in sorted(job.scalars.items())}
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_any_line_order_gives_the_same_job():
+    import itertools
+
+    results = set()
+    for perm in itertools.permutations(ORDER_LINES):
+        job, out = _apply_lines(perm)
+        assert out.rejected == 0, (perm, out.lines)
+        results.add(tuple(_values(job).items()))
+    assert len(results) == 1
+    vals = dict(next(iter(results)))
+    assert vals["b_note"] == ("set", "urgent")
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_three_levels_of_nesting_in_reverse_order():
+    lines = [
+        "c_note: deepest",
+        "!quote include_c: yes C\ninclude_c: yes",
+        "!quote include_b: yes B\ninclude_b: yes",
+        "!quote include_a: yes A\ninclude_a: yes",
+        "client: Acme",
+    ]
+    for ordering in (lines, list(reversed(lines))):
+        job, out = _apply_lines(ordering)
+        assert out.rejected == 0, out.lines
+        assert job.scalars["c_note"].value == "deepest"
+
+
+@pytest.mark.req("ENG-19")
+def test_dependant_of_a_gate_that_ends_false_is_rejected_with_the_final_reason():
+    flip = [
+        "!quote include_a: yes A\ninclude_a: yes",
+        "!quote include_b: yes\ninclude_b: yes",
+        "b_note: urgent",
+        "!quote include_b: no after all\ninclude_b: no",
+        "client: Acme",
+    ]
+    results = set()
+    for ordering in (flip, [flip[2]] + flip[:2] + flip[3:]):
+        job, out = _apply_lines(ordering)
+        r = F.by_path(out, "b_note")[0]
+        assert r.status == "rejected"
+        assert (
+            r.reason == "not used in this document: include_a and include_b is false"
+            or ("include_b" in r.reason and "false" in r.reason)
+        ), r.reason
+        assert "b_note" not in job.scalars
+        assert job.scalars["include_b"].value is False
+        results.add(tuple(_values(job).items()))
+        clone = copy.deepcopy(job)
+        rebuild(clone)
+        assert F.state_of(clone) == F.state_of(job)
+    assert len(results) == 1
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_item_field_line_order_does_not_matter(job):
+    a = [
+        "milestones[+].title: Survey",
+        "milestones[-1].amount: SGD 100",
+        "!quote milestones[-1].kind: paid\nmilestones[-1].kind: paid",
+    ]
+    out = setv(job, "!turn 1\n" + "\n".join(a) + "\n!end\n")
+    assert out.rejected == 0, out.lines
+    out = setv(
+        job,
+        "!turn 2\nmilestones[1].amount: SGD 200\n"
+        "!quote milestones[1].kind: free\nmilestones[1].kind: free\n!end\n",
+    )
+    r = F.by_path(out, "milestones[1].amount")[0]
+    assert r.status == "rejected" and "false" in r.reason
+    assert job.lists["milestones"][0].fields["amount"].value["amount"] == "100.00"

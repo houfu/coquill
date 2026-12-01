@@ -1519,6 +1519,7 @@ def compile_source(
                 cspec.type = ftype  # from its class (§4.3a)
     comp.findings = []
     findings = _after_merge(compiled, comp, findings)
+    _computed_gates(compiled, comp)
     findings.extend(comp.findings)
     compiled.findings = findings
     return compiled
@@ -1592,6 +1593,47 @@ def _after_merge(
             if iu.compared and not item.required:
                 comp.find("TPL026", iu.first, subject=path, name=path)
     return kept
+
+
+def _computed_gates(compiled: CompiledTemplate, comp: _Compiler) -> None:
+    """OVL016 (DESIGN §21 "Computed gates"): a computed value that reads,
+    directly or through other computed values, a field every one of whose
+    occurrences sits behind a condition reading that same computed value.
+    The field can never be asked."""
+    computed = compiled.computed
+    if not computed:
+        return
+
+    def closure(names: list[str]) -> set[str]:
+        """Names read, expanding computed values (cycle-safe)."""
+        out: set[str] = set()
+        todo = list(names)
+        while todo:
+            n = todo.pop()
+            if n in out:
+                continue
+            out.add(n)
+            if n in computed:
+                todo.extend(computed[n].expr.names)
+        return out
+
+    for cname in computed:
+        reads = closure(computed[cname].expr.names) - {cname}
+        for fname in sorted(reads):
+            spec = compiled.fields.get(fname)
+            if spec is None or not spec.occurrences:
+                continue
+            if all(
+                o.when is not None and cname in closure(o.when.names)
+                for o in spec.occurrences
+            ):
+                comp.find(
+                    "OVL016",
+                    spec.occurrences[0].location,
+                    subject=cname,
+                    name=cname,
+                    field=fname,
+                )
 
 
 def _natural(s: str) -> list[Any]:

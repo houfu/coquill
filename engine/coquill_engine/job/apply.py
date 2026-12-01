@@ -357,6 +357,8 @@ class _Applier:
         self.failed_append: set[int] = set()
         self.deferred_append: set[int] = set()
         self.changes: dict[str, Change] = {}
+        # key -> {"old": entry before this body, "lines": [lineno], "spec"}
+        self.touched: dict[tuple, dict[str, Any]] = {}
         self._res: Any = None
         self.tracker: _GateTracker | None = None
 
@@ -539,6 +541,9 @@ class _Applier:
     ) -> bool:
         """Store ``entry``; returns False when nothing changed."""
         old = self.get_entry(t)
+        key = ("", t.name) if t.uid is None else (t.name, t.uid, t.attr or "")
+        rec = self.touched.setdefault(key, {"old": old, "lines": [], "spec": t.spec})
+        rec["lines"].append(line.lineno)
         if (
             old is not None
             and old.state is entry.state
@@ -867,6 +872,70 @@ class _Applier:
         self.changed(f"{path} removed")
         self.result(line, path, "accepted", display="removed", entered=None)
 
+    def recheck(self) -> None:
+        """Line order must not matter (DESIGN §21): a value this body wrote
+        whose field is not reachable at the end of the body (a later line
+        closed or hid its branch) is taken back and its lines are rejected,
+        with the reason as it stands at the end. Repeated until stable,
+        since taking back a gate can close further fields."""
+        done: set[tuple] = set()
+        while True:
+            for key, rec in self.touched.items():
+                if key in done:
+                    continue
+                if key[0] == "":
+                    t = _Target(rec["spec"], key[1])
+                else:
+                    if not any(it.uid == key[1] for it in self.items(key[0])):
+                        done.add(key)
+                        continue
+                    t = _Target(rec["spec"], key[0], key[2] or None, key[1])
+                truth, src = self.reach(t)
+                if truth == "true":
+                    continue
+                done.add(key)
+                if truth == "unknown":
+                    reason = f"hidden until this is answered: {src}"
+                else:
+                    reason = f"not used in this document: {src} is false"
+                self.take_back(t, rec, reason)
+                break
+            else:
+                return
+
+    def take_back(self, t: _Target, rec: dict[str, Any], reason: str) -> None:
+        path = self.path_text(t)
+        cur = self.get_entry(t)
+        old = rec["old"]
+        slot = self.job.scalars if t.uid is None else self.item(t.name, t.uid).fields
+        key = t.name if t.uid is None else (t.attr or "")
+        extra: dict[str, Any] = {}
+        if t.uid is not None:
+            extra = dict(list=t.name, uid=t.uid, attr=t.attr)
+        if cur is not old:
+            if old is None:
+                slot.pop(key, None)
+                self.event(
+                    "value_cleared", path=path, previous=cur, taken_back=True, **extra
+                )
+            else:
+                import copy as _copy
+
+                back = _copy.deepcopy(old)
+                back.turn = self.turn  # as rebuild reads it from the event
+                ev = self.event(
+                    "value_changed", path=path, entry=back, taken_back=True, **extra
+                )
+                back.seq = ev.seq
+                slot[key] = back
+        self.changes.pop(path, None)
+        lines = set(rec["lines"])
+        for r in self.out.lines:
+            if r.lineno in lines and r.status != "rejected":
+                r.status, r.reason, r.suggestions = "rejected", reason, []
+                self.event("line_rejected", line=r.lineno, path=r.path, reason=reason)
+        self.changed(f"{path} taken back")
+
     # -- the call
     def run(self, body: SetBody) -> None:
         self.bind_quotes(body.lines)
@@ -884,12 +953,26 @@ class _Applier:
                 self.apply_line(line, final=False)
             except _Defer:
                 deferred.append(line)
-        deferred += [ln for ln in body.lines if ln.kind == "ack"]
+        # retry deferred lines until a whole pass applies nothing more
+        while deferred:
+            again: list[SetLine] = []
+            for line in deferred:
+                try:
+                    self.apply_line(line, final=False)
+                except _Defer:
+                    again.append(line)
+            if len(again) == len(deferred):
+                break
+            deferred = again
+        # what is still waiting is judged against the body's final state
         for line in deferred:
             try:
                 self.apply_line(line, final=True)
             except _Defer:  # pragma: no cover - final never re-raises
                 pass
+        self.recheck()
+        for line in [ln for ln in body.lines if ln.kind == "ack"]:
+            self.apply_line(line, final=True)
         for line in self.orphan_quotes:
             self.reject(
                 line,
