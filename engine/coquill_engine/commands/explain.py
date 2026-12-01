@@ -135,6 +135,30 @@ def _suggest(compiled, field: str) -> list[str]:
     return difflib.get_close_matches(field, names, n=3)
 
 
+def list_items_text(spec) -> str:
+    """For a list field (GEN-2): every item field with its type and whether it
+    is required, the item limits, and the exact form for adding an item, so a
+    whole item can be recorded from one message. Carried in ``help`` after the
+    author's own text (``ExplainResult`` has no slot for it yet)."""
+    parts = []
+    for attr, ispec in spec.item_fields.items():
+        bits = [ispec.type.value, "required" if ispec.required else "optional"]
+        if ispec.choices:
+            bits.append("choices " + "/".join(c.key for c in ispec.choices))
+        parts.append(f"{attr} ({', '.join(bits)})")
+    limits = f"at least {spec.min_items or (1 if spec.required else 0)} item(s)"
+    if spec.max_items:
+        limits += f", at most {spec.max_items}"
+    attrs = list(spec.item_fields)
+    add = f"{spec.name}[+].{attrs[0]}: <value>"
+    if len(attrs) > 1:
+        add += "".join(f" then {spec.name}[-1].{a}: <value>" for a in attrs[1:])
+    return (
+        f"Each item has: {'; '.join(parts)}. {limits}. "
+        f"Add an item with one line per field: {add}."
+    )
+
+
 def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.commands.setvals import (
         compile_for_job,
@@ -183,10 +207,14 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             f"{c.key} ({c.label})" if c.label and c.label != c.key else c.key
             for c in spec.choices
         ]
+    help_text = spec.help
+    if spec.type is FieldType.LIST and spec.item_fields:
+        items = list_items_text(spec)
+        help_text = f"{help_text} {items}" if help_text else items
     payload = ExplainResult(
         field=path,
         label=spec.label or spec.name,
-        help=spec.help,
+        help=help_text,
         clause=_clause(pack, spec, labels),
         shown_when=shown_when,
         choices=choices,

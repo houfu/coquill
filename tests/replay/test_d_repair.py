@@ -9,6 +9,9 @@ here-document (refused, nothing applied)."""
 from __future__ import annotations
 
 import json
+import os
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -85,6 +88,93 @@ def test_retried_start_returns_the_same_job(tmp_path, d_kit):
     assert c.job != a.job and not c.line("replayed")
 
 
+EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "consulting_agreement"
+
+
+@pytest.mark.req("ENG-19", "GEN-5")
+def test_start_never_replays_another_packs_job_with_the_same_docx(tmp_path, d_kit):
+    """Verifier's case: two packs whose .docx files are byte-identical."""
+    root = tmp_path / "project"
+    (root / "output").mkdir(parents=True)
+    a = root / "templates" / "consulting_agreement"
+    b = root / "templates" / "consulting_v2"
+    shutil.copytree(EXAMPLE, a)
+    shutil.copytree(EXAMPLE, b)
+    (b / "consulting_agreement.docx").rename(b / "consulting_v2.docx")
+    y = b / "coquill.yaml"
+    y.write_text(y.read_text("utf-8").replace("review: required", "review: none"))
+    eng = d_kit.Engine(root)
+    first = eng("start", "consulting_agreement", body="!end\n")
+    second = eng("start", "consulting_v2", body="!end\n")
+    assert second.line("replayed") is None
+    assert second.job != first.job and second.job.startswith("consulting_v2_")
+    assert stored(root, second.job)["pack"] == "consulting_v2"
+    again = eng("start", "consulting_v2", body="!end\n")  # its own retry still dedupes
+    assert again.job == second.job and again.line("replayed")
+
+
+@pytest.mark.req("ENG-19")
+def test_set_in_file_survives_a_locked_job(tmp_path, d_kit):
+    """Verifier's case: with the job locked, ``set --in`` exits 8 and the
+    inbox file must still be there to send again."""
+    import socket
+
+    root = d_kit.project(tmp_path, ("small",))
+    eng = d_kit.Engine(root)
+    job = eng("start", "small").job
+    lock = root / "output" / job / f"{job}.job.json.lock"
+    lock.write_text(
+        json.dumps(
+            {
+                "pid": os.getpid(),
+                "host": socket.gethostname(),
+                "at": d_kit.NOW,
+                "command": "set",
+            }
+        )
+    )
+    body = "!turn 2\nclient_name: Baker\n!end\n"
+    r = eng("set", job, body=body, via="file", expect=8)
+    assert r.line("error").startswith("E_LOCKED")
+    kept = eng.model_files[-1]
+    assert kept.read_text("utf-8") == body  # not consumed: nothing was applied
+    lock.unlink()
+    r = eng("set", job, "--in", str(kept))
+    assert r.line("accepted") == "client_name"
+    assert not kept.exists()  # consumed once applied and saved
+    again_path = kept.parent / "again.txt"
+    again_path.write_text(body)
+    r = eng("set", job, "--in", str(again_path))
+    assert r.line("replayed") and not again_path.exists()  # consumed on replay too
+
+
+@pytest.mark.req("ENG-19")
+def test_undone_turn_sent_again_is_applied_and_replays_show_the_current_view(
+    tmp_path, d_kit
+):
+    root = d_kit.project(tmp_path, ("small",))
+    eng = d_kit.Engine(root)
+    job = eng("start", "small").job
+    eng("set", job, body="!turn 2\nclient_name: Baker\n!end\n")
+    three = "!turn 3\nprovider_name: Acme\n!end\n"
+    eng("set", job, body=three)
+    eng("undo", job, "--turn", "3")
+    assert "provider_name" not in values(root, job)
+    r = eng("set", job, body=three)  # the same turn again, after the undo
+    assert r.line("replayed") is None
+    assert r.line("accepted") == "provider_name"
+    assert values(root, job)["provider_name"] == ("Acme", "set")
+    assert r.next_turn == 4
+
+    # a replay of turn 2 now: its own line results, today's index and footer
+    old = eng("set", job, body="!turn 2\nclient_name: Baker\n!end\n")
+    assert old.line("replayed")
+    assert old.line("accepted") == "client_name"
+    assert old.next_turn == 4
+    index = old.line("fields (* required, = filled, ? pending, ~ confirm, - skipped)")
+    assert "provider_name=*" in index
+
+
 @pytest.mark.req("ENG-19")
 def test_start_body_must_be_turn_one(tmp_path, d_kit):
     root = d_kit.project(tmp_path, ("small",))
@@ -129,9 +219,12 @@ def test_undo_last_turn_and_retried_undo_turn_n(tmp_path, d_kit):
     older = eng("undo", job, "--turn", "1", expect=12)  # not the latest live turn
     assert "turn 1 is not the latest turn; undo turn 2 first" in older.line("error")
 
-    # the undone turn's number stays used: a new body under it conflicts
-    conflict = eng("set", job, body="!turn 3\nfee: 1\n!end\n", expect=5)
-    assert conflict.line("hint").endswith("!turn 4")
+    # an undone turn is redone: another body under its number is applied
+    redo = eng("set", job, body="!turn 3\nfee: 1\n!end\n")
+    assert redo.line("replayed") is None
+    assert redo.line("accepted") == "fee=SGD 1.00"
+    assert values(root, job)["fee"][1] == "set"
+    eng("undo", job, "--turn", "3")
     # undo without --turn takes the latest live turn (2)
     last = eng("undo", job)
     assert last.state == "collecting"

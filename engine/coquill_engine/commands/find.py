@@ -5,7 +5,10 @@
 The body is free text, so it is read and decoded like any body (strict
 UTF-8, size limit) but not parsed as ``set`` grammar: a final ``!end`` line
 is dropped, a ``request:`` prefix is removed, lines are joined with spaces.
-The argument is used only when the body is empty (DESIGN.md §15 item 7).
+The argument is used only when the body is empty (DESIGN.md §15 item 7);
+given an argument, ``find`` reads standard input only if a body (or EOF) is
+there within half a second, so it never waits on an idle one. ``match: none`` comes with
+``confirm`` False and a ``checks: match fail`` line that says to stop.
 """
 
 from __future__ import annotations
@@ -34,17 +37,20 @@ def request_text(text: str) -> str:
 def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from pathlib import Path
 
-    from coquill_engine.commands.setvals import require_paths
+    from coquill_engine.commands.setvals import _stdin_ready, read_text, require_paths
     from coquill_engine.job import setgrammar
+    from coquill_engine.schema.response import CheckResult
     from coquill_engine.schema.common import Mode
     from coquill_engine.schema.response import State
     from coquill_engine.template.find import find
 
     paths = require_paths(ctx)
     in_file = Path(args.in_file) if args.in_file else None
-    raw, _transport = setgrammar.read_body(ctx.stdin, in_file, inbox=paths.inbox)
-    request = request_text(setgrammar.decode(raw))
-    setgrammar.consume_inbox_file(in_file, paths.inbox)
+    if args.request and not in_file and not _stdin_ready(ctx.stdin, 0.5):
+        text = ""  # the argument form, and no body on stdin: nothing to wait for
+    else:
+        text, _transport = read_text(ctx, args.in_file, paths.inbox)
+    request = request_text(text)
     if not request:
         request = (args.request or "").strip()
     from coquill_engine.commands.start import not_ready
@@ -55,4 +61,14 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         warn = not_ready(c.pack, c.status)
         if warn is not None:
             resp.findings.append(warn)
+    if result.match == "none":  # PRD §5.5 step 1: stop and say so
+        resp.checks.append(
+            CheckResult(
+                name="match",
+                status="fail",
+                detail="no template matches this request; stop and tell the user "
+                "(nothing to start)",
+            )
+        )
+    setgrammar.consume_inbox_file(in_file, paths.inbox)
     return resp

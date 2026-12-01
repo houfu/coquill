@@ -125,7 +125,13 @@ def test_find_confirms_inexact_stops_on_none_and_warns_on_non_ready(tmp_path, d_
     assert "(confirm with the user before starting)" in text.line("match")
 
     none = eng("find", body="a will and testament\n!end\n", json=True)
-    assert none.data["payload"] == {"match": "none", "confirm": True, "candidates": []}
+    assert none.data["payload"] == {"match": "none", "confirm": False, "candidates": []}
+    stop = eng("find", body="a will and testament\n!end\n")
+    assert stop.line("match") == "none"  # no "confirm with the user"
+    assert stop.line("checks") == (
+        "match fail: no template matches this request; stop and tell the user "
+        "(nothing to start)"
+    )
     assert none.code == 0  # no match is an answer, not an error
 
     # a one-word pack name inside a sentence is an ordinary word, not a match
@@ -187,6 +193,21 @@ def test_explain_gives_help_and_clause_never_advice(tmp_path, d_kit):
         p["shown_when"]
         == 'Governing law is not "singapore" and Governing law is "england"'
     )
+
+    whole = eng("explain", job, "milestones")
+    assert whole.line("field") == "milestones (Milestone)"
+    assert whole.line("help") == (
+        "Each item has: title (text, required); due_date (date, required). "
+        "at least 1 item(s). Add an item with one line per field: "
+        "milestones[+].title: <value> then milestones[-1].due_date: <value>."
+    )
+    # the form it gives records a whole item from one message
+    r = eng(
+        "set",
+        job,
+        body="!turn 2\nmilestones[+].title: Survey\nmilestones[-1].due_date: 1 March 2027\n!end\n",
+    )
+    assert r.line("rejected") is None and r.code == 0
 
     item = eng("explain", job, "milestones[1].due_date")
     assert item.line("clause") == "Milestone: [Title] due [Due date]"

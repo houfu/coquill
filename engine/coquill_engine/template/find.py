@@ -25,6 +25,8 @@ Readings this module makes (WP-D):
 * status is the *effective* status from the overlay's meta: ``ready`` only
   when ``approved.template_sha256`` equals the template's hash, as the
   overlay merge decides (OVL005 ``needs_review``, OVL013 ``draft``).
+* ``match: none`` has ``confirm`` False and no candidates: there is nothing
+  to confirm or start (PRD §5.5 step 1: stop and say so).
 * candidates: packs scoring at least 0.3 (all of them for an exact match's
   runners-up), best first, at most ``limit``; none for ``match: none``.
 """
@@ -214,6 +216,6 @@ def find(request: str, search_dirs: list[Path], *, limit: int = 5) -> FindResult
     elif top >= WEAK_MIN:
         match = WEAK
     else:
-        return FindResult(match=NONE, confirm=True, candidates=[])
+        return FindResult(match=NONE, confirm=False, candidates=[])
     picked = [r[1] for r in rows if r[0] >= WEAK_MIN]
     return FindResult(match=match, confirm=True, candidates=picked[:limit])

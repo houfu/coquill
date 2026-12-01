@@ -80,3 +80,22 @@ def test_scratch_folder_job_carries_its_own_acknowledgement(tmp_path, d_kit):
     data = job_data(root, job)
     assert data["notice"]["role"] == "self"
     assert data["notice"]["at"] == d_kit.NOW
+
+
+@pytest.mark.req("GEN-16", "T4a")
+def test_start_carries_the_acknowledgement_in_the_same_call(tmp_path, d_kit):
+    root = d_kit.project(tmp_path, ("small",))
+    eng = d_kit.Engine(root)
+    bad = eng("start", "small", body="!role client\n!end\n", expect=5)
+    assert bad.line("error").startswith("E_GRAMMAR: line 1: !role takes one of")
+    assert list((root / "output").iterdir()) == []
+
+    r = eng("start", "small", body="!role self\n!from user\nclient_name: Me\n!end\n")
+    assert len(eng.calls) == 2  # no separate notice call
+    assert r.line("accepted") == "client_name"
+    assert "not a lawyer" in r.line("notice")  # the role's wording, once
+    saved = json.loads((root / ".coquill" / "notice.json").read_text("utf-8"))
+    assert saved == {"role": "self", "at": d_kit.NOW, "notice_version": "1"}
+    assert job_data(root, r.job)["notice"] == saved
+    nxt = eng("start", "small", body="!from user\nclient_name: Other\n!end\n")
+    assert nxt.line("notice") is None

@@ -13,8 +13,9 @@ must hold of every response:
 * text mode: line 1 is ``state: <state>  mode: <mode>`` from the closed sets
   (plus ``  job: <id>``), and the response fits the formatter's own
   estimator: 1,100 tokens for any response (``find`` and ``notice``
-  included), 400 for a resume card (``status <job>`` without ``--table``,
-  ``resume``) (T2);
+  included), ``protocol.budget.TABLE_PAGE_BUDGET`` for a response carrying a
+  page of the review table, 400 for a resume card (``status <job>`` without
+  ``--table``, ``resume``) (T2);
 * ``--json``: the envelope and every value validate against the checked-in
   snapshot ``tests/unit/protocol/snapshots/response_schema.json`` (ENG-13).
 
@@ -175,9 +176,9 @@ def big_value(name: str, i: int) -> str:
         return f"{i % 27 + 1} March 2027"
     if name.endswith("_amount"):
         return f"{1000 + i}"
-    # about 20 characters, like a name or a short phrase: the table then runs
-    # to two pages (DESIGN.md §10.5); 40-character values make it three
-    return f"Answer {i} ({name.split('_')[0][:9]})"
+    # about 40 characters, like an address line: the review table runs to
+    # two pages (protocol.budget: TABLE_ROWS_BUDGET), one extra call (T4a)
+    return f"Answer number {i} for the {name.split('_')[0]} clause"
 
 
 def big_pack(templates: Path, *, name: str = "big80", status: str = "ready") -> Path:
@@ -493,8 +494,16 @@ def check_text(res: Result, args: tuple[str, ...]) -> None:
     first = res.out.split("\n", 1)[0]
     assert STATE_LINE.match(first), (args, first)
     res.tokens = estimate_tokens(res.out)
-    # every response of these replays, admin ones (find, notice) included
-    limit = RESUME_CARD_BUDGET if is_resume_card(args, res) else INTERVIEW_BUDGET
+    # every response of these replays, admin ones (find, notice) included; a
+    # response carrying a page of the review table has its own bound
+    from coquill_engine.protocol.budget import TABLE_PAGE_BUDGET
+
+    if is_resume_card(args, res):
+        limit = RESUME_CARD_BUDGET
+    elif re.search(r"^review \(.*\) page \d+/\d+:$", res.out, re.M):
+        limit = TABLE_PAGE_BUDGET
+    else:
+        limit = INTERVIEW_BUDGET
     assert res.tokens <= limit, (args, res.tokens, limit, res.out)
 
 
