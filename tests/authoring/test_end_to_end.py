@@ -164,7 +164,7 @@ def test_bracketed_form_from_intake_to_ready_and_fill(tmp_path):
         "note": _row(table, "src1/body/0008", "[Drafting Note"),
     }
     assert len(by_para) == len(table.rows)
-    qa = QA % "definition only"
+    qa = QA % "only this one"
     decide(
         root,
         cli,
@@ -363,7 +363,7 @@ def test_tampering_after_gate1_and_tag_is_refused_at_s5_s6_s7(tmp_path):
     from coquill_engine.authoring import proposal as prop
 
     table = prop.load_table(root / "authoring" / "services")
-    qa = QA % "definition only"
+    qa = QA % "only this one"
     decide(
         root,
         cli,
@@ -455,3 +455,44 @@ def test_tampering_after_gate1_and_tag_is_refused_at_s5_s6_s7(tmp_path):
         body="by: Pat Example\n!end\n",
     )
     assert code == 0, out.get("error")
+
+
+@pytest.mark.req("AUT-1", "AUT-8")
+def test_a_precedent_with_one_accepted_option_reaches_ready(tmp_path):
+    """A precedent whose only accepted row is an option (no variable) is a
+    legitimate template: it freezes, with the leak line's warning."""
+    from test_prove_support import p1_answers  # noqa: F401 - shared fixtures
+
+    root, cli = start(tmp_path, P1, "opt", "executed NDA, fictitious parties")
+    from coquill_engine.authoring import proposal as prop
+
+    table = prop.load_table(root / "authoring" / "opt")
+    text = {
+        p.id: p.text for p in prop.load_models(root / "authoring" / "opt")[0].paragraphs
+    }
+    pid = "src1/body/0027"
+    span = [0, len(text[pid])]
+    code, out = cli(
+        "author",
+        "propose",
+        "author/opt",
+        body=f"turn: 2\nrows:\n  - {{where: {{paragraph: {pid}, span: [{span[0]}, "
+        f"{span[1]}]}}, class: option, name: has_party_line}}\n!end\n",
+    )
+    assert code == 0, out
+    table = prop.load_table(root / "authoring" / "opt")
+    qa = QA % "only this one"
+    accept = {
+        r.id: (
+            "{action: accept, class: option, name: has_party_line, "
+            f"wording: {{'true': '', 'false': ''}}, {qa}}}"
+        )
+        for r in table.rows
+        if r.proposed_by == "model"
+    }
+    decide(root, cli, "opt", accept, turn=3)
+    overlay = "turn: 4\ncoquill: 3\nmeta: {display_name: NDA}\n!end\n"
+    answers = "turn: 5\nsrc1:\n  has_party_line: 'yes'\n!end\n"
+    _proof, frozen = finish(root, cli, "opt", overlay, answers)
+    ready(root, "opt")
+    assert any("no values to guard from 1 precedent" in s for s in frozen["summary"])

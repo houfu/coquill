@@ -419,12 +419,7 @@ def _row_from_candidate(cand, cs, models, row_id: str):
         quote = quote_words(cand.text)
     else:
         lit = cand.text
-        if len(lit.strip()) >= 3:
-            occurrences = [q.id for q in models[0].paragraphs if lit in q.text] or [
-                cand.paragraph_id
-            ]
-        else:
-            occurrences = [cand.paragraph_id]
+        occurrences = occurrence_list(lit, models[0].paragraphs, cand.paragraph_id)
         if cand.basis == "diff":
             questions = ["Q1", "Q4", "Q6"]
         for e in cand.evidence:
@@ -747,12 +742,7 @@ def record_proposals(ws, body: dict, *, now: str):
                     ),
                     quote=quote_words(literal),
                     evidence=evidence,
-                    occurrences=[
-                        q.id
-                        for q in models[0].paragraphs
-                        if len(literal.strip()) >= 3 and literal in q.text
-                    ]
-                    or [pid],
+                    occurrences=occurrence_list(literal, models[0].paragraphs, pid),
                     questions=["Q4", "Q6"],
                     proposed_by="model",
                     single_source=len(models) == 1,
@@ -962,11 +952,8 @@ def record_decisions(ws, body: dict, *, by: str, now: str):
                 _line(n, key, "rejected", "wording_origin is author or model_accepted")
             )
             continue
-        answers = value.get("answers", {})
-        if not isinstance(answers, dict) or any(
-            q not in GATE1_QUESTIONS or not isinstance(a, str)
-            for q, a in answers.items()
-        ):
+        answers = _answers(value.get("answers", {}))
+        if answers is None:
             lines.append(
                 _line(n, key, "rejected", "answers map Q1..Q8 to the author's answer")
             )
@@ -981,7 +968,7 @@ def record_decisions(ws, body: dict, *, by: str, now: str):
             klass=klass,
             wording=dict(wording),
             wording_origin=origin,
-            answers={q: a for q, a in answers.items()},
+            answers=answers,
         )
         row.changed = False
         lines.append(_line(n, key, "accepted"))
@@ -1076,12 +1063,7 @@ def _author_row(item, models, table):
         proposed_name=item.get("name"),
         format=item.get("format"),
         evidence=[Evidence(models[0].source_id, pid, literal, "author")],
-        occurrences=[
-            q.id
-            for q in models[0].paragraphs
-            if len(literal.strip()) >= 3 and literal in q.text
-        ]
-        or [pid],
+        occurrences=occurrence_list(literal, models[0].paragraphs, pid),
         linked_to=list(links),
         question=item.get("question"),
         proposed_by="author",
@@ -1289,6 +1271,19 @@ def gate1(ws):
         for q in required_questions(row):
             if not str(d.answers.get(q, "")).strip():
                 fail(row, f"{q} not answered: {_q_text(q)}")
+            elif q == "Q5" and klass == "variable" and q5_value(d.answers[q]) is None:
+                fail(
+                    row,
+                    f"Q5 answer {d.answers[q]!r} is not `{Q5_EVERY}` or `{Q5_ONLY}`",
+                )
+        if klass == "option" and basis_of(row) not in ("presence", "repeat"):
+            texts = _branch_texts(row, paras)
+            if len(texts) >= 2 and len(set(texts)) < len(texts):
+                same = next(t for t in texts if texts.count(t) > 1)
+                fail(
+                    row,
+                    f"the option's branches would print the same text ({same!r})",
+                )
         if row.where.span is not None and row.evidence:
             pid = row.evidence[0].paragraph_id
             p = paras.get(pid)
@@ -1317,6 +1312,17 @@ def gate1(ws):
                     f"name `{name}` is used by {', '.join(sorted(others))}; link the rows or rename",
                 )
 
+    if not any(
+        effective_class(r) in ("variable", "option", "artefact") for r in table.rows
+    ):
+        gaps.append(
+            {
+                "field": "(document)",
+                "reason": "nothing in the document was accepted as varying: accept "
+                "at least one row as a variable, option or artefact (a document in "
+                "which nothing varies is not a template)",
+            }
+        )
     entries = []
     if not gaps:
         entries = plan_entries(table, models, load_candidates(ws))
@@ -1433,6 +1439,45 @@ def verify_plan(ws) -> None:
         refuse("it declares scrub or metadata decisions Gate 1 did not make")
 
 
+def _answers(raw) -> dict | None:
+    """Answers map Q1..Q8 to the author's answer, a string, or to
+    ``{answer: ..., quote: ...}`` when the body also carries the author's own
+    words (kept as ``Qn.quote``). None when malformed."""
+    from coquill_engine.schema.authoring import GATE1_QUESTIONS
+
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, str] = {}
+    for q, a in raw.items():
+        if q not in GATE1_QUESTIONS:
+            return None
+        if isinstance(a, dict):
+            if set(a) - {"answer", "quote"} or not isinstance(a.get("answer"), str):
+                return None
+            out[q] = a["answer"]
+            if isinstance(a.get("quote"), str):
+                out[q + ".quote"] = a["quote"]
+        elif isinstance(a, str):
+            out[q] = a
+        else:
+            return None
+    return out
+
+
+def _branch_texts(row, paras) -> list[str]:
+    """What each branch of an inline option prints (DESIGN §22, RA1): both
+    empty -> base words / nothing; one empty -> that side prints nothing."""
+    d = row.decision
+    if row.type is not None and row.type.value == "choice":
+        return [t.strip() for t in d.wording.values()]
+    lit = _row_literal(row, paras)
+    plain = lit[1:-1] if len(lit) >= 2 and lit[0] == "[" and lit[-1] == "]" else lit
+    true, false = d.wording.get("true", ""), d.wording.get("false", "")
+    if not true and not false:
+        true = plain
+    return [true.strip(), false.strip()]
+
+
 def _q_text(q: str) -> str:
     from coquill_engine.schema.authoring import GATE1_QUESTIONS
 
@@ -1470,30 +1515,69 @@ def _added_wording(row, paras) -> bool:
     return False
 
 
+#: the closed answers to Q5 (DESIGN §22, RA3)
+Q5_EVERY = "every occurrence"
+Q5_ONLY = "only this one"
+
+
+def q5_value(answer) -> str | None:
+    """``every occurrence`` or ``only this one`` (case, edge spaces and a
+    final full stop ignored); anything else is None, a Gate 1 gap where Q5
+    applies."""
+    text = str(answer or "").strip().rstrip(".").strip().lower()
+    text = re.sub(r"\s+", " ", text)
+    return text if text in (Q5_EVERY, Q5_ONLY) else None
+
+
 def expands_occurrences(answer) -> bool:
-    """Q5 read as a closed answer: "every"/"all" (as a word) without "only"
-    means every occurrence; anything else means the row's own span."""
-    words = set(re.findall(r"[a-z]+", str(answer).lower()))
-    return bool(words & {"every", "all", "everywhere"}) and "only" not in words
+    return q5_value(answer) == Q5_EVERY
+
+
+def find_occurrences(lit: str, text: str) -> list[int]:
+    """Start offsets of ``lit`` in ``text`` as a whole word: no letter or
+    digit (Unicode) directly before or after the match (DESIGN §22, RA2).
+    The one test used wherever occurrences are counted, listed or wrapped."""
+    out: list[int] = []
+    if not lit:
+        return out
+    start = 0
+    while True:
+        k = text.find(lit, start)
+        if k < 0:
+            return out
+        end = k + len(lit)
+        before = text[k - 1] if k > 0 else ""
+        after = text[end] if end < len(text) else ""
+        if not before.isalnum() and not after.isalnum():
+            out.append(k)
+            start = end
+        else:
+            start = k + 1
+
+
+def occurrence_list(lit: str, paragraphs, own: str) -> list[str]:
+    """The row's occurrences: one paragraph id per whole-word match (a
+    paragraph holding it twice is listed twice), so the count shown at Gate 1
+    is the count wrapped on "every occurrence". Literals shorter than three
+    characters count only at their own place."""
+    if len(lit.strip()) < 3:
+        return [own]
+    out = [q.id for q in paragraphs for _ in find_occurrences(lit, q.text)]
+    return out or [own]
 
 
 def _occurrence_spans(row, paras, lit: str) -> list[tuple[str, list[int]]]:
     pid = row.evidence[0].paragraph_id
     out = [(pid, list(row.where.span))]
     if lit and expands_occurrences(row.decision.answers.get("Q5", "")):
-        for occ in row.occurrences:
+        for occ in dict.fromkeys(row.occurrences):
             p = paras.get(occ)
             if p is None:
                 continue
-            start = 0
-            while True:
-                k = p.text.find(lit, start)
-                if k < 0:
-                    break
+            for k in find_occurrences(lit, p.text):
                 span = [k, k + len(lit)]
                 if (occ, span) not in out:
                     out.append((occ, span))
-                start = k + len(lit)
     return out
 
 
@@ -1683,7 +1767,9 @@ def plan_entries(table, models, cs=None) -> list:
             choice = row.type is not None and row.type.value == "choice"
             false = d.wording.get("false", "")
             plain = p.text[inner[0] : inner[1]]
-            true = d.wording.get("true") or plain
+            true = d.wording.get("true", "")
+            if not true and not false:
+                true = plain  # the default: true prints the base words
             simple = not choice and not false and true in (lit, plain)
             cond, more, _ = _placement(p, s0, e0, e1, True, nxt)
             if simple and (whole or (not brackets and not more)):
@@ -1741,6 +1827,16 @@ def plan_entries(table, models, cs=None) -> list:
                     kw = "if" if k == 0 else "elif"
                     parts.append(f"{{% {kw} {name} == {_jinja_str(key)} %}}{pad(text)}")
                 tag = "".join(parts) + "{% endif %}"
+            elif side is not None and bool(true) != bool(false):
+                # one side prints nothing: the branches keep the author's exact
+                # words and the adjoining space prints only with the words
+                tag = f"{{% if {name} %}}{true}"
+                if false:
+                    tag += "{% else %}" + false
+                tag += "{% endif %}"
+                cond = name if true else f"not {name}"
+                space = f"{{% if {cond} %}} {{% endif %}}"
+                tag = space + tag if side == "before" else tag + space
             else:
                 tag = f"{{% if {name} %}}{pad(true)}"
                 if false:

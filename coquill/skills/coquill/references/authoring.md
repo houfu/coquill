@@ -70,7 +70,7 @@ Show the table in batches: structural rows (options, loops, linked values) first
 - Q2 When absent, what replaces it: nothing, or wording the author supplies?
 - Q3 Is the value linked to another (one answer in several places)?
 - Q4 Where does the slot start and end (article, plural, punctuation, spaces)?
-- Q5 Replace every occurrence, or only at the definition?
+- Q5 Replace every occurrence, or only this one? Answer exactly `every occurrence` or `only this one`.
 - Q6 Always asked, defaulted (by whom), or constant for the firm?
 - Q7 Closed list or free text? Whose labels?
 - Q8 Where does the answer come from: deal fact, party record, firm constant?

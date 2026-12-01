@@ -20,7 +20,10 @@ from test_prove_support import NOW, derive_answers
 
 pytest.importorskip("lxml")
 
-ALL_Q = {q: "answered" for q in ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8")}
+ALL_Q = {
+    **{q: "answered" for q in ("Q1", "Q2", "Q3", "Q4", "Q6", "Q7", "Q8")},
+    "Q5": "only this one",
+}
 ITEM = {"Site survey": "title", "3.1": "number"}
 
 

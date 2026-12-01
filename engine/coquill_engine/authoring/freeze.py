@@ -152,6 +152,25 @@ def norm(text: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())
 
 
+def guarded_sources(ws) -> list[str]:
+    """The sources whose values are guarded: precedents and examples (an
+    adopted workspace has none: its one source is the template itself)."""
+    from coquill_engine.authoring import prove as prove_mod
+
+    if ws.record.entry == "S5":
+        return []
+    table = None
+    if (ws.dir / "proposal.json").is_file():
+        from coquill_engine.authoring.proposal import load_table
+
+        table = load_table(ws)
+    return sorted(
+        s.source_id
+        for s in ws.record.sources
+        if not s.refused and prove_mod.source_kind(s, table) in ("precedent", "example")
+    )
+
+
 def guarded_values(ws, plan, compiled) -> list[Guarded]:
     """Only precedent and example sources are guarded, never a form's own
     text: the source literal at each accepted variable row (an option is a
@@ -578,12 +597,43 @@ def freeze(ws, *, by: str, version: str, now: str, leak_ack=None):
 
     # 3. leak check over every pack file (DESIGN §12.7a)
     guarded = guarded_values(ws, plan, final)
-    if not guarded and ws.record.entry == "S5":
-        leak_notes = [NO_SOURCES]
+    from_sources = guarded_sources(ws)
+    if not guarded and from_sources:
+        # DESIGN §22 "Nothing accepted": never a clean check over nothing.
+        # A warning, not a refusal: an option-only template is legitimate.
+        n = len(from_sources)
+        leak_line = (
+            f"leak check: WARNING: no values to guard from {n} precedent or "
+            f"example source(s) ({', '.join(from_sources)}): every name and "
+            "figure in the source stays in the template as written; no check "
+            "was run"
+        )
+    elif not guarded:
+        why = (
+            NO_SOURCES
+            if ws.record.entry == "S5"
+            else "no precedent or example source (a blank form)"
+        )
+        leak_line = f"leak check: no values to guard ({why}); no check was run"
     else:
-        leak_notes = []
+        used = sorted({g.source_id for g in guarded})
+        leak_line = (
+            f"leak check: {len(guarded)} value(s) guarded from {len(used)} "
+            f"source(s) ({', '.join(used)})"
+        )
+    leak_notes = [leak_line]
     findings = leak_check(staging, guarded, fixed_words(template, ws))
     findings, acknowledged = apply_leak_acks(findings, leak_ack)
+    if guarded and not findings:
+        leak_notes = [
+            leak_line
+            + (
+                f": none found in the pack ({len(acknowledged)} finding(s) "
+                "overruled by the author)"
+                if acknowledged
+                else ": none found in the pack"
+            )
+        ]
     if findings:
         files = sorted({f["file"] for f in findings})
         raise _blocked(

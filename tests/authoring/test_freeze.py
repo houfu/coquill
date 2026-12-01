@@ -690,3 +690,75 @@ def test_a_choice_key_that_prints_needs_an_origin(tmp_path):
         ws2, overlay_text(courts="{type: choice, choices: {sg: {}, ny: {}}}"), now=NOW
     )
     assert rep.status == "done", rep.summary
+
+
+@pytest.mark.req("AUT-8")
+def test_the_leak_line_states_what_it_guarded(tmp_path):
+    paths, ws = proved(tmp_path)
+    rec = do_freeze(ws)
+    line = next(r for r in rec.reported if r.startswith("leak check:"))
+    assert "guarded from 1 source(s) (src1): none found in the pack" in line
+    n = int(line.split("leak check: ")[1].split(" ")[0])
+    assert n > 0
+
+
+@pytest.mark.req("AUT-8")
+def test_a_precedent_with_nothing_guarded_freezes_with_a_warning(tmp_path):
+    """DESIGN §22 "Nothing accepted": P1 with only its dates tagged (dates
+    are never guarded) freezes, and the leak line says plainly that nothing
+    was checked and the source's names stay in the template as written."""
+    from coquill_engine.schema._base import loads
+    from coquill_engine.schema.authoring import TagPlan
+
+    from test_prove_support import PLAN_V4, p1_answers, workspace_at_s4
+
+    plan = loads(TagPlan, PLAN_V4.read_text(encoding="utf-8"))
+    plan.entries = [e for e in plan.entries if "date" in e.tag]
+    assert plan.entries
+    paths, ws = workspace_at_s4(tmp_path, P1, plan, pack="nda", origin="executed NDA")
+    dates = {k: v for k, v in p1_answers().items() if "date" in k}
+    _r, stage = run_stages(ws, overlay="coquill: 3\n", answers=dates)
+    assert stage.status == "done", stage.summary
+    rec = do_freeze(ws)
+    line = next(r for r in rec.reported if r.startswith("leak check:"))
+    assert "WARNING: no values to guard from 1 precedent" in line
+    assert "stays in the template as written; no check was run" in line
+    assert "none found" not in line
+    saved = json.loads((ws.dir / "freeze.json").read_text("utf-8"))
+    assert line in saved["reported"]
+
+
+@pytest.mark.req("AUT-8", "AUT-2")
+def test_an_adopted_template_says_there_was_nothing_to_guard(tmp_path):
+    import shutil
+
+    from coquill_engine.authoring import workspace as wsmod
+    from coquill_engine.authoring.enrich import enrich
+    from coquill_engine.authoring.prove import prove
+    from coquill_engine.schema.authoring import ReuseConfirmation, SourceRecord
+
+    from test_prove_support import SPIKE2_TEMPLATE, p1_answers, project
+
+    paths = project(tmp_path)
+    ws = wsmod.create(paths, "adopted", entry="S5", now=NOW)
+    (ws.dir / "build").mkdir(parents=True)
+    shutil.copy2(SPIKE2_TEMPLATE, ws.dir / "build" / "template.docx")
+    ws.record.sources.append(
+        SourceRecord(
+            "src1",
+            SPIKE2_TEMPLATE.name,
+            sha(SPIKE2_TEMPLATE),
+            SPIKE2_TEMPLATE.stat().st_size,
+            NOW,
+            role="base",
+            origin="hand-tagged NDA",
+            reuse=ReuseConfirmation("Pat Example", NOW, "own_form"),
+        )
+    )
+    wsmod.save(paths, ws)
+    assert enrich(ws, overlay_text(), now=NOW).status == "done"
+    assert prove(ws, {"case1": p1_answers()}, now=NOW)[1].status == "done"
+    rec = do_freeze(ws)
+    line = next(r for r in rec.reported if r.startswith("leak check:"))
+    assert "no values to guard" in line and "no check was run" in line
+    assert "none found" not in line

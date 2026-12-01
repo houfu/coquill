@@ -89,8 +89,8 @@ def ready_workspace(base, name, paragraphs):
     return root, cli
 
 
-def add_row(text, span, para, cls, name, extra="", q5="definition only"):
-    ans = QA.replace("Q5: definition only", f"Q5: {json.dumps(q5)}")
+def add_row(text, span, para, cls, name, extra="", q5="only this one"):
+    ans = QA.replace("Q5: only this one", f"Q5: {json.dumps(q5)}")
     return (
         f"  - {{where: {{paragraph: src1/body/{para:04d}, span: [{span[0]}, {span[1]}]}}, "
         f"text: {json.dumps(text)}, class: {cls}, name: {name}, {extra}{ans}}}\n"
@@ -177,10 +177,6 @@ def cond_branches(text: str) -> tuple[str, str] | None:
     return (m.group(1), m.group(2)) if m else None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA1: an empty `true` beside a non-empty `false` is replaced by the base words, so both branches print them",
-)
 @pytest.mark.req("AUT-4", "AUT-7")
 def test_ra1_an_empty_true_branch_prints_nothing_when_true(tmp_path):
     """RA1 {'true': '', 'false': 'promptly'}: yes prints "...the goods and with care..." (no promptly, no double space), no prints "promptly"."""
@@ -206,10 +202,6 @@ def test_ra1_an_empty_true_branch_prints_nothing_when_true(tmp_path):
             assert "promptly and with care" in line
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA1: `true` '' with a different `false` still prints the base words when true",
-)
 @pytest.mark.req("AUT-4", "AUT-7")
 def test_ra1_an_empty_true_branch_with_other_false_words(tmp_path):
     """RA1 {'true': '', 'false': 'without undue delay'}: yes prints nothing there, no prints "without undue delay"."""
@@ -222,10 +214,6 @@ def test_ra1_an_empty_true_branch_with_other_false_words(tmp_path):
     assert branches == ("", "without undue delay"), branches
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA1: a wording whose two branches come out equal passes Gate 1",
-)
 @pytest.mark.req("AUT-4", "AUT-5")
 def test_ra1_equal_branches_are_refused_at_gate_1(tmp_path):
     """RA1 A wording whose two branches come out equal is refused at Gate 1."""
@@ -273,10 +261,6 @@ def acme_to_tag(tmp_path, name, paragraphs, q5="every occurrence"):
     return root, cli
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA2: occurrences are found by substring, so 'Acme' is wrapped inside 'Acmeist'",
-)
 @pytest.mark.req("AUT-4", "AUT-7")
 def test_ra2_an_occurrence_inside_a_longer_word_is_left_alone(tmp_path):
     """RA2 Literal "Acme" with the every-occurrence answer: no plan entry inside "Acmeist", and the template still reads "Acmeist"."""
@@ -325,10 +309,6 @@ def q5_gate(tmp_path, name, q5):
     return root, cli, rc, out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA3: a negated or qualified Q5 answer containing 'all' is read as 'every'",
-)
 @pytest.mark.req("AUT-4", "AUT-5")
 @pytest.mark.parametrize(
     "answer",
@@ -377,10 +357,6 @@ BRACKETS = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA4: a precedent with no rows at all passes Gate 1 and reaches a pack holding the client's name",
-)
 @pytest.mark.req("AUT-4", "AUT-9")
 def test_ra4_a_precedent_with_no_rows_fails_gate_1(tmp_path):
     """RA4 A precedent with no rows at all (`author decide --check` with no body): Gate 1 fails (exit 13), nothing accepted as varying, no plan."""
@@ -393,10 +369,6 @@ def test_ra4_a_precedent_with_no_rows_fails_gate_1(tmp_path):
     assert not plan_entries(root)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA4: a precedent whose every row is rejected passes Gate 1",
-)
 @pytest.mark.req("AUT-4", "AUT-9")
 def test_ra4_a_precedent_with_every_row_rejected_fails_gate_1(tmp_path):
     """RA4 A precedent with every row rejected: Gate 1 fails (exit 13) and no plan is written."""

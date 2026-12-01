@@ -33,7 +33,7 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 QA = (
     "answers: {Q1: designed option, Q2: nothing, Q3: 'no', Q4: as shown, "
-    "Q5: definition only, Q6: always asked, Q7: free text, Q8: deal fact}"
+    "Q5: only this one, Q6: always asked, Q7: free text, Q8: deal fact}"
 )
 ONE = "{action: accept, class: one_off, answers: {Q1: negotiated, Q2: nothing}}"
 

@@ -319,7 +319,7 @@ def _through_gate1(tmp_path):
 
     table = prop.load_table(root / "authoring" / "services")
     rid = _row(table, "src1/body/0002", "[insert name of Supplier]")
-    qa = QA % "definition only"
+    qa = QA % "only this one"
     decide(
         root,
         cli,

@@ -63,12 +63,16 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             f"scrubbed: {', '.join(rec.scrubbed) or 'nothing'}",
             f"regression tests: {_cases(rec.tests, True)} generated from invented "
             f"values, {_cases(rec.tests, False)} of the author's kept",
-            "leak check: no source value in any pack file",
+            next(
+                (r for r in rec.reported if r.startswith("leak check:")),
+                "leak check: not recorded",
+            ),
         ]
         for lk in rec.leak_check:
             summary.append(f"Gate 2: leak finding overruled: {lk.file}: {lk.value}")
-        if rec.reported:
-            summary.append("metadata to review: " + "; ".join(rec.reported[:5]))
+        other = [r for r in rec.reported if not r.startswith("leak check:")]
+        if other:
+            summary.append("metadata to review: " + "; ".join(other[:5]))
         if rec.model_wording_rows:
             summary.append(
                 "Gate 2: read again the wording Claude drafted "

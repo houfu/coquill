@@ -690,10 +690,6 @@ def test_ao7_forging_the_round_trip_record_does_not_let_freeze_pass(tmp_path):
     assert _no_pack(root)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="Owner decision: editing proposal.json by hand and re-running `author decide --check` is refused",
-)
 @pytest.mark.req("AUT-4", "AUT-5")
 def test_owner_a_hand_edited_proposal_is_refused_by_decide_check(tmp_path):
     """Owner decision: editing proposal.json by hand and re-running `author decide --check` is refused."""

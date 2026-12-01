@@ -16,7 +16,10 @@ from test_align_support import SPIKE1, build_real, make_ws
 pytest.importorskip("lxml")
 
 NOW = "2026-12-01T10:00:00Z"
-ALL_Q = {q: "answered" for q in ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8")}
+ALL_Q = {
+    **{q: "answered" for q in ("Q1", "Q2", "Q3", "Q4", "Q6", "Q7", "Q8")},
+    "Q5": "only this one",
+}
 
 
 @pytest.fixture(scope="module")
@@ -76,7 +79,8 @@ def test_gate1_cannot_pass_with_an_unknown_row(ws):
     """The acceptance criterion: an unknown row blocks Gate 1."""
     passed, gaps = prop.gate1(ws)
     assert not passed
-    assert len({g["field"] for g in gaps}) == len(prop.load_table(ws).rows)
+    rows = {g["field"] for g in gaps} - {"(document)"}
+    assert len(rows) == len(prop.load_table(ws).rows)
     assert not (ws.dir / "plan.json").exists()
     decisions = full_decisions(ws)
     first = next(iter(decisions))
@@ -782,6 +786,9 @@ def test_no_bracket_scaffolding_survives_any_class(tmp_path):
             d[row.id] = {"action": "accept", "answers": ALL_Q, **decision}
             prop.record_decisions(w, {"decisions": d}, by="J", now=NOW)
             passed, gaps = prop.gate1(w)
+            if label == "one_off":  # nothing accepted: RA4 refuses (DESIGN §22)
+                assert not passed and [g["field"] for g in gaps] == ["(document)"]
+                continue
             assert passed, (row.quote, label, gaps)
             plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
             out = tmp_path / f"{row.id}_{label}.docx"
@@ -803,12 +810,14 @@ def test_no_bracket_scaffolding_survives_any_class(tmp_path):
                     junk = re.search(r"\(\s*\)|\[\s*\]|\S  +\S| [.,;:)]", ln)
                     assert not junk, (row.quote, label, value, ln)
                 combos += 1
-        # a reject is the author's call: accepted, the text left as it is
+        # a reject is the author's call: no gap on the row itself (here the
+        # document as a whole has nothing accepted, which RA4 refuses)
         d = base_decisions()
         d[row.id] = "reject"
         prop.record_decisions(w, {"decisions": d}, by="J", now=NOW)
-        assert prop.gate1(w) == (True, [])
-    assert combos >= 100
+        passed, gaps = prop.gate1(w)
+        assert [g["field"] for g in gaps] == ["(document)"], gaps
+    assert combos >= 80
 
 
 @pytest.mark.req("AUT-4")
@@ -989,6 +998,14 @@ def test_instruction_extent_sweep(shape, tmp_path):
                 ]
             prop.record_decisions(w, body, by="J", now=NOW)
             passed, gaps = prop.gate1(w)
+            accepted = any(
+                prop.effective_class(r) in ("variable", "option", "artefact")
+                for r in prop.load_table(w).rows
+            )
+            if not accepted:  # nothing varies: RA4 refuses (DESIGN §22)
+                assert not passed and [g["field"] for g in gaps] == ["(document)"]
+                assert not (w.dir / "plan.json").exists()
+                continue
             assert passed, (case, gaps)
             plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
             out = w.dir / "template.docx"
@@ -1012,3 +1029,189 @@ def test_instruction_extent_sweep(shape, tmp_path):
                 assert not junk, (case, value, line)
                 if own == "artefact" and (owner or neighbour != "rejected"):
                     assert "elete as" not in line, (case, value, line)
+
+
+# --- second review (DESIGN §22): RA1 to RA4, both sides ----------------------
+
+SUPPLY = [
+    "SERVICES AGREEMENT",
+    "The Supplier shall deliver the goods promptly and with care to the Buyer.",
+    "Acme, (Acme) and Acme's duties survive; the Acmeist movement is unrelated.",
+]
+
+
+def _supply_ws(tmp_path, paragraphs=SUPPLY):
+    from test_align_support import write_docx
+
+    src = write_docx(tmp_path / "src.docx", paragraphs)
+    w = make_ws(tmp_path / "ws", [build_real(src, "src1")])
+    prop.build_candidates(w)
+    return src, w
+
+
+def _add(text, para, word, **extra):
+    k = text.index(word)
+    return {
+        "where": {"paragraph": f"src1/body/{para:04d}", "span": [k, k + len(word)]},
+        "text": word,
+        "answers": ALL_Q,
+        **extra,
+    }
+
+
+def _rendered(src, w, ctx):
+    from coquill_engine.authoring import tagger
+
+    plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
+    out = w.dir / "t.docx"
+    tagger.apply_plan(src, plan, out)
+    names = _names(out)
+    return _render_text(out, {n: ctx.get(n, "VALUE") for n in names}).splitlines()
+
+
+@pytest.mark.req("AUT-4", "AUT-7")
+def test_ra1_inline_option_wording_means_what_it_says(tmp_path):
+    src, w = _supply_ws(tmp_path)
+    t = SUPPLY[1]
+    rows = {r.id: "reject" for r in prop.load_table(w).rows}
+
+    added = []
+
+    def gate(wording):
+        dec = {
+            "class": "option",
+            "name": "allow_delay",
+            "wording": wording,
+            "wording_origin": "author",
+        }
+        if not added:
+            body = {"decisions": rows, "add": [_add(t, 1, "promptly", **dec)]}
+            table, _ = prop.record_decisions(w, body, by="J", now=NOW)
+            added.append(prop.added_rows(table)[0].id)
+        else:
+            body = {
+                "decisions": {added[0]: {"action": "accept", "answers": ALL_Q, **dec}}
+            }
+            prop.record_decisions(w, body, by="J", now=NOW)
+        return prop.gate1(w)
+
+    # one side empty: that side prints nothing, with no doubled space
+    assert gate({"true": "", "false": "promptly"}) == (True, [])
+    yes = _rendered(src, w, {"allow_delay": True})[1]
+    no = _rendered(src, w, {"allow_delay": False})[1]
+    assert yes == "The Supplier shall deliver the goods and with care to the Buyer."
+    assert no == t
+    # both empty keeps the default: true prints the base words, false nothing
+    assert gate({"true": "", "false": ""}) == (True, [])
+    assert _rendered(src, w, {"allow_delay": True})[1] == t
+    assert "promptly" not in _rendered(src, w, {"allow_delay": False})[1]
+    # two branches printing the same text are refused, naming the row
+    passed, gaps = gate({"true": "promptly", "false": "promptly"})
+    assert not passed and "print the same text" in gaps[0]["reason"]
+    assert gaps[0]["field"].startswith("R")
+
+
+@pytest.mark.req("AUT-4", "AUT-7")
+def test_ra2_occurrences_are_whole_words(tmp_path):
+    t = SUPPLY[2]
+    assert [t[k : k + 4] for k in prop.find_occurrences("Acme", t)] == ["Acme"] * 3
+    assert all(not t[k + 4].isalpha() for k in prop.find_occurrences("Acme", t))
+    assert prop.find_occurrences("Acme", "Acmeist and Café-Acme9") == []
+    assert prop.find_occurrences("Acme", "Acme’s") == [0]
+    src, w = _supply_ws(tmp_path)
+    rows = {r.id: "reject" for r in prop.load_table(w).rows}
+    add = _add(
+        t,
+        2,
+        "Acme",
+        **{
+            "class": "variable",
+            "name": "client_name",
+            "answers": {**ALL_Q, "Q5": "every occurrence"},
+        },
+    )
+    table, _ = prop.record_decisions(
+        w, {"decisions": rows, "add": [add]}, by="J", now=NOW
+    )
+    row = prop.added_rows(table)[0]
+    assert len(row.occurrences) == 3  # the count shown is the count wrapped
+    assert prop.gate1(w) == (True, [])
+    line = _rendered(src, w, {"client_name": "Beta"})[2]
+    assert line.startswith("Beta, (Beta) and Beta's duties") and "Acmeist" in line
+
+
+@pytest.mark.req("AUT-4", "AUT-5")
+@pytest.mark.parametrize(
+    "answer,ok",
+    [
+        ("every occurrence", True),
+        ("only this one", True),
+        ("Only this one.", True),
+        ("not all of them, just the parties clause", False),
+        ("this one, not all", False),
+        ("all except the heading", False),
+        ("definition only", False),
+    ],
+)
+def test_ra3_q5_is_a_closed_answer(tmp_path, answer, ok):
+    src, w = _supply_ws(tmp_path)
+    rows = {r.id: "reject" for r in prop.load_table(w).rows}
+    add = _add(
+        SUPPLY[2],
+        2,
+        "Acme",
+        **{
+            "class": "variable",
+            "name": "client_name",
+            "answers": {**ALL_Q, "Q5": {"answer": answer, "quote": "as I said"}},
+        },
+    )
+    table, _ = prop.record_decisions(
+        w, {"decisions": rows, "add": [add]}, by="J", now=NOW
+    )
+    assert prop.added_rows(table)[0].decision.answers["Q5.quote"] == "as I said"
+    passed, gaps = prop.gate1(w)
+    assert passed is ok, gaps
+    if not ok:
+        assert "`every occurrence` or `only this one`" in gaps[0]["reason"]
+        assert not (w.dir / "plan.json").exists()
+
+
+@pytest.mark.req("AUT-4", "AUT-9")
+def test_ra4_nothing_accepted_is_not_a_template(tmp_path):
+    src, w = _supply_ws(tmp_path, ["AGREEMENT", "Plain words with no signal."])
+    assert prop.load_table(w).rows == []  # no rows at all
+    passed, gaps = prop.gate1(w)
+    assert not passed and "nothing in the document was accepted as varying" in (
+        gaps[0]["reason"]
+    )
+    (tmp_path / "b").mkdir()
+    src, w = _supply_ws(tmp_path / "b", SUPPLY)
+    rows = {r.id: "reject" for r in prop.load_table(w).rows}
+    if rows:
+        prop.record_decisions(w, {"decisions": rows}, by="J", now=NOW)
+    add = _add(SUPPLY[2], 2, "Acme", **{"class": "variable", "name": "client_name"})
+    table, _ = prop.record_decisions(w, {"add": [add]}, by="J", now=NOW)
+    prop.record_decisions(
+        w, {"decisions": {prop.added_rows(table)[0].id: "reject"}}, by="J", now=NOW
+    )
+    passed, gaps = prop.gate1(w)
+    assert not passed and [g["field"] for g in gaps] == ["(document)"]
+    assert not (w.dir / "plan.json").exists()
+    # the twin: one accepted row is enough
+    prop.record_decisions(
+        w,
+        {
+            "decisions": {
+                prop.added_rows(table)[0].id: {
+                    "action": "accept",
+                    "class": "variable",
+                    "name": "client_name",
+                    "answers": ALL_Q,
+                }
+            }
+        },
+        by="J",
+        now=NOW,
+    )
+    assert prop.gate1(w) == (True, [])

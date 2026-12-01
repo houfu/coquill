@@ -100,7 +100,7 @@ def test_propose_and_decide_through_the_cli(capsys, project):
         if prop.basis_of(r) == "diff" and r.id != "R023":
             lines.append(
                 f"  {r.id}: {{action: accept, class: variable, name: v_{r.id.lower()}, "
-                "answers: {Q1: none, Q3: no, Q4: as shown, Q5: definition only, "
+                "answers: {Q1: none, Q3: no, Q4: as shown, Q5: only this one, "
                 "Q6: always asked}}"
             )
         else:
@@ -111,7 +111,7 @@ def test_propose_and_decide_through_the_cli(capsys, project):
         "    text: Consultant",
         "    class: variable",
         "    name: consultant_role",
-        "    answers: {Q4: the word only, Q5: only here, Q6: always asked}",
+        "    answers: {Q4: the word only, Q5: only this one, Q6: always asked}",
     ]
     code, out = _run(
         capsys,
