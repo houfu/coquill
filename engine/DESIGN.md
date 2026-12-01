@@ -1553,8 +1553,9 @@ Where this section and an earlier one differ, this section governs.
   40-character names, 68 of 80 names fit and the rest are reached through `--fields`, two pages.
 - **T4a and the table.** Table page budget 1,900 (rows 1,600): 20-, 40- and 75-character values give
   1, 2 and 2 pages, so 11, 12 and 12 calls for ten messages.
-- **`!role`** in start bodies (§10.1); `start` records the acknowledgement (D implements; F's parser
-  accepts the directive as `SetLine(kind="role", value=<role>)`).
+- **`!role`** in start bodies (§10.1); `start` records the acknowledgement. As built, the command owns
+  it: `commands/start.py` (`split_role`) removes the `!role` line before `parse_body`, so the grammar
+  never sees it (supersedes the earlier note that F's parser accepts it).
 - **Set bodies:** line structure from LF only; a lone CR is data.
 - **Replays and retries.** A retried `finish` on a done job whose outputs exist is a replay of the
   done response, not exit 12 (supersedes §18). After `undo`, the same turn number sent again is applied
@@ -1569,3 +1570,30 @@ Where this section and an earlier one differ, this section governs.
   false, including one between two skipped values. Block tags at different nesting depths are a lint
   error.
 - **`status <job>`** on a done job lists the latest version's outputs (`Response.outputs`).
+
+## 20. Amendments after the fix round (2026-12-02)
+
+Ratified as built by J, C2/I, C3/L and D; this section governs where it differs from earlier ones.
+
+- **Plan binding (H, J).** `proposal.verify_plan` binds `plan.json` to the Gate 1 decisions, and S4–S7 check
+  `build/template.docx` against the plan. A hand-edited plan, template or other workspace file is refused
+  at every later stage; the only way to change one is to re-run the stage that writes it.
+- **Enrich (J).** Body `{overlay, accept_defaults, wording_origins, by}` (or the bare overlay). Overlay text
+  that can print in the document (labels of a `display: label` choice, quoted literals in a `format`,
+  string literals in a computed value; `enrich.printed_texts`) is added wording: each path needs a
+  recorded origin (`author` or `model_accepted`) in `overlay.accepted.json`, and Gate 2 shows it again.
+  Freeze refuses while any default is unaccepted or any printing text has no origin.
+- **Prove (J).** Every non-refused source needs an answer set; comparison is exact per span.
+- **Freeze (J).** A pack root that was never frozen (an adopted template) is preserved in
+  `authoring/<pack>/original/` before the frozen copy replaces it. Leak rule: case, punctuation and
+  spacing are ignored; whole words only; a value also leaks partially when two or more consecutive words
+  of it, at least 8 characters together and including one uncommon word, appear in a pack file.
+- **Tagging (I).** A rejected bracket row is left untouched; an accepted one loses its scaffolding. A
+  failed invariant check names its location (part, paragraph, check) in the text response.
+- **doctor (L).** `doctor` checks every pack in the library; `doctor <pack>` checks one; either exits 9 on
+  a pack v4 refuses.
+- **finish (C3, L).** A retried `finish` on a done job is a replay. `finish` removes orphan output files a
+  killed earlier run left (`.partial` names and files not in `job.outputs`).
+- **stdin (D, F).** When a body is expected and stdin stays idle for 5 seconds with no data, the call is
+  refused (`InputRefused`, exit 5) instead of waiting forever.
+- **status (D0).** `status <job> --fields N` pages the whole index (§10.5, §19).

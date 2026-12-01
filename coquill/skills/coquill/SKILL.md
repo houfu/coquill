@@ -1,6 +1,6 @@
 ---
 name: coquill
-description: Fill Word templates by interview, and turn precedents or forms into tested templates. Use when the user wants a document drafted from a template (e.g. "draft an NDA with Acme", "fill the consulting agreement"), wants to resume, finish or sign off such a draft, or wants to make, fix, adopt or approve a template. A deterministic engine holds the answers and renders the document.
+description: Fill Word templates by interview, and turn precedents or forms into tested templates. Use when the user wants a document drafted from a template (e.g. "draft an NDA with Acme", "fill the consulting agreement"), wants to resume, finish or sign off such a draft, or wants to make, fix, adopt or approve a template.
 license: MIT
 compatibility: Python 3.11+ with lxml and python-docx; LibreOffice optional, for PDF.
 ---
@@ -9,7 +9,7 @@ compatibility: Python 3.11+ with lxml and python-docx; LibreOffice optional, for
 
 For people who prepare documents from templates they trust, lawyers and legal engineers first. CoQuill fills in the author's wording; it does not write operative text, give legal advice, or review or negotiate contracts.
 
-Generation is bounded and transactional: the engine holds the state, you understand and relay. Authoring involves judgement: you propose, the author decides. **For an authoring request (make, fix, adopt, migrate or approve a template) read `references/authoring.md` first; never read it otherwise.** Template syntax: `references/template-language.md`.
+Generation is bounded and transactional: the engine holds the state, you understand and relay. Authoring involves judgement: you propose, the author decides. **For an authoring request (make, fix, adopt, migrate or approve a template) read `references/authoring.md` first; never read it otherwise.**
 
 ## Calling the engine
 
@@ -23,10 +23,9 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/coquill.py" <command> ...
 
 ## Starting
 
-1. An engine or Python error: run `doctor`, tell the user what it names, stop.
-2. The first `start` prints `notice:`. Tell the user, ask their role (lawyer, supervised staff, or preparing their own document) and record it: `... notice --role lawyer` (or `supervised`, `self`).
-3. `find`, with the user's request as the body (a here-document ending `!end`, as below). `match: exact`: start. Otherwise confirm the candidate with the user; no match: say so and stop. Warning PCK007 (not ready): say so; go on only if the user agrees.
-4. `start <template>`, with any values already given (as `set`; `!turn` optional; terminator `COQUILL_END`).
+1. An engine or Python error: run `doctor`, relay what it names, stop.
+2. `find`, the request as body (here-document ending `!end`). `match: exact`: start. Otherwise confirm the candidate; `none`: say so and stop. PCK007 (not ready): say so; go on only on the user's yes.
+3. `start <template>` with values already given (as `set`; `!turn` optional; terminator `COQUILL_END`). If you know the user's role (lawyer, supervised staff, or own document), put `!role lawyer` (or `supervised`, `self`) first in that body. Else the first `start` prints `notice:`: tell the user, ask the role, run `... notice --role lawyer` (or the others).
 
 ## Each user message: one `set`
 
@@ -44,31 +43,30 @@ purpose: |
   in solar energy
 milestones[+].title: Site survey
 milestones[-1].due_date: 30 January 2026
-!pending term_of_nda
 !from file:Baker_letter.pdf
 counterparty_address: 1 Raffles Place, Singapore 048616
 !end
 COQUILL_END_2AZO
 ```
 
-- `field: value` is literal to the line end; `|` then lines indented two spaces for several lines.
-- `!from user` / `file:<name>` / `suggested` / `tool:<name>` sets the source of the lines after it.
-- A field that opens or closes clauses (a gate or choice) from the user needs `!quote field: <their words>`.
+- `field: value` is literal to the line end. Any value with line breaks (pasted text) goes in a block: `field: |`, then every line indented two spaces.
+- `!from user` / `file:<name>` / `suggested` / `tool:<name>` sets the source of later lines.
+- A gate or choice from the user needs `!quote field: <their words>` (from a file, no quote).
 - `!confirm field` after the user's yes; `!pending field` for "I don't know yet"; `!skip field` for an optional field left out; `!ack rule: <their words>` for an escalation.
-- Items are 1-based: `[+]` new, `[-1]` last, `!remove list[2]`. A correction is the field set again.
-- Under PowerShell, over 8,000 characters, or after an encoding error, write the same body to `output/<job>/inbox/t5.txt` and run `... set <job> --in output/<job>/inbox/t5.txt`.
-- Resending a turn is harmless.
+- Items are 1-based: `[+]` new, `[-1]` last, `!remove list[2]`; the index names item fields (`list[0]{a*,b}`). A correction is the field set again.
+- PowerShell, over 8,000 characters, encoding error: write the body to `output/<job>/inbox/t5.txt`; run `... set <job> --in output/<job>/inbox/t5.txt`.
+- Resending a turn or `finish` is harmless.
 
 ## Reading the response
 
 Line 1 is `state:`.
-- `collecting`: talk freely. `ask:` is the author's next question, an offer, not an order. `confirm:` needs the user's explicit yes, then `!confirm`. `card:` suits a question card (AskUserQuestion: 2 to 4 options, else chat). Relay `rejected:`, `opened:`, `closed:` and `rules:` in plain words.
-- `review`: relay the table; `... status <job> --table 2` for the next page; on a yes, `... finish <job>`.
+- `collecting`: talk freely. `ask:` is the author's next question, an offer, not an order. `confirm:` needs the user's explicit yes, then `!confirm`. `card:` suits a question card (AskUserQuestion), else chat; a bigger choice is an `ask:` with keys (`explain` for labels). `+N more fields`: `... status <job> --fields 1`. Relay `rejected:`, `opened:`, `closed:` and `rules:` in plain words.
+- `review`: relay the table (next page `... status <job> --table 2`); on a yes, `... finish <job>`.
 - `done`: give the `outputs:`. `handoff: pdf`: offer the host's PDF skill for that step only. `deliver:`: hand the user that job file. A `_DRAFT` name needs sign-off: `... signoff <job>`, body `by: <name>`.
 - `error`: stop; relay `error:` and `hint:`. With `gaps:`, ask for them.
-- Also: `explain <job> <field>`, `undo <job> --turn 3`, `cancel`, `reopen`, `finish <job> --draft` (shows `[PENDING]`).
+- Also: `explain <job> <field>`, `undo <job> --turn 3`, `cancel`, `reopen`, `finish <job> --draft`.
 
-Resume: `... status` lists jobs; `... status <job>` gives a resume card; an attached job file: `... resume <file> --template <pack>`. Unattended runs: `fill <template> --answers F` or `batch <template> --rows F.csv`; never ask; report the gaps.
+Resume: `... status` lists jobs; `... status <job>` gives a resume card; an attached job file: `... resume <file> --template <pack>`. Unattended: `fill <template> --answers F` or `batch <template> --rows F.csv`; never ask; report gaps.
 
 ## Modes
 
