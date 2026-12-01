@@ -272,6 +272,12 @@ def intake(ws, sources: list, *, base: str, provenance: dict, now: str):
     reports = {}
     for s in new_sources:
         rep = census(src_dir / f"{s.source_id}.docx", source_id=s.source_id)
+        if not rep.refused:
+            problem = main_part_problem(
+                src_dir / f"{s.source_id}.docx", source_id=s.source_id
+            )
+            if problem is not None:
+                rep.items.insert(0, problem)
         s.refused = rep.refused
         reports[s.source_id] = rep
     record.sources = new_sources
@@ -377,6 +383,65 @@ def intake(ws, sources: list, *, base: str, provenance: dict, now: str):
     )
 
 
+# --- main part (DESIGN §22) ---------------------------------------------------
+
+MAIN_PART = "word/document.xml"
+
+
+def main_part_problem(path: Path, *, source_id: str):
+    """A refusing ``CensusItem`` (construct ``main_part``) when the package's
+    main part, as ``_rels/.rels`` names it (``word.parts.package_facts``), is
+    not ``word/document.xml``, or when the main story has no paragraphs;
+    None otherwise. Later stages address paragraphs in ``word/document.xml``
+    only, so such a source is stopped at S0 with the part named rather than
+    reaching S1 as an empty document. Packages ``package_facts`` itself
+    refuses are left to the census."""
+    import zipfile
+
+    from coquill_engine.schema.authoring import CensusItem
+    from coquill_engine.schema.common import SourceLocation, Story
+    from coquill_engine.word.parts import PackageRefused, package_facts
+    from coquill_engine.word.text import all_paragraphs, parse
+
+    try:
+        with zipfile.ZipFile(path) as z:
+            try:
+                main = package_facts(z).main
+            except PackageRefused:
+                return None
+            if main != MAIN_PART:
+                return CensusItem(
+                    construct="main_part",
+                    disposition="refuse",
+                    count=1,
+                    locations=[
+                        SourceLocation(
+                            part=main, story=Story.OTHER, source_id=source_id
+                        )
+                    ],
+                    detail=(
+                        f"a package whose main document part is {main}, not "
+                        f"{MAIN_PART} (open it in Word and save it again)"
+                    ),
+                )
+            n = len(all_paragraphs(parse(z.read(main))))
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+        return None
+    except Exception:  # ElementTree.ParseError: the census reports it
+        return None
+    if n == 0:
+        return CensusItem(
+            construct="main_part",
+            disposition="refuse",
+            count=1,
+            locations=[
+                SourceLocation(part=main, story=Story.BODY, source_id=source_id)
+            ],
+            detail=f"a document whose main part {main} has no paragraphs",
+        )
+    return None
+
+
 # --- census -> findings ------------------------------------------------------
 
 _REFUSE_CODES = {
@@ -385,6 +450,7 @@ _REFUSE_CODES = {
     "macro_enabled": "SRC002",
     "external_template": "SRC002",
     "no_text_layer": "SRC008",
+    "main_part": "SRC002",
 }
 
 

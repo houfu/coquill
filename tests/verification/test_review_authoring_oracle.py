@@ -433,10 +433,6 @@ def test_ra4_twin_one_accepted_variable_reaches_ready(tmp_path):
 # ----------------------------------------------------------------------- RA5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RA5: a main part named word/document2.xml is read as 0 paragraphs and S0 passes",
-)
 @pytest.mark.req("AUT-1", "AUT-6")
 def test_ra5_a_main_part_other_than_document_xml_is_refused_at_s0(tmp_path):
     """RA5 A .docx whose main part is word/document2.xml: `author intake` refuses at S0 (exit 9) with a located reason."""

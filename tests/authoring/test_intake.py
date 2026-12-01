@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import zipfile
 import sys
 from pathlib import Path
 
@@ -362,3 +363,56 @@ def test_workspace_without_kind_loads_as_precedent(tmp_path, capsys):
     path.write_text(json.dumps(raw))
     rec = wsmod.load(discover(str(root)), "author/Old")
     assert [s.kind for s in rec.sources] == ["precedent"]
+
+
+def _with_main(src: Path, out: Path, main: str = "document2.xml") -> Path:
+    """Copy of ``src`` whose main part is ``word/<main>``, renamed consistently
+    in ``_rels/.rels``, ``[Content_Types].xml`` and the part's own rels."""
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w") as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            name = info.filename
+            if name == "word/document.xml":
+                name = f"word/{main}"
+            elif name == "word/_rels/document.xml.rels":
+                name = f"word/_rels/{main}.rels"
+            elif name in ("_rels/.rels", "[Content_Types].xml"):
+                data = data.replace(b"/document.xml", f"/{main}".encode()).replace(
+                    b'"word/document.xml"', f'"word/{main}"'.encode()
+                )
+            zout.writestr(name, data)
+    return out
+
+
+@pytest.mark.req("AUT-1", "AUT-3")
+def test_main_part_not_document_xml_is_refused_at_s0(tmp_path, capsys):
+    doc = _with_main(g.FORM, tmp_path / "moved.docx")
+    root = g.project(tmp_path)
+    code, resp = g.intake(root, "Moved", [doc], capsys, tmp_path)
+    assert code == 9 and resp["payload"]["status"] == "blocked"
+    (f,) = [f for f in resp["findings"] if f["subject"] == "src1:main_part"]
+    assert f["code"] == "SRC002" and f["severity"] == "error"
+    assert f["location"]["part"] == "word/document2.xml"
+    assert "word/document2.xml" in f["message"]
+    assert g.extract(root, "Moved", capsys)[0] == 12
+    # twin: the same content at word/document.xml passes S0 and extracts
+    root2 = g.project(tmp_path / "twin")
+    assert g.intake(root2, "Twin", [g.FORM], capsys, tmp_path)[0] == 0
+    assert g.extract(root2, "Twin", capsys)[0] == 0
+
+
+@pytest.mark.req("AUT-1", "AUT-3")
+def test_main_story_without_paragraphs_is_refused_at_s0(tmp_path, capsys):
+    import docx
+
+    empty = tmp_path / "empty.docx"
+    docx.Document().save(empty)
+    with zipfile.ZipFile(empty) as z:
+        assert b"<w:p>" not in z.read("word/document.xml")
+        assert b"<w:p " not in z.read("word/document.xml")
+    root = g.project(tmp_path)
+    code, resp = g.intake(root, "Empty", [empty], capsys, tmp_path)
+    assert code == 9
+    (f,) = [f for f in resp["findings"] if f["subject"] == "src1:main_part"]
+    assert "has no paragraphs" in f["message"]
+    assert f["location"]["part"] == "word/document.xml"
