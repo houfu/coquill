@@ -85,6 +85,9 @@ class SourceRecord:
     share_scope: str = "private"  # private | firm | public
     reuse: ReuseConfirmation | None = None
     refused: bool = False  # census found a refuse-disposition construct
+    #: precedent (executed) | form (blank) | example (a completed example of
+    #: the one form among the sources); DESIGN.md §12.6a. Additive, defaulted.
+    kind: str = "precedent"
 
 
 @dataclass

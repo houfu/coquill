@@ -80,7 +80,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     summary.append(
         "sources: "
         + ", ".join(
-            f"{s.source_id} {s.original_name} ({s.role}"
+            f"{s.source_id} {s.original_name} ({s.role}, {s.kind}"
             + (", refused" if s.refused else "")
             + (", reuse confirmed" if s.reuse else ", reuse not confirmed")
             + ")"

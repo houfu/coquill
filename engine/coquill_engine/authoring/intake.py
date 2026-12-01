@@ -12,8 +12,13 @@ As built:
 
       confirmed_by: <name>
       sources:
-        <file name>: {origin, licence, attribution, share_scope,
-                      reuse: {basis, quote}}
+        <file name>: {kind, completes, origin, licence, attribution,
+                      share_scope, reuse: {basis, quote}}
+
+  ``kind``: precedent (default) | form | example; at most one form; an
+  example names the form it completes (``completes: <form file name>``).
+  A bad kind is InputRefused (exit 5) before anything is written. Kind is
+  part of the S0 input hash, so changing it makes later stages stale.
 
   A source with no entry, no origin or no valid reuse confirmation is still
   taken in (freeze refuses later, package J); the gap is listed in
@@ -36,6 +41,55 @@ from pathlib import Path
 
 REUSE_BASES = ("own_form", "firm_form", "engagement_terms", "consent", "public_licence")
 SHARE_SCOPES = ("private", "firm", "public")
+SOURCE_KINDS = ("precedent", "form", "example")
+
+
+def _kinds(paths, given, prov_sources) -> list[str]:
+    """Each source's kind from the body (default ``precedent``). Refused
+    (InputRefused, nothing written): an unknown kind, more than one form, an
+    example whose ``completes`` does not name the form among the sources."""
+    from coquill_engine.errors import InputRefused
+
+    kinds, completes = [], []
+    for p, g in zip(paths, given):
+        entry = _entry_for(prov_sources, p, g)
+        entry = entry if isinstance(entry, dict) else {}
+        kind = _none(entry.get("kind")) or "precedent"
+        if kind not in SOURCE_KINDS:
+            raise InputRefused(
+                f"{p.name}: kind {kind!r} is not one of {', '.join(SOURCE_KINDS)}; "
+                "nothing was applied",
+                hint="kind: form (blank), precedent (executed) or example "
+                "(a completed example of the form)",
+            )
+        kinds.append(kind)
+        completes.append(_none(entry.get("completes")))
+    forms = [p.name for p, k in zip(paths, kinds) if k == "form"]
+    if len(forms) > 1:
+        raise InputRefused(
+            f"more than one form among the sources ({', '.join(forms)}); "
+            "nothing was applied",
+            hint="a workspace builds one template from one form",
+        )
+    for p, k, c in zip(paths, kinds, completes):
+        if k != "example":
+            continue
+        names = {
+            n
+            for q, gq, kk in zip(paths, given, kinds)
+            if kk == "form"
+            for n in (q.name, gq, str(q))
+        }
+        if c not in names:
+            raise InputRefused(
+                f"{p.name}: an example must name the form it completes "
+                f"(completes: {forms[0] if forms else '<the form file>'}); "
+                + ("no source has kind: form" if not forms else f"got {c!r}")
+                + "; nothing was applied",
+                hint="give the blank form as a source with kind: form, and "
+                "completes: <its file name> on the example",
+            )
+    return kinds
 
 
 def _none(v):
@@ -110,6 +164,7 @@ def intake(ws, sources: list, *, base: str, provenance: dict, now: str):
     prov_sources = provenance.get("sources")
     prov_sources = prov_sources if isinstance(prov_sources, dict) else {}
 
+    kinds = _kinds(paths, given, prov_sources)
     shas = [util.sha256_file(p) for p in paths]
     if record.sources:
         old = [s.sha256 for s in record.sources]
@@ -210,6 +265,7 @@ def intake(ws, sources: list, *, base: str, provenance: dict, now: str):
                 share_scope=scope,
                 reuse=reuse,
                 refused=False,
+                kind=kinds[i],
             )
         )
 
@@ -228,7 +284,9 @@ def intake(ws, sources: list, *, base: str, provenance: dict, now: str):
     status = "blocked" if refused else "done"
     inputs = wsmod.sha256_json(
         {
-            "sources": [(s.original_name, s.sha256, s.role) for s in new_sources],
+            "sources": [
+                (s.original_name, s.sha256, s.role, s.kind) for s in new_sources
+            ],
             "provenance": provenance,
         }
     )
@@ -245,13 +303,17 @@ def intake(ws, sources: list, *, base: str, provenance: dict, now: str):
         at=now,
         confirmed_by=confirmed_by,
         sources={
-            s.source_id: {"origin": s.origin, "reuse": s.reuse is not None}
+            s.source_id: {
+                "origin": s.origin,
+                "reuse": s.reuse is not None,
+                "kind": s.kind,
+            }
             for s in new_sources
         },
     )
 
     summary = []
-    table = [["source", "file", "role", "format", "census", "reuse confirmed"]]
+    table = [["source", "file", "role", "kind", "format", "census", "reuse confirmed"]]
     for s in new_sources:
         rep = reports[s.source_id]
         counts = {}
@@ -270,6 +332,7 @@ def intake(ws, sources: list, *, base: str, provenance: dict, now: str):
                 s.source_id,
                 s.original_name,
                 s.role,
+                s.kind,
                 rep.format,
                 cell,
                 "yes" if s.reuse is not None else "no",
