@@ -1256,6 +1256,7 @@ def gate1(ws):
                 klass == "option"
                 and basis == "presence"
                 and str(d.wording.get("false", "")).strip()
+                and not _block_when_false(row, base)
             ):
                 fail(
                     row,
@@ -1484,6 +1485,21 @@ def _q_text(q: str) -> str:
     return GATE1_QUESTIONS[q]
 
 
+def _block_when_false(row, base) -> bool:
+    """A paragraph block worded ``{true: "", false: <the block>}``: it prints
+    when the option is false (``{%p if not name %}``, DESIGN §24)."""
+    d = row.decision
+    if d is None or d.wording.get("true", ""):
+        return False
+    block = [
+        e.text
+        for e in row.evidence
+        if e.signal == "present" and e.source_id == base.source_id
+    ]
+    false = d.wording.get("false", "")
+    return bool(block) and false in (block[0], "\n".join(block))
+
+
 def _present_in_base(row, base) -> bool:
     return any(
         e.source_id == base.source_id and e.signal == "present" for e in row.evidence
@@ -1670,11 +1686,12 @@ def plan_entries(table, models, cs=None) -> list:
                 end_paragraph_id=block_ids[-1],
             )
             if klass == "option":
+                cond = f"not {name}" if _block_when_false(row, base) else name
                 entries.append(
                     PlanEntry(
                         op="wrap_condition",
                         literal=paras[block_ids[0]].text,
-                        tag=f"{{%p if {name} %}}",
+                        tag=f"{{%p if {cond} %}}",
                         **common,
                     )
                 )
@@ -1770,6 +1787,43 @@ def plan_entries(table, models, cs=None) -> list:
             true = d.wording.get("true", "")
             if not true and not false:
                 true = plain  # the default: true prints the base words
+            if whole and not choice and bool(true) != bool(false):
+                # one side prints nothing: the block form, so that side
+                # removes the paragraph with its numbering (DESIGN §24, RC4)
+                words = true or false
+                cond = name if true else f"not {name}"
+                if words.strip() in (lit.strip(), plain.strip()):
+                    for span in brackets + extras:
+                        remove(span)
+                else:  # other words: replace the paragraph's text inline too
+                    for span in extras:
+                        remove(span)
+                    entries.append(
+                        PlanEntry(
+                            row_id=row.id,
+                            op="wrap_variable",
+                            paragraph_id=first_pid,
+                            span=[s0, e0],
+                            literal=lit,
+                            tag=words,
+                            expected_paragraph_text=p.text,
+                            wording_origin=origin or "author",
+                        )
+                    )
+                entries.append(
+                    PlanEntry(
+                        row_id=row.id,
+                        op="wrap_condition",
+                        paragraph_id=first_pid,
+                        span=[0, len(p.text)],
+                        literal=p.text,
+                        tag=f"{{%p if {cond} %}}",
+                        expected_paragraph_text=p.text,
+                        block="p",
+                        end_paragraph_id=first_pid,
+                    )
+                )
+                continue
             simple = not choice and not false and true in (lit, plain)
             cond, more, _ = _placement(p, s0, e0, e1, True, nxt)
             if simple and (whole or (not brackets and not more)):

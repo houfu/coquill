@@ -1215,3 +1215,143 @@ def test_ra4_nothing_accepted_is_not_a_template(tmp_path):
         now=NOW,
     )
     assert prop.gate1(w) == (True, [])
+
+
+# --- final read (DESIGN §24, RC4): whole-paragraph option, one side empty ----
+
+ESSENCE = ["AGREEMENT", "Time is of the essence.", "The Buyer shall pay."]
+
+
+def _render_docx(template, ctx, out):
+    from coquill_engine.expr.environment import make_environment
+    from coquill_engine.word import adapter
+
+    adapter.render(template, ctx, make_environment(), out)
+    return [p.text for p in build_real(out, "src1").paragraphs]
+
+
+@pytest.mark.req("AUT-4", "AUT-7")
+@pytest.mark.parametrize(
+    "wording,op_tags,yes,no",
+    [
+        # one side empty: the block form, the empty side removes the paragraph
+        (
+            {"true": "", "false": "Time is of the essence."},
+            {"{%p if not strict_time %}"},
+            None,
+            "Time is of the essence.",
+        ),
+        (
+            {"true": "Time is of the essence.", "false": ""},
+            {"{%p if strict_time %}"},
+            "Time is of the essence.",
+            None,
+        ),
+        (
+            {"true": "Time is strictly of the essence.", "false": ""},
+            {"{%p if strict_time %}", "Time is strictly of the essence."},
+            "Time is strictly of the essence.",
+            None,
+        ),
+        # both empty: the default, also the block form
+        (
+            {"true": "", "false": ""},
+            {"{%p if strict_time %}"},
+            "Time is of the essence.",
+            None,
+        ),
+        # both non-empty and different: inline, the paragraph exists either way
+        (
+            {"true": "Time is of the essence.", "false": "Time is not of the essence."},
+            {
+                "{% if strict_time %}Time is of the essence.{% else %}"
+                "Time is not of the essence.{% endif %}"
+            },
+            "Time is of the essence.",
+            "Time is not of the essence.",
+        ),
+    ],
+    ids=["true-empty", "false-empty", "false-empty-other-words", "both-empty", "both"],
+)
+def test_rc4_whole_paragraph_option_with_one_empty_side(
+    tmp_path, wording, op_tags, yes, no
+):
+    from coquill_engine.authoring import invariant, tagger
+    from test_align_support import write_docx
+
+    src = write_docx(tmp_path / "src.docx", ESSENCE)
+    w = make_ws(tmp_path / "ws", [build_real(src, "src1")])
+    prop.build_candidates(w)
+    add = {
+        "where": {"paragraph": "src1/body/0001"},
+        "class": "option",
+        "name": "strict_time",
+        "wording": wording,
+        "wording_origin": "author",
+        "answers": ALL_Q,
+    }
+    prop.record_decisions(w, {"add": [add]}, by="J", now=NOW)
+    assert prop.gate1(w) == (True, [])
+    plan = loads(TagPlan, (w.dir / "plan.json").read_text(encoding="utf-8"))
+    assert {e.tag for e in plan.entries} == op_tags
+    blocks = [e for e in plan.entries if e.block == "p"]
+    assert bool(blocks) == ("{%p" in " ".join(op_tags))
+    out = tmp_path / "template.docx"
+    tagger.apply_plan(src, plan, out)
+    assert invariant.check(src, out, plan).result == "PASS"
+    for value, expect in ((True, yes), (False, no)):
+        texts = _render_docx(out, {"strict_time": value}, tmp_path / f"{value}.docx")
+        assert "" not in texts, texts  # never an empty paragraph left behind
+        assert texts[-1] == "The Buyer shall pay."
+        if expect is None:
+            assert texts == ["AGREEMENT", "The Buyer shall pay."], texts
+        else:
+            assert texts == ["AGREEMENT", expect, "The Buyer shall pay."], texts
+
+
+@pytest.mark.req("AUT-4")
+def test_rc4_paragraph_block_printed_when_false(ws):
+    """A block of several paragraphs worded {true: "", false: <the block>}:
+    ``{%p if not name %}`` around it; other words for the false side are
+    still refused."""
+    bank = _row(ws, lambda r: prop.basis_of(r) == "presence" and "Bank" in r.quote)
+    base = {
+        "action": "accept",
+        "class": "option",
+        "name": "has_cash_terms",
+        "answers": ALL_Q,
+    }
+    d = full_decisions(
+        ws,
+        {
+            bank.id: {
+                **base,
+                "wording": {"true": "", "false": "4.1 Bank Transfer Details"},
+            }
+        },
+    )
+    prop.record_decisions(ws, {"decisions": d}, by="J", now=NOW)
+    assert prop.gate1(ws) == (True, [])
+    plan = loads(TagPlan, (ws.dir / "plan.json").read_text(encoding="utf-8"))
+    e = next(e for e in plan.entries if e.row_id == bank.id)
+    assert (e.tag, e.paragraph_id, e.end_paragraph_id) == (
+        "{%p if not has_cash_terms %}",
+        "src1/body/0036",
+        "src1/body/0040",
+    )
+    prop.record_decisions(
+        ws,
+        {
+            "decisions": {
+                bank.id: {
+                    **base,
+                    "wording": {"true": "", "false": "Cash."},
+                    "wording_origin": "author",
+                }
+            }
+        },
+        by="J",
+        now=NOW,
+    )
+    passed, gaps = prop.gate1(ws)
+    assert not passed and "cannot be planned yet" in gaps[0]["reason"]

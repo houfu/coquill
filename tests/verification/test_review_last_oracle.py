@@ -347,10 +347,6 @@ def empty_numbered(ps) -> list[str]:
     return out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC4: a whole-paragraph option with one empty side leaves an empty numbered paragraph",
-)
 @pytest.mark.req("AUT-6", "AUT-7")
 def test_rc4_an_empty_true_side_removes_the_numbered_paragraph(tmp_path):
     """RC4 option `strict_time` with {'true': '', 'false': 'Time is of the essence.'}: filling `yes` leaves no empty numbered paragraph before "The Buyer shall pay."."""
