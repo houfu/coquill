@@ -354,6 +354,7 @@ class _Applier:
         self.orphan_quotes: list[SetLine] = []
         self.created: dict[int, tuple[str, str]] = {}  # [+] line -> (list, uid)
         self.append_line: dict[str, int] = {}  # list -> latest [+] line
+        self.last_ref: dict[int, tuple[str, Any]] = {}  # [-1] line -> its item
         self.failed_append: set[int] = set()
         self.deferred_append: set[int] = set()
         self.changes: dict[str, Change] = {}
@@ -464,30 +465,44 @@ class _Applier:
         items = self.items(name)
         t = _Target(ispec or spec, name, path.attr)
         if path.index == APPEND:
+            if line.lineno in self.created:  # made on an earlier pass
+                t.uid = self.created[line.lineno][1]
+                return t
             if spec.max_items is not None and len(items) >= spec.max_items:
                 raise _Rejected(f"{name} takes at most {spec.max_items} items")
-            if line.lineno in self.created:
-                t.uid = self.created[line.lineno][1]
-            else:
-                t.append_line = line.lineno
+            t.append_line = line.lineno
             return t
         if path.index == LAST:
-            ref = self.append_line.get(name)
-            if ref is not None:
-                if ref in self.failed_append:
+            # [-1] belongs to the item that was last when the line was first
+            # read, on every retry and in the end-of-body take-back (§23)
+            bound = self.last_ref.get(line.lineno)
+            if bound is None:
+                ref = self.append_line.get(name)
+                if ref is not None:
+                    bound = ("append", ref)
+                elif items:
+                    bound = ("uid", items[-1].uid)
+                else:
                     raise _Rejected(
-                        f"the item added on line {ref} was refused, so [-1] has "
-                        "nothing new to fill"
+                        f"{name} has no items yet; add one with {name}[+].<field>"
                     )
-                if ref in self.deferred_append and ref not in self.created:
-                    raise _Defer(f"waits for the item added on line {ref}")
-                t.uid = self.created[ref][1]
+                self.last_ref[line.lineno] = bound
+            kind, ref = bound
+            if kind == "uid":
+                if not any(it.uid == ref for it in items):
+                    raise _Rejected(
+                        f"the item [-1] meant on line {line.lineno} is gone"
+                    )
+                t.uid = ref  # type: ignore[assignment]
                 return t
-            if not items:
+            if ref in self.failed_append:
                 raise _Rejected(
-                    f"{name} has no items yet; add one with {name}[+].<field>"
+                    f"the item added on line {ref} was refused, so [-1] has "
+                    "nothing new to fill"
                 )
-            t.uid = items[-1].uid
+            if ref not in self.created:
+                raise _Defer(f"waits for the item added on line {ref}")
+            t.uid = self.created[ref][1]  # type: ignore[index]
             return t
         assert path.index is not None
         if path.index > len(items):

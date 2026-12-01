@@ -909,3 +909,93 @@ def test_item_field_line_order_does_not_matter(job):
     r = F.by_path(out, "milestones[1].amount")[0]
     assert r.status == "rejected" and "false" in r.reason
     assert job.lists["milestones"][0].fields["amount"].value["amount"] == "100.00"
+
+
+# --- list lines (DESIGN §23) -------------------------------------------------------
+
+
+def _item_lines(fields: list[tuple[str, str]]) -> list[str]:
+    """One item: the first field opens it with [+], the rest use [-1]."""
+    out = []
+    for i, (attr, value) in enumerate(fields):
+        idx = "+" if i == 0 else "-1"
+        if attr == "kind":
+            out.append(f"!quote milestones[{idx}].kind: it is {value}")
+        out.append(f"milestones[{idx}].{attr}: {value}")
+    return out
+
+
+@pytest.mark.req("ENG-19", "GEN-2")
+def test_last_item_lines_keep_their_item_in_every_ordering():
+    import itertools
+
+    one = [("title", "Alpha"), ("kind", "paid"), ("amount", "SGD 100")]
+    two = [("title", "Beta"), ("kind", "paid"), ("amount", "SGD 200")]
+    seen = set()
+    for p1 in itertools.permutations(one):
+        for p2 in itertools.permutations(two):
+            job = F.new_job()
+            out = setv(
+                job,
+                "!turn 1\n" + "\n".join(_item_lines(p1) + _item_lines(p2)) + "\n!end\n",
+            )
+            assert out.rejected == 0, (p1, p2, out.lines)
+            rows = [
+                (
+                    it.fields["title"].value,
+                    it.fields["kind"].value,
+                    it.fields["amount"].value["amount"],
+                )
+                for it in job.lists["milestones"]
+            ]
+            seen.add(tuple(rows))
+    assert seen == {(("Alpha", "paid", "100.00"), ("Beta", "paid", "200.00"))}
+
+
+@pytest.mark.req("ENG-19")
+def test_last_item_take_back_stays_on_its_own_item(job):
+    """Item 1's amount waits for its gate, which then ends false; item 2 is
+    untouched by the take-back."""
+    out = setv(
+        job,
+        "!turn 1\nmilestones[+].title: Alpha\nmilestones[-1].amount: SGD 100\n"
+        "!quote milestones[-1].kind: free\nmilestones[-1].kind: free\n"
+        "milestones[+].title: Beta\n"
+        "!quote milestones[-1].kind: paid\nmilestones[-1].kind: paid\n"
+        "milestones[-1].amount: SGD 200\n!end\n",
+    )
+    a, b = job.lists["milestones"]
+    assert "amount" not in a.fields
+    assert b.fields["amount"].value["amount"] == "200.00"
+    assert F.by_path(out, "milestones[-1].amount")[0].status == "rejected"
+
+
+@pytest.mark.req("ENG-19")
+def test_deferred_append_at_max_items_is_not_counted_twice():
+    c = F.compiled_for(
+        [
+            "{%p for m in ms %}",
+            "{{ m.title }}",
+            "{%p if m.kind == 'paid' %}",
+            "{{ m.amount }}",
+            "{%p endif %}",
+            "{%p endfor %}",
+        ],
+        "coquill: 3\nfields:\n  ms:\n    max_items: 1\n    fields:\n"
+        "      amount: {type: money, currency: SGD}\n"
+        "      kind:\n        choices:\n          paid: {label: Paid}\n"
+        "          free: {label: Free}\n",
+        name="maxi",
+    )
+    job = F.new_job("maxi_2026-12-01_01")
+    out, _ = F.run_set(
+        job,
+        "!turn 1\nms[+].amount: SGD 5\nms[-1].title: Only\n"
+        "!quote ms[-1].kind: paid\nms[-1].kind: paid\n!end\n",
+        c,
+    )
+    assert out.rejected == 0, out.lines
+    (item,) = job.lists["ms"]
+    assert item.fields["amount"].value["amount"] == "5.00"
+    out, _ = F.run_set(job, "!turn 2\nms[+].title: Second\n!end\n", c)
+    assert out.lines[0].status == "rejected" and "at most 1" in out.lines[0].reason

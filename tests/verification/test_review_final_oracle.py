@@ -70,10 +70,6 @@ def _check_two_items(paras: list[str]):
     assert "Note for Alpha" not in beta, beta
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB1: a deferred list[-1] line rebinds to the last item, so notes land on the wrong item",
-)
 @pytest.mark.req("ENG-5", "GEN-8")
 def test_rb1_fill_keeps_each_items_note_with_its_item(tmp_path):
     """RB1 `fill` with each item's note line before its has_note line prints Alpha's note on Alpha and none on Beta."""
@@ -110,7 +106,6 @@ def _set_items(tmp_path, name, gate_first: bool):
     return final_paras(root)
 
 
-@pytest.mark.xfail(strict=True, reason="RB1: the same rebinding through one set body")
 @pytest.mark.req("ENG-5", "GEN-5")
 def test_rb1_set_body_with_the_note_before_the_gate_keeps_items_apart(tmp_path):
     """RB1 one `set` body with each item's note line before its has_note line keeps each note on its own item."""
@@ -199,10 +194,6 @@ def test_rb1g_shuffled_answers_render_the_same_document(tmp_path, pack, answers)
         assert text == base, f"{answers.name}: seed {seed} changed the document"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RB1g: the two-item list renders differently when an item's note line precedes its gate",
-)
 @pytest.mark.req("ENG-5", "GEN-8")
 def test_rb1g_a_two_item_list_with_different_values_survives_every_order(tmp_path):
     """RB1g The two-item list with a different note per item renders the same text under five seeds."""
@@ -629,9 +620,6 @@ def test_rb10_a_pending_input_to_a_computed_gate_is_a_gap_not_a_render_failure(
 # ---------------------------------------------------------------------- RB11
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RB11: the retried [+] line is rejected against max_items"
-)
 @pytest.mark.req("ENG-5", "GEN-5")
 def test_rb11_a_retried_item_line_is_not_counted_against_max_items(tmp_path):
     """RB11 `max_items: 1`, body `ms[+].note`, quoted `ms[-1].has_note`, `ms[-1].name`: one item with all three values, nothing rejected."""
