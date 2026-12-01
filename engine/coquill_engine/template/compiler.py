@@ -743,20 +743,48 @@ class _Compiler:
     # -- the type graph (DESIGN §4.3a) ---------------------------------------
 
     def term(self, n: Any, u: _Usage | None) -> Any:
-        """A comparison side: ``("node", u)``, ``("const", v)``,
-        ``("number", None)`` for a number-valued term (``x|length``,
-        ``loop.index``), or ``None`` for anything else."""
+        """A comparison side and its class (§21 "Comparison sides"):
+        ``("node", u)``, ``("const", v)``, ``("number", None, src)`` for
+        ``x|length`` and the numeric loop built-ins, ``("text", None, src)``
+        for ``x|upper/lower/trim/title/capitalize``, or ``None`` when the
+        class is unknown (claims nothing)."""
+        from coquill_engine.expr import model
+
         if n.op == "const":
             return ("const", n.value)
         if n.op == "loop":
             if n.value in ("first", "last"):
                 return None
-            return ("number", None)
+            return ("number", None, model.to_source(n))
         if n.op == "filter" and n.value == "length":
-            return ("number", None)
+            return ("number", None, model.to_source(n))
+        if n.op == "filter" and n.value in _TEXT_FILTERS:
+            return ("text", None, model.to_source(n))
         if n.op in ("name", "attr") and u is not None:
             return ("node", u)
         return None
+
+    def literal_vs_term(self, term: Any, v: Any, loc) -> None:
+        """A literal of the wrong class against a number or text term."""
+        if term is None or term[0] not in ("number", "text") or v is None:
+            return
+        is_num = isinstance(v, (int, float)) and not isinstance(v, bool)
+        bad = (term[0] == "number" and not is_num) or (term[0] == "text" and is_num)
+        if not bad:
+            return
+        from coquill_engine.expr import model
+
+        lit = model.to_source(model.Expr("const", v))
+        self.find(
+            "TPL027",
+            loc,
+            subject=term[2],
+            left=term[2],
+            left_type=term[0],
+            right=lit,
+            right_type="number" if is_num else "text",
+            expr=f"{term[2]} {lit}",
+        )
 
     def filter_claims(self, u: _Usage, filters: list[str]) -> None:
         from coquill_engine.values.filters import TYPE_FILTERS
@@ -772,6 +800,8 @@ class _Compiler:
     def compare_terms(self, op: str, a: Any, b: Any, loc) -> None:
         ordered = op in ("<", "<=", ">", ">=")
         for x, y in ((a, b), (b, a)):
+            if y is not None and y[0] == "const":
+                self.literal_vs_term(x, y[1], loc)
             if x is None or x[0] != "node":
                 continue
             u = x[1]
@@ -807,6 +837,8 @@ class _Compiler:
                 self.ordered_keys |= {a[1].key, b[1].key}
 
     def in_list(self, t: Any, lst: Any, loc) -> _Usage | None:
+        for c in lst.args:
+            self.literal_vs_term(t, c.value, loc)
         if t is None or t[0] != "node":
             return None
         u = t[1]
@@ -977,6 +1009,7 @@ _EVIDENCE_WORDS = {
     "boolean": "a yes/no value",
 }
 _NUMERIC_OK = (FieldType.NUMBER, FieldType.MONEY)
+_TEXT_FILTERS = ("upper", "lower", "trim", "title", "capitalize")
 
 
 def _iso_date(v: str) -> bool:

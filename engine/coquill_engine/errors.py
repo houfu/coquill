@@ -124,6 +124,29 @@ class BodyTooLarge(InputRefused):
     code = "E_BODY_TOO_LARGE"
 
 
+class DuplicateKey(InputRefused):
+    """A YAML mapping gives one key twice (``yamlio.load``). ``key`` and
+    ``line`` (1-based, of the second occurrence) are attributes and in
+    ``details``; ``first_line`` is the earlier one. In ``coquill.yaml`` the
+    overlay loader reports it as lint error OVL015 instead."""
+
+    code = "E_DUPLICATE_KEY"
+
+    def __init__(
+        self, key: str, line: int, first_line: int, *, where: str = ""
+    ) -> None:
+        place = f"{where}: " if where else ""
+        super().__init__(
+            f"{place}`{key}` is given twice (line {line}; first at line {first_line}); "
+            "nothing was read",
+            hint="give each key once: merge the two blocks into one",
+            details={"key": key, "line": line, "first_line": first_line},
+        )
+        self.key = key
+        self.line = line
+        self.first_line = first_line
+
+
 class GrammarError(InputRefused):
     """A body-level grammar error (bad header, unterminated block)."""
 
@@ -298,6 +321,7 @@ ALL_ERRORS: tuple[type[CoquillError], ...] = (
     TruncatedInput,
     TurnConflict,
     BodyTooLarge,
+    DuplicateKey,
     GrammarError,
     NotFound,
     TemplateNotFound,

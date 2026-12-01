@@ -21,12 +21,34 @@ from coquill_engine.errors import OverlayInvalid
 def load(text: str) -> Any:
     """Parse YAML with ``yaml.BaseLoader`` (all scalars are ``str``; empty
     values are ``""``). Raises ``yaml.YAMLError`` to the caller, who turns it
-    into OVL001 / GrammarError with the line."""
+    into OVL001 / GrammarError with the line.
+
+    A mapping that gives one key twice, at any depth (inside list items too),
+    raises :class:`~coquill_engine.errors.DuplicateKey` (an ``InputRefused``,
+    exit 5) with the key and both lines: YAML would otherwise keep the last
+    and silently drop the first (DESIGN §21 "Duplicate keys"). YAML merge
+    keys (``<<``) are not part of any CoQuill file and get no special meaning:
+    BaseLoader keeps ``<<`` as an ordinary key."""
     import yaml
 
-    return yaml.load(
-        text, Loader=yaml.BaseLoader
-    )  # noqa: S506 - BaseLoader builds no objects
+    from coquill_engine.errors import DuplicateKey
+
+    class _Loader(yaml.BaseLoader):
+        def construct_mapping(self, node, deep=False):  # type: ignore[override]
+            seen: dict[Any, int] = {}
+            for key_node, _value in node.value:
+                key = self.construct_object(key_node, deep=deep)
+                try:
+                    first = seen.get(key)
+                except TypeError:  # an unhashable key: BaseLoader refuses it later
+                    continue
+                line = key_node.start_mark.line + 1
+                if first is not None:
+                    raise DuplicateKey(str(key), line, first)
+                seen[key] = line
+            return super().construct_mapping(node, deep=deep)
+
+    return yaml.load(text, Loader=_Loader)  # noqa: S506 - BaseLoader builds no objects
 
 
 def dump(obj: Any) -> str:

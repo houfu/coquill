@@ -37,7 +37,7 @@ def compiled_with(*specs: FieldSpec) -> CompiledTemplate:
     for i, s in enumerate(specs):
         s.order = i
     return CompiledTemplate(
-        schema="coquill.compiled/5",
+        schema="coquill.compiled/6",
         engine_version="test",
         cache_key="k",
         pack="consulting_agreement",

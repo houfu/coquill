@@ -32,7 +32,7 @@ fields:
     display: label
   effective_date: {type: date, format: "d MMMM yyyy", default: today}
   fee: {type: money, currency: SGD}
-  notes: {type: text_block, required: false, may_stay_pending: true}
+  notes: {type: text_block, required: false}
   milestones:
     label: Milestone
     min_items: 1
@@ -81,7 +81,6 @@ def test_design_example_loads_without_findings(tmp_path):
     assert pm.default == "bank_transfer" and pm.display == "label"
     assert ov.fields["effective_date"].type is FieldType.DATE
     assert ov.fields["notes"].required is False
-    assert ov.fields["notes"].may_stay_pending is True
     ms = ov.fields["milestones"]
     assert (ms.min_items, ms.max_items) == (1, 20)
     assert ms.fields["due_date"].type is FieldType.DATE

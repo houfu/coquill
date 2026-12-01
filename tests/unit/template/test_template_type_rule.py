@@ -208,3 +208,41 @@ def test_optional_header_row_with_required_row_loop_compiles(tmp_path):
     )
     c = compile_source(F.read_docx(path), None, pack_name="t", overlay_sha256=None)
     assert errors(c) == []
+
+
+# DESIGN §21 "Comparison sides" (RV4): every side has a class -----------------
+
+
+@pytest.mark.req("ENG-1", "ENG-2")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{%p if parties|length == '1' %}",
+        "{% for p in parties %}{% if loop.index == '1' %}x{% endif %}{% endfor %}",
+        "{% if name|length in ['3', '4'] %}x{% endif %}",
+        "{% if loop_n|length > '2' %}x{% endif %}",
+        "{% if t|upper == 1 %}x{% endif %}",
+        "{% if t|lower in ['a', 2] %}x{% endif %}",
+        "{% if parties|length == true %}x{% endif %}",
+    ],
+)
+def test_literal_of_the_wrong_class_against_a_term_is_tpl027(text):
+    paragraphs = [text, "x", "{%p endif %}"] if text.startswith("{%p") else [text]
+    c = compile_text(*paragraphs)
+    assert "TPL027" in errors(c), text
+
+
+@pytest.mark.req("ENG-1")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{% if parties|length == 1 %}one{% endif %}",
+        "{% for p in parties %}{% if loop.index == 1 %}{{ p.n }}{% endif %}{% endfor %}",
+        "{% if t|upper == 'R&D' %}x{% endif %}",
+        "{% if notes|length > 0 %}{{ notes }}{% endif %}",
+        "{% if t|title in ['A', 'B'] %}x{% endif %}",
+        "{% if t|slug == 'x' %}x{% endif %}",  # unknown class: claims nothing
+    ],
+)
+def test_literal_of_the_right_class_is_accepted(text):
+    assert "TPL027" not in errors(compile_text(text)), text

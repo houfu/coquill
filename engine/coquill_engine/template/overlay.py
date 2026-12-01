@@ -311,9 +311,21 @@ class _Loader:
 
     # -- document -------------------------------------------------------
     def overlay(self) -> Overlay:
+        from coquill_engine.errors import DuplicateKey
+
         try:
             data = yamlio.load(self.text)
             self.data = data
+        except DuplicateKey as exc:  # OVL015: the pack does not compile
+            self.findings.append(
+                make(
+                    "OVL015",
+                    location=_loc(self.file, exc.line),
+                    key=exc.key,
+                    line=exc.line,
+                )
+            )
+            return Overlay()
         except Exception as exc:  # noqa: BLE001 - yaml.YAMLError without importing yaml
             mark = getattr(exc, "problem_mark", None) or getattr(
                 exc, "context_mark", None
@@ -455,6 +467,17 @@ class _Loader:
         f.may_stay_pending = self.bool_(
             d.get("may_stay_pending"), p + ("may_stay_pending",)
         )
+        if f.may_stay_pending:  # still read, so old overlays load; no effect now
+            self.findings.append(
+                make(
+                    "OVL014",
+                    location=self.loc(p + ("may_stay_pending",)),
+                    subject=_dotted(p),
+                    key="may_stay_pending",
+                    name=_dotted(p),
+                    detail="a final render is always refused while a value is pending",
+                )
+            )
         f.display = self.enum(d.get("display"), p + ("display",), ("key", "label"))
         f.min_items = self.int_(d.get("min_items"), p + ("min_items",))
         f.max_items = self.int_(d.get("max_items"), p + ("max_items",))

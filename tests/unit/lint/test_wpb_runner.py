@@ -49,7 +49,7 @@ class FakeCompiler:
         self.calls.append((pack.name, allow_errors))
         findings, names = self.by_pack.get(pack.name, ([], []))
         return CompiledTemplate(
-            schema="coquill.compiled/5",
+            schema="coquill.compiled/6",
             engine_version="t",
             cache_key="k",
             pack=pack.name,

@@ -146,7 +146,7 @@ rejects unknown keys, so a new field is a schema change: bump the string and tel
 `tree` (control structure in document order); `groups`; `order`; `rules`; `computed`; `naming`;
 `hints`; `scrub_keep`/`scrub_remove` (overlay `scrub`, so the setting reaches `render_job`);
 `tagged_properties` (core properties that held a tag); `findings` (every severity). Schema bumped to
-`coquill.compiled/5` on 2026-12-01. Each `FieldSpec` records type and where the type came from,
+`coquill.compiled/6` on 2026-12-01 (§21). Each `FieldSpec` records type and where the type came from,
 required, label/ask/help/example, default, format, currency, choices (each with `derived` and the
 locations that test it), `open_choice` (an `else` exists), `when` (reachability expression, None =
 always), `gates` (fields whose `when` reads this one), group, order, multiline, may_stay_pending,
@@ -504,7 +504,7 @@ fields:
     display: label                 # choice fields: print the label
   effective_date: {type: date, format: "d MMMM yyyy", default: today}
   fee: {type: money, currency: SGD}
-  notes: {type: text_block, required: false, may_stay_pending: true}
+  notes: {type: text_block, required: false}   # may_stay_pending: no effect (OVL014, §21)
   milestones:
     label: Milestone
     min_items: 1
@@ -531,7 +531,7 @@ scrub:
 ```
 
 `scrub.keep`/`scrub.remove` are copied into `CompiledTemplate.scrub_keep`/`scrub_remove`.
-`may_stay_pending` is defined in §5.2.
+`may_stay_pending` is read and has no effect (§21, OVL014).
 
 Field keys: `label, ask, help, example, type, required, default, format, currency, display, multiline,
 may_stay_pending, choices, min_items, max_items, fields`. Any key in `STRUCTURE_KEYS` (`when`,

@@ -226,9 +226,6 @@ def test_rv3_twin_a_computed_condition_with_no_field_behind_it_renders_both_ways
 # ----------------------------------------------------------------------- RV4
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RV4: a number compared with a string literal lints clean"
-)
 @pytest.mark.req("ENG-4")
 @pytest.mark.parametrize(
     "name,cond",
@@ -396,10 +393,6 @@ RULE_BODY = ["Start {{ start_date }} end {{ end_date }} fee {{ fee_amount }}."]
 BAD_DATES = "start_date: 2027-06-01\nend_date: 2027-01-01\nfee_amount: 500\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RV7: a duplicate top-level key in coquill.yaml silently replaces the first",
-)
 @pytest.mark.req("ENG-3", "ENG-5")
 def test_rv7_a_duplicate_key_in_the_overlay_is_a_lint_error_and_fill_refuses(tmp_path):
     """RV7 a duplicate key in coquill.yaml (two top-level `rules:` blocks) is a lint error and `fill` refuses."""
@@ -411,9 +404,6 @@ def test_rv7_a_duplicate_key_in_the_overlay_is_a_lint_error_and_fill_refuses(tmp
     assert not outs(root), "a document was written from an overlay with a duplicate key"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="RV7: a duplicate key in an answers file is silently last-wins"
-)
 @pytest.mark.req("ENG-3", "ENG-5")
 def test_rv7_a_duplicate_key_in_an_answers_file_is_refused(tmp_path):
     """RV7 a duplicate key in an answers file is refused."""

@@ -176,3 +176,51 @@ def test_overlay_type_conflict_raises_drift_conflict(tmp_path, reader):
     c = compile_pack(p, allow_errors=True)
     assert "OVL004" in [f.code for f in c.findings]
     assert not (p.dir / ".coquill" / "compiled.json").exists()
+
+
+@pytest.mark.req("ENG-8", "D13")
+def test_compiler_digest_is_in_the_key(monkeypatch):
+    d = cache.compiler_digest()
+    assert len(d) == 64 and d == cache.compiler_digest()
+    k = cache.cache_key("t" * 64, None)
+    monkeypatch.setattr(cache, "compiler_digest", lambda: "0" * 64)
+    assert cache.cache_key("t" * 64, None) != k
+
+
+@pytest.mark.req("ENG-8", "D13")
+def test_compiler_digest_reads_through_the_loader_from_an_archive(tmp_path):
+    """Same digest from a zip archive (as ``coquill.pyz``) as from the tree;
+    a one-byte change to a compiler module changes it."""
+    import subprocess
+    import sys
+    import zipfile
+
+    engine = Path(coquill_engine.__file__).resolve().parent
+
+    def archive(name: str, patch: bool) -> Path:
+        z = tmp_path / name
+        with zipfile.ZipFile(z, "w") as zf:
+            for f in sorted(engine.rglob("*.py")):
+                data = f.read_bytes()
+                if patch and f.name == "compiler.py":
+                    data += b"\n# changed\n"
+                zf.writestr("coquill_engine/" + f.relative_to(engine).as_posix(), data)
+        return z
+
+    def digest(path: Path) -> str:
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]);"
+            "from coquill_engine.template import cache;"
+            "import coquill_engine; assert '.zip' in coquill_engine.__file__;"
+            "print(cache.compiler_digest())"
+        )
+        out = subprocess.run(
+            [sys.executable, "-I", "-c", code, str(path)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return out.stdout.strip()
+
+    assert digest(archive("same.zip", False)) == cache.compiler_digest()
+    assert digest(archive("patched.zip", True)) != cache.compiler_digest()
