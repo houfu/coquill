@@ -1894,3 +1894,27 @@ RB11). This section governs where it differs from earlier ones.
   longer value only. As built and kept: a value's first word that is capitalised only by grammar is
   not a token; scaffolding is never guarded; a place name inside a longer source value is still a
   token (the residual the author overrules).
+
+## 24. Amendments after the final read (2026-12-02)
+
+Rules written before the fixes; pinned by `tests/verification/test_review_last_oracle.py` (RC1 to RC7).
+
+- **Empty-string tests (RC1, RC2; replaces §23 "Empty string" and makes one exception to §5.2's rule
+  that every comparison with a skipped value is false).** A field compared with `''` is text unless
+  something else types it; the comparison never makes it a boolean or a choice. A skipped optional
+  value equals `''` and is not unequal to it, so `{% if x == '' %}` takes the true branch and
+  `{% if x != '' %}` the false one when `x` is skipped. Against any non-empty literal a skipped value
+  still compares false. A present text value compares as text.
+- **Filter result against a field (RC7; completes §23 "Filter result classes").** A side whose class
+  is text by its filter, compared with a field that resolves to a non-text type (or a number-class
+  side with a field that resolves to text), is TPL027, as for literals.
+- **Leak search text (RC3; amends §12.7a "Where").** In the template's story parts the searched text is
+  built paragraph by paragraph with the runs joined, so a value split across runs is found. The markup
+  search (alt text, link targets) is unchanged. Every file freeze keeps in the pack root, a readme
+  included, is searched, not only the staging folder.
+- **Leak overrule (RC6).** A `leak_ack` entry removes only the word or value it names. A finding stays
+  while any other of its matching words is not overruled.
+- **Whole-paragraph option with one empty side (RC4; completes §22 "Inline option wording").** When an
+  option's span is the whole paragraph and exactly one side of its wording is empty, the tag is the
+  block form (`{%p if name %}` or `{%p if not name %}` around the paragraph), so the empty branch
+  removes the paragraph with its numbering and leaves no empty paragraph.
