@@ -27,6 +27,9 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
 
     if ctx.paths is None:
         raise UsageError("no project folder; pass --project DIR")
+    from coquill_engine.commands.setvals import bounded_ctx
+
+    ctx = bounded_ctx(ctx, getattr(args, "in_file", None))  # never waits without limit
     data, sha = wsmod.read_yaml_body(ctx, getattr(args, "in_file", None))
     if data is not None and not isinstance(data, dict):
         raise GrammarError("the freeze body is `by: <name>`")
@@ -39,7 +42,13 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             if stored is not None:
                 return wsmod.replay_response(stored)
         first_seq = len(ws.record.events) + 1
-        rec = freeze_mod.freeze(ws, by=by, version=args.pack_version, now=now)
+        rec = freeze_mod.freeze(
+            ws,
+            by=by,
+            version=args.pack_version,
+            now=now,
+            leak_ack=(data or {}).get("leak_ack"),
+        )
         table = [["Row or overlay path", "Branch", "Added wording", "Origin"]]
         for row_id, wording in freeze_mod.model_wording_rows(ws):
             for branch in sorted(wording):
@@ -56,6 +65,8 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             f"values, {_cases(rec.tests, False)} of the author's kept",
             "leak check: no source value in any pack file",
         ]
+        for lk in rec.leak_check:
+            summary.append(f"Gate 2: leak finding overruled: {lk.file}: {lk.value}")
         if rec.reported:
             summary.append("metadata to review: " + "; ".join(rec.reported[:5]))
         if rec.model_wording_rows:

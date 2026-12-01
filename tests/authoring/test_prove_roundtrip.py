@@ -334,3 +334,15 @@ def test_changed_wording_inside_a_condition_is_unexpected(
         "The Consultant shall" in (d.after or "") for _s, d in unexpected(report)
     )
     assert stage.status == "blocked"
+
+
+@pytest.mark.req("AUT-7")
+def test_every_precedent_needs_an_answer_set(spike1, monkeypatch):
+    """A.5: a precedent with no answer set does not slip through."""
+    from coquill_engine.errors import StateConflict
+
+    monkeypatch.setenv("COQUILL_NOW", NOW)
+    root, _ws, answers = spike1
+    with pytest.raises(StateConflict) as exc:
+        _prove(root, {"src1": answers["src1"]})
+    assert "src2" in exc.value.message

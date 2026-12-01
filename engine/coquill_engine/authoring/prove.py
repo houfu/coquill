@@ -204,53 +204,118 @@ def _sections(root: ET.Element) -> list[str]:
 
 
 class Expectation:
-    """What one source's render must say, paragraph by paragraph.
+    """What one source's render must say, paragraph by paragraph (DESIGN
+    §12.6a).
 
-    The render from a source's answers must equal that source's text. The
-    only differences allowed are exact spans:
+    ``mode="precedent"`` (a precedent or a completed example): the render from
+    the source's answers must equal the source's text. Allowed differences
+    are exact spans: in the base, the spans the plan removes as scaffolding
+    (``remove_scaffolding``, an inline ``remove_alternative``, the outer
+    brackets of a bracketed option written inline) and a form placeholder a
+    ``wrap_variable`` fills, read exactly as printed; in another source, the
+    span a ``one_off`` or rejected row records for this source (the base's
+    text stands instead), including a whole block present in only one of the
+    two (the block may be extra or missing at exactly that text).
 
-    * base source, from the plan: a span ``remove_scaffolding`` removes, an
-      inline ``remove_alternative`` (``[s]``), the outer brackets of a
-      bracketed option written as one inline tag, and a form placeholder
-      (``[…]``, ``____``) a ``wrap_variable`` fills, which must read the
-      answer exactly as printed;
-    * another source: the span a ``one_off`` decision cites in this source,
-      where the base's text stands instead.
+    ``mode="form"`` (a blank form with no completed example): the expected
+    render is the form with each accepted row's span replaced by what that
+    row's decision yields for the proof answers, computed from the decision
+    (not from the template's tags); compared exactly.
 
-    Conditions, loops (``loop_rows``, and the further units a loop folds in
-    as block ``remove_alternative``) and precedent values change nothing: the
-    rendered content must be the source's content. KNOWN is per span, never
-    "a row cites this paragraph".
+    In both modes: loops and conditions change nothing unless a decision
+    yields otherwise; a value written in another format in the source (the
+    same canonical value) is NOISE and listed.
     """
 
-    def __init__(self, source_id: str, plan, table, displays: dict[str, str]) -> None:
+    def __init__(
+        self,
+        source_id: str,
+        plan,
+        table,
+        displays: dict[str, str],
+        *,
+        mode: str = "precedent",
+        values: dict | None = None,
+        entered: dict[str, str] | None = None,
+    ) -> None:
         self.sid = source_id
+        self.mode = mode
         self.displays = displays
+        self.values = values or {}
+        self.formats = [
+            (displays[n], t)
+            for n, t in (entered or {}).items()
+            if n in displays and t and t != displays[n]
+        ]
         self.spans: dict[str, list] = {}
-        self.one_off: list[tuple[str, str, str, str]] = []  # pid, this, base, row
+        self.removed: dict[str, str] = {}  # pid -> row id (whole paragraph gone)
+        self.subs_other: list[tuple[str, str, str, str]] = []  # pid, this, base, row
+        self.allowed_extra: dict[str, str] = {}  # render text -> row
+        self.allowed_missing: dict[str, str] = {}  # source text -> row
+        self.rows = {r.id: r for r in table.rows} if table is not None else {}
         self.base = plan is not None and plan.base_source_id == source_id
+        self.scrub = set(plan.scrub) if plan is not None else set()
         if self.base:
             for e in plan.entries:
                 self.spans.setdefault(e.paragraph_id, []).append(e)
+                self._block(e)
         elif table is not None and plan is not None:
             from coquill_engine.authoring.proposal import effective_class
 
+            covered: dict[str, list[list[int]]] = {}
+            for e in plan.entries:
+                covered.setdefault(e.paragraph_id, []).append(list(e.span))
             for row in table.rows:
-                if effective_class(row) != "one_off":
+                if effective_class(row) not in ("one_off", "rejected"):
                     continue
-                base_text = next(
-                    (
-                        ev.text
-                        for ev in row.evidence
-                        if ev.source_id == plan.base_source_id
-                    ),
-                    "",
-                )
-                for ev in row.evidence:
-                    if ev.source_id == source_id and ev.text:
-                        self.one_off.append(
+                # A row inside an accepted row's span is not the innermost
+                # row that decides what the render shows there.
+                pid0 = row.evidence[0].paragraph_id if row.evidence else None
+                span = row.where.span
+                if span and any(
+                    a < span[1] and span[0] < b for a, b in covered.get(pid0, [])
+                ):
+                    continue
+                base_ev = [
+                    ev for ev in row.evidence if ev.source_id == plan.base_source_id
+                ]
+                this_ev = [ev for ev in row.evidence if ev.source_id == source_id]
+                if any(ev.signal in ("present", "absent") for ev in row.evidence):
+                    for ev in base_ev:
+                        if ev.signal == "present":
+                            for line in ev.text.split("\n"):
+                                self.allowed_extra[line] = row.id
+                    for ev in this_ev:
+                        if ev.signal == "present":
+                            for line in ev.text.split("\n"):
+                                self.allowed_missing[line] = row.id
+                    continue
+                base_text = base_ev[0].text if base_ev else ""
+                for ev in this_ev:
+                    if ev.text:
+                        self.subs_other.append(
                             (ev.paragraph_id, ev.text, base_text, row.id)
                         )
+
+    # -- whole paragraphs a form decision removes ----------------------------
+    def _block(self, e) -> None:
+        if self.mode != "form":
+            return
+        pids = _pid_range(e.paragraph_id, e.end_paragraph_id or e.paragraph_id)
+        if e.op == "remove_scaffolding" and e.block in ("p", "tr", "tc"):
+            for pid in pids:
+                self.removed[pid] = e.row_id
+        if e.op == "wrap_condition" and e.block in ("p", "tr", "tc"):
+            m = re.match(
+                r"\{%[ptrc]?\s+if\s+([A-Za-z_][A-Za-z0-9_]*)\s*%\}", e.tag or ""
+            )
+            if m and not self._truthy(m.group(1)):
+                for pid in pids:
+                    self.removed[pid] = e.row_id
+
+    def _truthy(self, name: str) -> bool:
+        v = self.values.get(name)
+        return bool(v) and v not in ("no", "false")
 
     def _sub(self, e, text: str):
         """(start, end, replacement) for one plan entry, or None."""
@@ -262,10 +327,15 @@ class Expectation:
             return s, end, ""
         if e.op == "remove_alternative":
             return None if e.block in ("p", "tr", "tc") else (s, end, "")
+        if self.mode == "form":
+            return self._form_sub(e, s, end, lit)
         if e.op == "wrap_variable":
             if "{%" in (e.tag or ""):
-                if len(lit) >= 2 and lit[0] == "[" and lit[-1] == "]":
-                    return s, end, lit[1:-1]
+                if lit.startswith("["):
+                    # An option or choice written on a bracket of the source:
+                    # the render shows what the decision yields (one
+                    # alternative, the selected one, no brackets).
+                    return self._form_sub(e, s, end, lit)
                 return None
             if _SCAFFOLD.match(lit):
                 m = _TAG_NAME.search(e.tag or "")
@@ -274,8 +344,42 @@ class Expectation:
             return None
         return None
 
+    def _form_sub(self, e, s: int, end: int, lit: str):
+        """What the row's decision yields for the proof answers."""
+        tag = e.tag or ""
+        if e.op == "wrap_condition" and e.block == "inline":
+            m = re.match(r"\{%\s+if\s+([A-Za-z_][A-Za-z0-9_]*)\s*%\}", tag)
+            if m is None:
+                return None
+            return s, end, lit if self._truthy(m.group(1)) else ""
+        if e.op != "wrap_variable":
+            return None
+        if "{%" not in tag:
+            m = _TAG_NAME.search(tag)
+            if m is not None and m.group(1) in self.displays:
+                return s, end, self.displays[m.group(1)]
+            return None
+        m = re.search(r"\{%\s+if\s+([A-Za-z_][A-Za-z0-9_]*)", tag)
+        row = self.rows.get(e.row_id)
+        if m is None or row is None or row.decision is None:
+            return None
+        name, wording = m.group(1), dict(row.decision.wording)
+        value = self.values.get(name)
+        bracketed = lit.startswith("[") and "]" in lit
+        inner = lit[1 : lit.index("]")] if bracketed else lit
+        if set(wording) - {"true", "false"}:  # a choice: the selected key's wording
+            if str(value) not in wording:
+                return None
+            return s, end, wording[str(value)]
+        true = wording.get("true") or lit
+        if bracketed and true in (lit, inner):
+            true = inner
+        return s, end, true if self._truthy(name) else wording.get("false", "")
+
     def expected(self, pid: str, text: str) -> tuple[str, list[str]]:
         """(expected text, row ids whose spans changed it)."""
+        if pid in self.removed:
+            return "", [self.removed[pid]]
         rows: list[str] = []
         subs = []
         for e in self.spans.get(pid, []):
@@ -290,11 +394,36 @@ class Expectation:
             taken.append((s, end))
             out = out[:s] + rep + out[end:]
             rows.append(row)
-        for opid, this, base_text, row in self.one_off:
+        for opid, this, base_text, row in self.subs_other:
             if opid == pid and this in out:
                 out = out.replace(this, base_text, 1)
                 rows.append(row)
         return out, sorted(set(rows))
+
+    def same_value_other_format(self, rendered: str, want: str) -> str | None:
+        """When the render equals the expectation once each answer is written
+        as the source wrote it: the formats that differ, else None."""
+        alt, used = rendered, []
+        for display, entered in self.formats:
+            if display in alt:
+                alt = alt.replace(display, entered)
+                used.append(f"{entered!r} printed as {display!r}")
+        return "; ".join(used) if used and alt == want else None
+
+
+def _pid_range(first: str, last: str) -> list[str]:
+    head, _, a = first.rpartition("/")
+    head2, _, b = last.rpartition("/")
+    if head != head2 or not (a.isdigit() and b.isdigit()):
+        return [first, last]
+    return [f"{head}/{i:04d}" for i in range(int(a), int(b) + 1)]
+
+
+_DECLARED_PART = {
+    "part:comments": re.compile(r"^word/comments.*\.xml$"),
+    "part:people.xml": re.compile(r"^word/people\.xml$"),
+    "part:webSettings.xml": re.compile(r"^word/webSettings\.xml$"),
+}
 
 
 def _dev(part, index, pid, kind, before, after, label, reason):
@@ -392,6 +521,17 @@ def compare(source: Path, render: Path, expect: Expectation) -> list:
             ):
                 continue
             noise = bool(_SCRUB_PARTS.match(name))
+            declared = [
+                item
+                for item, rx in _DECLARED_PART.items()
+                if item in expect.scrub and rx.match(name)
+            ]
+            if declared:
+                label, reason = "KNOWN", "the plan declares it scrubbed: " + declared[0]
+            elif noise:
+                label, reason = "NOISE", "metadata scrub (ENG-18)"
+            else:
+                label, reason = "UNEXPECTED", None
             devs.append(
                 _dev(
                     name,
@@ -400,8 +540,8 @@ def compare(source: Path, render: Path, expect: Expectation) -> list:
                     "part",
                     None if a is None else f"{len(a)} bytes",
                     None if b is None else f"{len(b)} bytes",
-                    "NOISE" if noise else "UNEXPECTED",
-                    "metadata scrub (ENG-18)" if noise else None,
+                    label,
+                    reason,
                 )
             )
     return devs
@@ -414,8 +554,23 @@ def _compare_story(part, story, s_root, r_root, expect: Expectation) -> list:
     def pid(i: int) -> str:
         return f"{expect.sid}/{story}/{i:04d}"
 
-    exp = [expect.expected(pid(p.index), p.text) for p in s]
     devs = []
+    gone = [p for p in s if pid(p.index) in expect.removed]
+    for p in gone:  # a decision removes the whole paragraph: KNOWN when absent
+        devs.append(
+            _dev(
+                part,
+                p.index,
+                pid(p.index),
+                "text",
+                p.text,
+                None,
+                "KNOWN",
+                expect.removed[pid(p.index)],
+            )
+        )
+    s = [p for p in s if pid(p.index) not in expect.removed]
+    exp = [expect.expected(pid(p.index), p.text) for p in s]
 
     def judge(i: int, rendered: str | None):
         want, rows = exp[i]
@@ -423,28 +578,69 @@ def _compare_story(part, story, s_root, r_root, expect: Expectation) -> list:
         if rendered is None:  # the paragraph is not in the render
             if want == "":
                 return _dev(
-                    part, i, pid(i), "text", src, None, "KNOWN", ", ".join(rows)
+                    part,
+                    s[i].index,
+                    pid(s[i].index),
+                    "text",
+                    src,
+                    None,
+                    "KNOWN",
+                    ", ".join(rows),
                 )
-            return _dev(part, i, pid(i), "text", src, None, "UNEXPECTED", None)
+            if src in expect.allowed_missing:
+                return _dev(
+                    part,
+                    s[i].index,
+                    pid(s[i].index),
+                    "text",
+                    src,
+                    None,
+                    "KNOWN",
+                    expect.allowed_missing[src],
+                )
+            return _dev(
+                part, s[i].index, pid(s[i].index), "text", src, None, "UNEXPECTED", None
+            )
         if rendered == want:
             if rendered == src:
                 return None
             return _dev(
-                part, i, pid(i), "text", src, rendered, "KNOWN", ", ".join(rows)
+                part,
+                s[i].index,
+                pid(s[i].index),
+                "text",
+                src,
+                rendered,
+                "KNOWN",
+                ", ".join(rows),
             )
         if rendered.strip() == want.strip():
             return _dev(
                 part,
-                i,
-                pid(i),
+                s[i].index,
+                pid(s[i].index),
                 "text_whitespace_only",
                 src,
                 rendered,
                 "NOISE",
                 "edge whitespace",
             )
+        fmt = expect.same_value_other_format(rendered, want)
+        if fmt is not None:
+            return _dev(
+                part,
+                s[i].index,
+                pid(s[i].index),
+                "text",
+                src,
+                rendered,
+                "NOISE",
+                "same value, other format: " + fmt,
+            )
         why = f"expected {_short(want)}" if want != src else None
-        return _dev(part, i, pid(i), "text", src, rendered, "UNEXPECTED", why)
+        return _dev(
+            part, s[i].index, pid(s[i].index), "text", src, rendered, "UNEXPECTED", why
+        )
 
     sm = SequenceMatcher(None, [t for t, _ in exp], [p.text for p in r], autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
@@ -454,12 +650,22 @@ def _compare_story(part, story, s_root, r_root, expect: Expectation) -> list:
             if d is not None:
                 devs.append(d)
             if s[i].text == r[j].text:
-                devs += _compare_equal(part, s[i], r[j], pid(i))
+                devs += _compare_equal(part, s[i], r[j], pid(s[i].index))
         for i in range(i1 + len(pairs), i2):
             devs.append(judge(i, None))
         for j in range(j1 + len(pairs), j2):
+            row = expect.allowed_extra.get(r[j].text)
             devs.append(
-                _dev(part, None, None, "text", None, r[j].text, "UNEXPECTED", None)
+                _dev(
+                    part,
+                    None,
+                    None,
+                    "text",
+                    None,
+                    r[j].text,
+                    "KNOWN" if row else "UNEXPECTED",
+                    row,
+                )
             )
     return devs
 
@@ -736,7 +942,11 @@ def gate_choices(compiled) -> dict[str, list[Any]]:
     printed = {
         n
         for n, s in compiled.fields.items()
-        if s.type is FieldType.CHOICE and s.display == "label"
+        if s.type is FieldType.CHOICE
+        and (
+            s.display == "label"
+            or any(not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", c.key) for c in s.choices)
+        )
     }
     for name in sorted(tested_names(compiled) | printed):
         spec = compiled.fields.get(name)
@@ -806,47 +1016,65 @@ def _shown_by_sources(jobs, gates) -> set[tuple]:
 # --- the stage -----------------------------------------------------------------------
 
 
-def prove(ws, answers: dict, *, now: str):
-    """-> (RoundTripReport (prove/roundtrip.json), StageReport)."""
-    from coquill_engine import util, yamlio
+NO_EXAMPLE = (
+    "no completed example: the template was proved consistent with its plan, "
+    "not against a filled document"
+)
+
+
+def source_kind(src, table) -> str:
+    """``form`` | ``precedent`` | ``example``: the kind intake recorded
+    (``SourceRecord.kind``). Until that field exists, a source that holds an
+    accepted bracket or blank row is a form, any other a precedent."""
+    kind = getattr(src, "kind", None)
+    if kind:
+        return kind
+    return "form" if _form_rows(src.source_id, table) else "precedent"
+
+
+def _form_rows(sid: str, table) -> list[str]:
+    """Accepted rows whose evidence in ``sid`` is a bracket or a blank."""
+    if table is None:
+        return []
+    from coquill_engine.authoring.proposal import effective_class
+
+    out = []
+    for row in table.rows:
+        if effective_class(row) in ("rejected", "unknown"):
+            continue
+        if any(
+            ev.source_id == sid
+            and (ev.signal or "").startswith(("bracket", "underscore"))
+            for ev in row.evidence
+        ):
+            out.append(row.id)
+    return out
+
+
+def roundtrip(ws, answers: dict, *, now: str, renders: Path):
+    """The S6 comparison (DESIGN §12.6a), shared by prove and freeze (which
+    re-runs it and never trusts ``prove/roundtrip.json``). Returns (report,
+    jobs, files, notes). Writes renders under ``renders`` only."""
+    from coquill_engine import util
     from coquill_engine.authoring import enrich as enrich_mod
-    from coquill_engine.authoring import workspace as wsmod
-    from coquill_engine.errors import GrammarError, NotImplementedYet, StateConflict
+    from coquill_engine.errors import GrammarError, StateConflict
     from coquill_engine.render.context import today_for
-    from coquill_engine.schema._base import dumps, to_jsonable
+    from coquill_engine.schema._base import to_jsonable
     from coquill_engine.schema.authoring import (
         ComboRender,
         RoundTripReport,
         RoundTripResult,
-        StageReport,
     )
     from coquill_engine.word.text import docx_to_text
 
-    wsmod.require_ready(ws.record, "S6")
     if not isinstance(answers, dict) or not answers:
         raise GrammarError(
             "the prove body maps each source id to its answers",
             hint="e.g. src1: {client_name: ...}",
         )
-    adopted = ws.record.entry == "S5"
-    sources = {s.source_id: s for s in ws.record.sources if not s.refused}
-    if not adopted:
-        unknown = sorted(set(answers) - set(sources))
-        if unknown:
-            raise GrammarError(
-                "no such source: " + ", ".join(unknown),
-                hint="sources: " + ", ".join(sorted(sources)),
-            )
-        missing = sorted(set(sources) - set(answers))
-        if missing:
-            raise StateConflict(
-                "every source needs an answer set: missing " + ", ".join(missing),
-                hint="add one answer set per source to the body",
-            )
     for sid, ans in answers.items():
         if not isinstance(ans, dict):
             raise GrammarError(f"answers for {sid} must be a mapping of fields")
-
     compiled, working, _overlay, _findings = enrich_mod.working_compiled(ws)
     plan = enrich_mod.load_plan(ws)
     table = None
@@ -854,38 +1082,85 @@ def prove(ws, answers: dict, *, now: str):
         from coquill_engine.authoring.proposal import load_table
 
         table = load_table(ws)
+    adopted = ws.record.entry == "S5"
+    sources = {s.source_id: s for s in ws.record.sources if not s.refused}
+    kinds = {sid: source_kind(s, table) for sid, s in sources.items()}
+    notes = []
+    if not adopted:
+        unknown = sorted(set(answers) - set(sources))
+        if unknown:
+            raise GrammarError(
+                "no such source: " + ", ".join(unknown),
+                hint="sources: " + ", ".join(sorted(sources)),
+            )
+        for sid, kind in sorted(kinds.items()):
+            if kind == "form" and not _form_rows(sid, table):
+                raise StateConflict(
+                    f"{sid} is recorded as a blank form, but no accepted row is a "
+                    "bracket or a blank in it",
+                    hint="correct the source's kind at intake (precedent or "
+                    "example), or decide its brackets and blanks",
+                )
+        has_example = "example" in kinds.values()
+        needed = sorted(
+            sid
+            for sid, kind in kinds.items()
+            if kind in ("precedent", "example") or not has_example
+        )
+        missing = [sid for sid in needed if sid not in answers]
+        if missing:
+            raise StateConflict(
+                "every precedent and example needs an answer set (and a form "
+                "with no completed example): missing " + ", ".join(missing),
+                hint="add one answer set per source to the body",
+            )
+        if "form" in kinds.values() and not has_example:
+            notes.append(NO_EXAMPLE)
     today = today_for(compiled).isoformat()
     report = RoundTripReport(template_sha256=compiled.template.sha256)
     base_docx = None
     if plan is not None and not adopted:
         base_docx = ws.dir / "sources" / f"{plan.base_source_id}.docx"
     survivors: list = []
-    files = []
+    files: list[str] = []
     jobs = []
     for sid in sorted(answers):
         ans = answers[sid]
-        rel = f"{ANSWERS_DIR}/{sid}.yaml"
-        (ws.dir / ANSWERS_DIR).mkdir(parents=True, exist_ok=True)
-        util.atomic_write(ws.dir / rel, yamlio.dump(ans).encode("utf-8"))
-        files.append(rel)
         job, docx, _out = _render(
             compiled,
             working,
             ans,
             sid,
-            ws.dir / RENDERS_DIR / sid,
+            renders / sid,
             now=now,
             today=today,
             draft=False,
         )
         jobs.append(job)
-        files.append(str(docx.relative_to(ws.dir)))
-        result = RoundTripResult(source_id=sid, answers_file=rel)
-        if not adopted:
-            expect = Expectation(sid, plan, table, _displays(job, compiled))
-            result.deviations = compare(
-                ws.dir / "sources" / f"{sid}.docx", docx, expect
-            )
+        files.append(_rel(ws.dir, docx))
+        result = RoundTripResult(
+            source_id=sid, answers_file=f"{ANSWERS_DIR}/{sid}.yaml"
+        )
+        kind = kinds.get(sid)
+        if not adopted and kind is not None:
+            mode = "form" if kind == "form" else "precedent"
+            if kind != "form" or not ("example" in kinds.values()):
+                expect = Expectation(
+                    sid,
+                    plan,
+                    table,
+                    _displays(job, compiled),
+                    mode=mode,
+                    values={n: e.value for n, e in job.scalars.items()},
+                    entered={
+                        n: (e.entered or "")
+                        for n, e in job.scalars.items()
+                        if mode == "precedent"
+                    },
+                )
+                result.deviations = compare(
+                    ws.dir / "sources" / f"{sid}.docx", docx, expect
+                )
         report.results.append(result)
         if base_docx is not None:
             survivors += scaffold_survivors(base_docx, docx, plan, table, sid)
@@ -901,19 +1176,18 @@ def prove(ws, answers: dict, *, now: str):
         n += 1
         ans = dict(base_answers)
         ans.update(assignment)
-        out_dir = ws.dir / RENDERS_DIR / f"combo_{n:02d}"
         _job, docx, outcome = _render(
             compiled,
             working,
             ans,
             f"combo_{n:02d}",
-            out_dir,
+            renders / f"combo_{n:02d}",
             now=now,
             today=today,
             draft=True,
         )
-        rel = f"{RENDERS_DIR}/combo_{n:02d}.txt"
-        util.atomic_write(ws.dir / rel, docx_to_text(docx).encode("utf-8"))
+        rel = renders / f"combo_{n:02d}.txt"
+        util.atomic_write(rel, docx_to_text(docx).encode("utf-8"))
         if base_docx is not None:
             survivors += scaffold_survivors(
                 base_docx, docx, plan, table, f"combo_{n:02d}"
@@ -921,21 +1195,66 @@ def prove(ws, answers: dict, *, now: str):
         report.combos.append(
             ComboRender(
                 assignment=dict(assignment),
-                text_path=rel,
+                text_path=_rel(ws.dir, rel),
                 findings=[to_jsonable(f) for f in outcome.findings],
             )
         )
-        files.append(rel)
-
+        files.append(_rel(ws.dir, rel))
     if survivors:
         holder = next(
             (r for r in report.results if r.source_id == plan.base_source_id),
             report.results[0],
         )
         holder.deviations.extend(survivors)
+    return report, jobs, files, notes
 
-    summary = []
+
+def _rel(root: Path, path: Path) -> str:
+    try:
+        return Path(path).relative_to(root).as_posix()
+    except ValueError:
+        return Path(path).as_posix()
+
+
+def stored_answers(ws) -> dict:
+    """The answer sets S6 last proved with (``prove/answers/*.yaml``)."""
+    from coquill_engine import yamlio
+
+    folder = ws.dir / ANSWERS_DIR
+    out = {}
+    for f in sorted(folder.glob("*.yaml")) if folder.is_dir() else []:
+        out[f.stem] = yamlio.load(f.read_text(encoding="utf-8")) or {}
+    return out
+
+
+def prove(ws, answers: dict, *, now: str):
+    """-> (RoundTripReport (prove/roundtrip.json), StageReport)."""
+    import shutil
+
+    from coquill_engine import util, yamlio
+    from coquill_engine.authoring import workspace as wsmod
+    from coquill_engine.errors import NotImplementedYet
+    from coquill_engine.schema._base import dumps
+    from coquill_engine.schema.authoring import StageReport
+
+    wsmod.require_ready(ws.record, "S6")
+    renders = ws.dir / RENDERS_DIR
+    if renders.exists():
+        shutil.rmtree(renders)
+    report, jobs, files, notes = roundtrip(ws, answers, now=now, renders=renders)
+    folder = ws.dir / ANSWERS_DIR
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    for sid in sorted(answers):
+        util.atomic_write(
+            folder / f"{sid}.yaml", yamlio.dump(answers[sid]).encode("utf-8")
+        )
+        files.insert(0, f"{ANSWERS_DIR}/{sid}.yaml")
+
+    summary = list(notes)
     pack_tests = None
+    adopted = ws.record.entry == "S5"
     if adopted:
         summary.append("round trip: not applicable (adopted)")
         pack_dir = ws.paths.templates / ws.record.pack
@@ -974,6 +1293,13 @@ def prove(ws, answers: dict, *, now: str):
                     f"UNEXPECTED {r.source_id} {where} {d.kind}: "
                     f"{_short(d.before)} -> {_short(d.after)}"
                 )
+    formats = [
+        f"{r.source_id} {d.location.path}: {d.reason}"
+        for r in report.results
+        for d in r.deviations
+        if d.label == "NOISE" and (d.reason or "").startswith("same value")
+    ]
+    summary += [f"read: {x}" for x in formats[:5]]
     summary.append(
         f"{len(report.combos)} unseen branch combination(s) rendered to text: "
         "read them before freezing"

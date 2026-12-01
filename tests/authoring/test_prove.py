@@ -373,25 +373,6 @@ def test_surviving_scaffolding_blocks_s6(tmp_path, answer):
 
 
 @pytest.mark.req("AUT-7")
-def test_scaffolding_removed_by_the_plan_passes(tmp_path):
-    from coquill_engine.authoring.enrich import enrich
-    from coquill_engine.authoring.prove import prove
-
-    from test_prove_support import form_workspace
-
-    paths, ws = form_workspace(tmp_path, insurance_plan(INSURANCE))
-    assert enrich(ws, FORM_OVERLAY, now=NOW).status == "done"
-    answers = {"agreement_date": "1 March 2027", "has_pi_insurance": "yes"}
-    report, stage = prove(ws, {"src1": answers}, now=NOW)
-    assert stage.status == "done", stage.summary
-    assert "UNEXPECTED" not in labels(report)
-    assert [c.assignment for c in report.combos] == [{"has_pi_insurance": "no"}]
-    # The source shows the clause: answering "no" for it is a wrong answer.
-    report, stage = prove(ws, {"src1": dict(answers, has_pi_insurance="no")}, now=NOW)
-    assert stage.status == "blocked"
-
-
-@pytest.mark.req("AUT-7")
 @pytest.mark.parametrize(
     "true_text",
     [
@@ -411,4 +392,22 @@ def test_bracket_count_catches_reworded_scaffolding(tmp_path, true_text):
     report, stage = prove(ws, {"src1": answers}, now=NOW)
     bad = [d for r in report.results for d in r.deviations if d.label == "UNEXPECTED"]
     assert stage.status == "blocked"
-    assert any("scaffolding of R14 survives in src1" in d.reason for d in bad)
+    assert any("scaffolding of R14 survives in src1" in (d.reason or "") for d in bad)
+
+
+@pytest.mark.req("AUT-7")
+def test_a_form_with_no_accepted_bracket_or_blank_row_is_refused(tmp_path):
+    """A.5: a source recorded as a form must be one: an executed precedent
+    recorded as a form (here spike 2's P1, no bracket row) is refused."""
+    from coquill_engine.authoring.enrich import enrich
+    from coquill_engine.authoring.prove import prove
+    from coquill_engine.errors import StateConflict
+
+    from test_prove_support import overlay_text
+
+    paths, ws = spike2_workspace(tmp_path)
+    ws.record.sources[0].kind = "form"
+    enrich(ws, overlay_text(), now=NOW)
+    with pytest.raises(StateConflict) as exc:
+        prove(ws, {"src1": p1_answers()}, now=NOW)
+    assert "recorded as a blank form" in exc.value.message

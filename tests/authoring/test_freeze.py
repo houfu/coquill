@@ -211,9 +211,9 @@ def test_leak_in_a_test_answers_file_fails_the_freeze(tmp_path):
     with pytest.raises(FreezeBlocked) as exc:
         do_freeze(ws)
     assert "tests/extra.answers.yaml" in exc.value.message
-    assert [lk["file"] for lk in exc.value.details["leaks"]] == [
+    assert {lk["file"] for lk in exc.value.details["leaks"]} == {
         "tests/extra.answers.yaml"
-    ]
+    }
 
 
 @pytest.mark.req("AUT-8", "ENG-18")
@@ -260,37 +260,63 @@ def test_freeze_needs_a_proof_and_a_name(tmp_path):
 
 
 @pytest.mark.req("AUT-8")
-def test_template_changed_after_the_proof_blocks(tmp_path):
+def test_freeze_reruns_the_round_trip_and_ignores_a_forged_record(tmp_path):
+    """A.6: deleting the UNEXPECTED entries from prove/roundtrip.json and
+    marking S6 done does not let freeze pass: freeze runs S6 itself."""
+    from coquill_engine.authoring import workspace as wsmod
     from coquill_engine.errors import FreezeBlocked
 
-    paths, ws = proved(tmp_path)
-    # The overlay's scrub settings change after the proof (bypassing enrich):
-    # the working template derived for freeze is not the one proved.
-    draft = ws.dir / "overlay.draft.yaml"
-    draft.write_text(
-        draft.read_text("utf-8") + "scrub:\n  keep: [core:creator]\n", "utf-8"
-    )
+    from test_prove_support import p1_answers
+
+    paths, ws = spike2_workspace(tmp_path)
+    _r, stage = run_stages(ws, answers=dict(p1_answers(), purpose="Other"))
+    assert stage.status == "blocked"
+    rt = ws.dir / "prove" / "roundtrip.json"
+    data = json.loads(rt.read_text("utf-8"))
+    for res in data["results"]:
+        res["deviations"] = [d for d in res["deviations"] if d["label"] != "UNEXPECTED"]
+    rt.write_text(json.dumps(data), encoding="utf-8")
+    wsmod.mark_stage(ws.record, "S6", "done", now=NOW, inputs_sha256="forged")
     with pytest.raises(FreezeBlocked) as exc:
         do_freeze(ws)
-    assert "changed since it was proved" in exc.value.message
+    assert "unexpected round-trip" in exc.value.message
+    assert not (paths.templates / "nda").exists()
 
 
 @pytest.mark.req("AUT-8")
-def test_leak_check_unit():
-    from coquill_engine.authoring.freeze import leak_check, mask
+@pytest.mark.req("AUT-8")
+@pytest.mark.parametrize(
+    "planted,value",
+    [
+        ("Merlion Robotics Pte Ltd", "Merlion Robotics Pte. Ltd."),  # (a)
+        ("e.g. Merlion", "Merlion Robotics Pte. Ltd."),  # (b) token
+        ("ask Raman", "Priya Raman"),  # (b) token
+        ("account 0039182745", "003-918274-5"),  # (c) digits
+        ("phone 91234567", "+65 9123 4567"),  # (c) contained run
+        ("our bank, China Construction Bank", "China Construction Bank"),  # (a)
+        ("a fee of 48,000", "SGD 48,000.00"),  # (d) amount
+    ],
+)
+def test_leak_check_unit_refuses(tmp_path, planted, value):
+    from coquill_engine.authoring.freeze import Guarded, leak_check, mask
 
-    import tempfile
-    from pathlib import Path
-
-    with tempfile.TemporaryDirectory() as d:
-        root = Path(d)
-        (root / "coquill.yaml").write_text("help: use ACME TRADING\n")
-        values = [("Acme Trading", "src1"), ("Singapore", "src1"), ("abc", "src1")]
-        leaks = leak_check(root, values, template_text="governed by Singapore law")
-        assert [(lk.file, lk.value) for lk in leaks] == [
-            ("coquill.yaml", "Acme Trading")
-        ]
+    root = tmp_path / "pack"
+    root.mkdir()
+    (root / "coquill.yaml").write_text(f"help: {planted}\n")
+    found = leak_check(root, [Guarded(value, "src1", "R004")], fixed=set())
+    assert [f["file"] for f in found] == ["coquill.yaml"]
+    assert found[0]["origin"] == "R004" and found[0]["matching"]
     assert mask("Acme Trading") == "Ac…g"
+
+
+@pytest.mark.req("AUT-8")
+def test_leak_check_skips_generated_tests(tmp_path):
+    from coquill_engine.authoring.freeze import Guarded, leak_check
+
+    root = tmp_path / "pack"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "coquill_generated_1.expected.txt").write_text("Merlion\n")
+    assert leak_check(root, [Guarded("Merlion Robotics", "src1", "R1")], set()) == []
 
 
 @pytest.mark.req("AUT-8", "AUT-7")
@@ -490,7 +516,27 @@ def test_unaccepted_default_blocks_the_freeze(tmp_path):
     assert exc.value.details["defaults"] == ["governing_law"]
     enrich(ws, None, now=NOW, accept_defaults=["governing_law"], by="Pat Example")
     prove(ws, {"src1": p1_answers()}, now=NOW)
-    assert do_freeze(ws).status == "ready"
+    # The accepted default is also P1's answer: a leak finding, which the
+    # author overrules with a recorded reason (awaiting the owner, §12.7a).
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert exc.value.details["leaks"][0]["file"] == "coquill.yaml"
+    from coquill_engine.authoring.freeze import freeze
+
+    rec = freeze(
+        ws,
+        by="Pat Example",
+        version="1.0.0",
+        now=NOW,
+        leak_ack=[
+            {"value": "Singapore law", "reason": "the firm's standard law"},
+            # one entry per finding: P1's courts answer shares "Singapore"
+            {"value": "Singapore", "reason": "a country, not a client"},
+        ],
+    )
+    assert rec.status == "ready"
+    saved = json.loads((ws.dir / "freeze.json").read_text("utf-8"))
+    assert "the firm's standard law" in saved["leak_check"][0]["value"]
 
 
 @pytest.mark.req("AUT-8", "AUT-1")
@@ -517,16 +563,9 @@ def test_choice_label_that_prints_is_added_wording(tmp_path):
     )
     paths, ws = spike2_workspace(tmp_path)
     rep = enrich(ws, text, now=NOW)
+    assert rep.status == "blocked"  # S5 refuses printing text with no origin
     assert any("fields.courts.choices.ny" in q for q in rep.open_questions)
-    answers = dict(p1_answers(), courts="sg")
-    report, stage = prove(ws, {"src1": answers}, now=NOW)
-    assert stage.status == "done", stage.summary
-    combo = [c for c in report.combos if c.assignment.get("courts") == "ny"]
-    assert combo and sneaky in (ws.dir / combo[0].text_path).read_text("utf-8")
-    with pytest.raises(FreezeBlocked) as exc:
-        do_freeze(ws)
-    assert "fields.courts.choices.ny" in exc.value.details["wording"]
-    enrich(
+    rep = enrich(
         ws,
         None,
         now=NOW,
@@ -535,6 +574,28 @@ def test_choice_label_that_prints_is_added_wording(tmp_path):
             "fields.courts.choices.sg": "author",
             "fields.courts.choices.ny": "model_accepted",
         },
+    )
+    assert rep.status == "done", rep.summary
+    answers = dict(p1_answers(), courts="sg")
+    report, stage = prove(ws, {"src1": answers}, now=NOW)
+    assert stage.status == "done", stage.summary
+    combo = [c for c in report.combos if c.assignment.get("courts") == "ny"]
+    assert combo and sneaky in (ws.dir / combo[0].text_path).read_text("utf-8")
+    # The overlay changed behind enrich's back: freeze refuses again.
+    from coquill_engine.authoring.enrich import ACCEPTED
+
+    acc = json.loads((ws.dir / ACCEPTED).read_text("utf-8"))
+    acc["wording"].pop("fields.courts.choices.ny")
+    (ws.dir / ACCEPTED).write_text(json.dumps(acc), encoding="utf-8")
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert "fields.courts.choices.ny" in exc.value.details["wording"]
+    enrich(
+        ws,
+        None,
+        now=NOW,
+        by="Pat Example",
+        wording_origins={"fields.courts.choices.ny": "model_accepted"},
     )
     prove(ws, {"src1": answers}, now=NOW)
     assert do_freeze(ws).status == "ready"
@@ -548,7 +609,8 @@ def test_choice_label_that_prints_is_added_wording(tmp_path):
         "Helios Grid Pte Ltd",  # punctuation differs
         "helios grid",  # part of the name, other case
         "Tan Wei Ling",  # an answer from the S6 answer set
-        "Evaluating a potential joint venture",  # part of a long value
+        "e.g. Helios",  # one distinctive token of a name
+        "ask Finch",  # a surname
     ],
 )
 def test_leak_check_matches_near_and_partial_values(tmp_path, planted):
@@ -563,17 +625,68 @@ def test_leak_check_matches_near_and_partial_values(tmp_path, planted):
     )
     with pytest.raises(FreezeBlocked) as exc:
         do_freeze(ws)
-    assert [lk["file"] for lk in exc.value.details["leaks"]] == [
+    assert {lk["file"] for lk in exc.value.details["leaks"]} == {
         "tests/extra.answers.yaml"
-    ]
+    }
 
 
 @pytest.mark.req("AUT-8")
-def test_leak_check_lets_common_words_through(tmp_path):
-    from coquill_engine.authoring.freeze import leak_check
+def test_leak_check_lets_ordinary_words_through(tmp_path):
+    """Help that shares only ordinary words with a source passes; dates,
+    short numbers and lowercase words are not guarded."""
+    from coquill_engine.authoring.freeze import Guarded, leak_check
 
     root = tmp_path / "pack"
     root.mkdir()
-    (root / "coquill.yaml").write_text("help: none of the Pte Ltd forms, 2026\n")
-    values = [("None.", "src1"), ("Pte. Ltd.", "src1"), ("14 April 2026", "src1")]
-    assert leak_check(root, values, template_text="") == []
+    (root / "coquill.yaml").write_text(
+        "help: Usually Singapore law for Singapore companies; the term runs for "
+        "months from the agreement date\n"
+    )
+    guarded = [
+        Guarded("Singapore law", "src1", "answer governing_law"),
+        Guarded("12 months", "src1", "answer term"),
+        Guarded("Design and delivery of a warehouse study", "src1", "R008"),
+    ]
+    found = leak_check(root, guarded, fixed={"singapore"})
+    # "Singapore law" as a whole is there: (a) the whole value.
+    assert [f["matching"] for f in found] == [["singapore law"]]
+    found = leak_check(root, guarded[1:], fixed={"singapore"})
+    assert found == []
+
+
+@pytest.mark.req("AUT-8", "AUT-1")
+def test_a_choice_key_that_prints_needs_an_origin(tmp_path):
+    """C: a choice printing its key, where the key is a sentence, is added
+    wording: S5 blocks until its origin is recorded, S6 renders it, Gate 2
+    shows it. A plain identifier key prints nothing new and needs none."""
+    from coquill_engine.authoring.enrich import enrich
+    from coquill_engine.authoring.freeze import printed_wording
+    from coquill_engine.authoring.prove import prove
+
+    from test_prove_support import p1_answers
+
+    sneaky = (
+        "New York law, and the Recipient irrevocably waives injunctive relief; "
+        "the governing"
+    )
+    text = overlay_text(
+        courts="{type: choice, choices: {sg: {label: SG}, "
+        f"'{sneaky}': {{label: NY}}}}}}"
+    )
+    paths, ws = spike2_workspace(tmp_path)
+    rep = enrich(ws, text, now=NOW)
+    assert rep.status == "blocked"
+    path = f"fields.courts.choices.{sneaky}.key"
+    assert any(path in q for q in rep.open_questions)
+    rep = enrich(ws, None, now=NOW, by="P", wording_origins={path: "author"})
+    assert rep.status == "done", rep.summary
+    report, stage = prove(ws, {"src1": dict(p1_answers(), courts="sg")}, now=NOW)
+    combo = [c for c in report.combos if c.assignment.get("courts") == sneaky]
+    assert combo and sneaky in (ws.dir / combo[0].text_path).read_text("utf-8")
+    assert (path, sneaky, "author") in printed_wording(ws)
+    # plain keys: no origin needed
+    paths2, ws2 = spike2_workspace(tmp_path / "plain")
+    rep = enrich(
+        ws2, overlay_text(courts="{type: choice, choices: {sg: {}, ny: {}}}"), now=NOW
+    )
+    assert rep.status == "done", rep.summary

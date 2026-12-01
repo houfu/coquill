@@ -42,13 +42,12 @@ import re
 import shutil
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 FREEZE_FILE = "freeze.json"
 STAGING = "build/freeze"
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 _SCOPES = ("private", "firm", "public")
-MIN_LEAK_CHARS = 4
 
 
 def _blocked(message: str, *, hint: str | None = None, **details):
@@ -87,18 +86,27 @@ def check_provenance(record) -> None:
         )
 
 
-def check_roundtrip(ws, template_sha256: str):
-    from coquill_engine.authoring.prove import ROUNDTRIP
-    from coquill_engine.schema._base import loads
-    from coquill_engine.schema.authoring import RoundTripReport
+def rerun_roundtrip(ws, *, now: str) -> list[str]:
+    """Freeze runs the S6 comparison again on the template it is about to
+    freeze and the answer sets S6 stored; it never trusts
+    ``prove/roundtrip.json`` (DESIGN §12.6a). Returns the proof's notes."""
+    import shutil
 
-    path = ws.dir / ROUNDTRIP
-    if not path.is_file():
+    from coquill_engine.authoring import prove as prove_mod
+
+    answers = prove_mod.stored_answers(ws)
+    if not answers:
         raise _blocked(
             "the template has not been proved",
             hint=f"run `author prove {ws.id}` first",
         )
-    report = loads(RoundTripReport, path.read_text(encoding="utf-8"))
+    renders = ws.dir / "build" / "freeze_proof"
+    if renders.exists():
+        shutil.rmtree(renders)
+    report, _jobs, _files, notes = prove_mod.roundtrip(
+        ws, answers, now=now, renders=renders
+    )
+    shutil.rmtree(renders, ignore_errors=True)
     bad = [
         {
             "source_id": r.source_id,
@@ -120,136 +128,171 @@ def check_roundtrip(ws, template_sha256: str):
             hint="fix the plan, template or answers and run `author prove` again",
             deviations=bad[:25],
         )
-    if report.template_sha256 != template_sha256:
-        raise _blocked(
-            "the template changed since it was proved",
-            hint=f"run `author prove {ws.id}` again",
-        )
-    return report
+    return notes
 
 
-def source_values(ws, plan) -> list[tuple[str, str]]:
-    """(value, source id) pairs the pack must not contain: every plan
-    literal; the evidence text of every proposal row and code candidate,
-    whatever was decided (each is a span that varies between, or is marked
-    in, the sources); and every answer in the S6 answer sets of the sources
-    (they recreate the sources). Form scaffolding is not a value."""
-    from coquill_engine.authoring.prove import _SCAFFOLD
+class Guarded(NamedTuple):
+    """A value the pack must not contain (DESIGN §12.7a)."""
 
-    out: list[tuple[str, str]] = []
-    if plan is not None:
-        for e in plan.entries:
-            out.append((e.literal, plan.base_source_id))
-    if (ws.dir / "proposal.json").is_file():
-        from coquill_engine.authoring.proposal import load_table
-
-        for row in load_table(ws).rows:
-            for ev in row.evidence:
-                out.append((ev.text, ev.source_id))
-    if (ws.dir / "candidates.json").is_file():
-        from coquill_engine.authoring.proposal import load_candidates
-
-        try:
-            cs = load_candidates(ws)
-        except Exception:  # noqa: BLE001 - an unreadable file adds nothing
-            cs = None
-        for c in cs.candidates if cs is not None else []:
-            out.append((c.text, c.evidence[0].source_id if c.evidence else ""))
-            for ev in c.evidence:
-                out.append((ev.text, ev.source_id))
-    sources = {s.source_id for s in ws.record.sources if not s.refused}
-    if ws.record.entry != "S5":
-        from coquill_engine import yamlio
-
-        folder = ws.dir / "prove" / "answers"
-        for f in sorted(folder.glob("*.yaml")) if folder.is_dir() else []:
-            if f.stem not in sources:
-                continue
-            for v in _strings(yamlio.load(f.read_text(encoding="utf-8"))):
-                out.append((v, f.stem))
-    seen = set()
-    clean = []
-    for value, sid in out:
-        for line in (value or "").split("\n"):
-            v = line.strip()
-            key = norm(v)
-            if not _distinctive(key) or _SCAFFOLD.match(v) or key in seen:
-                continue
-            seen.add(key)
-            clean.append((v, sid))
-    return clean
+    value: str
+    source_id: str
+    origin: str  # row id, or "answer <field>"
 
 
-def _strings(obj) -> list[str]:
-    if isinstance(obj, str):
-        return [obj]
-    if isinstance(obj, dict):
-        return [s for v in obj.values() for s in _strings(v)]
-    if isinstance(obj, list):
-        return [s for v in obj for s in _strings(v)]
-    return []
-
-
-#: Words that never make a match on their own (company forms, function
-#: words, months): "Merlion Robotics" is distinctive, "Pte Ltd" is not.
-COMMON = frozenset(
-    """a an and as at be by for from in into is it of on or per the to with
-    pte ltd llp llc inc plc co corp company limited group sdn bhd gmbh sa
-    january february march april may june july august september october
-    november december mr ms mrs dr none nil na not applicable yes no""".split()
+NO_SOURCES = "leak check not applicable: no source documents"
+_DATE_RE = re.compile(
+    r"^\s*(\d{1,2}\s+[A-Za-z]+\s+\d{4}|[A-Za-z]+\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2}"
+    r"|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\s*$"
 )
+_UNGUARDED_TYPES = ("boolean", "choice", "date")
 
 
 def norm(text: str) -> str:
-    """Case-folded, punctuation and spacing ignored: "Merlion Robotics Pte.
-    Ltd." and "merlion robotics pte ltd" are the same."""
+    """Case-folded, punctuation removed, runs of spaces collapsed."""
     return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).split())
 
 
-def _distinctive(key: str) -> bool:
-    words = key.split()
-    if not words:
-        return False
-    if len(key) < MIN_LEAK_CHARS:
-        return False
-    if len(words) == 1 and len(key) < 5:
-        return False
-    if all(w in COMMON or (w.isdigit() and len(w) < 5) for w in words):
-        return False
-    return True
+def guarded_values(ws, plan, compiled) -> list[Guarded]:
+    """Only precedent and example sources are guarded, never a form's own
+    text: the source literal at each accepted variable row (an option is a
+    boolean or a choice), and every S6 answer for such a source. Not
+    guarded: dates, numbers of fewer than 4 digits, boolean and choice
+    values. An adopted pack with no sources guards nothing."""
+    from coquill_engine.authoring import prove as prove_mod
+
+    if ws.record.entry == "S5":
+        return []
+    table = None
+    if (ws.dir / "proposal.json").is_file():
+        from coquill_engine.authoring.proposal import load_table
+
+        table = load_table(ws)
+    sources = {
+        s.source_id
+        for s in ws.record.sources
+        if not s.refused and prove_mod.source_kind(s, table) in ("precedent", "example")
+    }
+    out: list[Guarded] = []
+    if table is not None:
+        from coquill_engine.authoring.proposal import effective_class
+
+        for row in table.rows:
+            if effective_class(row) != "variable":
+                continue
+            if row.type is not None and row.type.value in _UNGUARDED_TYPES:
+                continue
+            for ev in row.evidence:
+                if ev.source_id in sources:
+                    out.append(Guarded(ev.text, ev.source_id, row.id))
+    types = {}
+    for name, spec in compiled.fields.items():
+        types[name] = spec.type.value
+        for attr, ispec in spec.item_fields.items():
+            types[attr] = ispec.type.value
+    for sid, answers in sorted(prove_mod.stored_answers(ws).items()):
+        if sid not in sources:
+            continue
+        for name, value in _flat(answers):
+            if types.get(name) in _UNGUARDED_TYPES:
+                continue
+            out.append(Guarded(value, sid, f"answer {name}"))
+    clean, seen = [], set()
+    for g in out:
+        v = (g.value or "").strip()
+        digits = re.sub(r"\D", "", v)
+        if not v or _DATE_RE.match(v) or (v.isdigit() and len(v) < 4):
+            continue
+        if prove_mod._SCAFFOLD.match(v):
+            continue  # form scaffolding ("[insert name]", "____") is no one's data
+        if not re.search(r"[^\W\d_]", v) and len(digits) < 4:
+            continue
+        key = (norm(v), g.source_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        clean.append(Guarded(v, g.source_id, g.origin))
+    return clean
 
 
-def _needles(value: str) -> list[str]:
-    """The whole value, and every run of two or more consecutive words of
-    it that is distinctive (at least one word neither common nor a short
-    number) and at least 8 characters."""
-    key = norm(value)
-    words = key.split()
-    out = {key} if _distinctive(key) else set()
-    for n in range(2, len(words)):
-        for i in range(len(words) - n + 1):
-            part = words[i : i + n]
-            gram = " ".join(part)
-            if len(gram) >= 8 and any(
-                w not in COMMON and not (w.isdigit() and len(w) < 5) for w in part
-            ):
-                out.add(gram)
-    return sorted(out, key=len, reverse=True)
+def _flat(obj, name: str = "") -> list[tuple[str, str]]:
+    if isinstance(obj, str):
+        return [(name, obj)]
+    if isinstance(obj, dict):
+        return [x for k, v in obj.items() for x in _flat(v, str(k))]
+    if isinstance(obj, list):
+        return [x for v in obj for x in _flat(v, name)]
+    return []
+
+
+def fixed_words(template: Path, ws) -> set[str]:
+    """Words of the base template's text outside tagged spans, and of text
+    under a rejected row: the author decided it is fixed text."""
+    from coquill_engine.word.text import docx_to_text
+
+    text = re.sub(r"\{\{.*?\}\}|\{%.*?%\}", " ", docx_to_text(template), flags=re.S)
+    words = set(norm(text).split())
+    if (ws.dir / "proposal.json").is_file():
+        from coquill_engine.authoring.proposal import effective_class, load_table
+
+        for row in load_table(ws).rows:
+            if effective_class(row) == "rejected":
+                for ev in row.evidence:
+                    words |= set(norm(ev.text).split())
+    return words
+
+
+def _needles(
+    g: Guarded, fixed: set[str]
+) -> tuple[list[str], list[str], str | None, str | None]:
+    """(phrases, tokens, digit string, amount integer) for one value:
+    (a) the whole value; (b) each distinctive token: a word of at least 5
+    letters, capitalised in the source, not in the fixed text; (c) the
+    digits of a value with at least 6; (d) an amount's integer part of at
+    least 4 digits."""
+    whole = norm(g.value)
+    # A one-word value is judged as a token (b): the template's own fixed
+    # text ("the courts of Singapore") does not make "Singapore" a leak.
+    phrases = [whole] if " " in whole else []
+    words = re.findall(r"[^\W\d_]+", g.value)
+    # A sentence's first word is capitalised by grammar, not as a name.
+    sentence = any(len(w) >= 3 and w.islower() for w in words[1:])
+    tokens = [
+        w.casefold()
+        for k, w in enumerate(words)
+        if len(w) >= 5
+        and w[0].isupper()
+        and not (k == 0 and sentence)
+        and w.casefold() not in fixed
+    ]
+    # (c) a number of 6+ digits written with separators (an account number
+    # "003-918274-5", a phone "+65 9123 4567"): its digits, joined
+    runs = [r for r in _digit_runs(g.value) if len(r) >= 6]
+    digit_run = max(runs, key=len) if runs else None
+    amount = None
+    m = re.fullmatch(
+        r"\s*(?:[A-Z]{3}|S?\$|US\$)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:[A-Z]{3})?\s*",
+        g.value,
+    )
+    if m:
+        integer = m.group(1).replace(",", "")
+        if len(integer) >= 4:
+            amount = integer
+    return phrases, sorted(set(tokens)), digit_run, amount
 
 
 def _file_texts(pack_dir: Path) -> list[tuple[str, str, str]]:
-    """(relative file name, text, attribute text) for every file of the
-    pack; a .docx contributes one entry per part (``x.docx:docProps/core.xml``):
-    element text, and separately the unescaped markup, where attribute
-    values (alt text, link targets, names) live."""
+    """(relative file name, text, markup) for every pack file except the
+    engine's generated tests; a .docx gives one entry per part, with the
+    unescaped markup (attribute values: alt text, link targets) apart."""
     out = []
     for path in sorted(p for p in pack_dir.rglob("*") if p.is_file()):
         rel = path.relative_to(pack_dir).as_posix()
+        if path.name.startswith(GENERATED):
+            continue  # the engine's fictitious sample vocabulary only
         if path.suffix.lower() == ".docx":
             with zipfile.ZipFile(path) as z:
                 for name in sorted(z.namelist()):
-                    data = z.read(name)
-                    raw = data.decode("utf-8", "replace")
+                    raw = z.read(name).decode("utf-8", "replace")
                     if name.endswith((".xml", ".rels")):
                         text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
                         out.append((f"{rel}:{name}", text, html.unescape(raw)))
@@ -260,32 +303,76 @@ def _file_texts(pack_dir: Path) -> list[tuple[str, str, str]]:
     return out
 
 
-def leak_check(pack_dir: Path, values, template_text: str) -> list:
-    """LeakFindings: a value, or a distinctive run of its words, found in a
-    pack file (case, punctuation and spacing ignored, whole words). A run
-    that is also in the template's own text is not a leak (static text)."""
-    from coquill_engine.schema.authoring import LeakFinding
+def _digit_runs(text: str) -> list[str]:
+    return [re.sub(r"\D", "", r) for r in re.findall(r"\d(?:[\d\s\-./()]*\d)?", text)]
 
-    base = f" {norm(template_text)} "
-    wanted = []
-    for v, sid in values:
-        needles = [n for n in _needles(v) if f" {n} " not in base]
-        if needles:
-            wanted.append((v, sid, needles))
-    leaks = []
+
+def _numbers(text: str) -> set[str]:
+    return {
+        n.replace(",", "")
+        for n in re.findall(
+            r"(?<![\d.])\d{1,3}(?:,\d{3})+(?![\d,])|(?<![\d.,])\d+", text
+        )
+    }
+
+
+def leak_check(pack_dir: Path, guarded: list[Guarded], fixed: set[str]) -> list[dict]:
+    """Findings: {file, matching, value, source_id, origin}."""
+    prepared = [(g, *_needles(g, fixed)) for g in guarded]
+    findings = []
     for name, text, markup in _file_texts(pack_dir):
         hay = f" {norm(text)} "
         full = f" {norm(text + ' ' + markup)} " if markup else hay
-        for v, sid, needles in wanted:
-            # One-word needles are looked for in text only: markup is full of
-            # short words ("none", "single") that are attribute values.
-            if any(f" {n} " in (full if " " in n else hay) for n in needles):
-                leaks.append(LeakFinding(file=name, value=v, source_id=sid))
-    return leaks
+        runs = [r for r in _digit_runs(text) if len(r) >= 6]
+        nums = _numbers(text)
+        for g, phrases, tokens, digit_run, amount in prepared:
+            hits = [p for p in phrases if f" {p} " in (full if " " in p else hay)]
+            hits += [t for t in tokens if f" {t} " in hay]
+            if digit_run:
+                hits += [r for r in runs if digit_run in r or r in digit_run][:1]
+            if amount and amount in nums:
+                hits.append(amount)
+            if hits:
+                findings.append(
+                    {
+                        "file": name,
+                        "matching": sorted(set(hits)),
+                        "value": g.value,
+                        "source_id": g.source_id,
+                        "origin": g.origin,
+                    }
+                )
+    return findings
 
 
 def mask(value: str) -> str:
     return value[:2] + "…" + value[-1:] if len(value) > 4 else value[:1] + "…"
+
+
+def apply_leak_acks(findings: list[dict], acks) -> tuple[list[dict], list[dict]]:
+    """AWAITING THE OWNER'S CONFIRMATION (DESIGN §12.7a): the author may
+    overrule a finding in the freeze body, ``leak_ack: [{value, reason}]``,
+    one entry per finding (matched on the guarded value or on a matching
+    word). Returns (findings still blocking, acknowledged findings with the
+    reason). The one code path for this rule; remove it here to withdraw it."""
+    from coquill_engine.errors import GrammarError
+
+    if not acks:
+        return findings, []
+    if not isinstance(acks, list) or not all(
+        isinstance(a, dict) and a.get("value") and a.get("reason") for a in acks
+    ):
+        raise GrammarError("leak_ack is a list of {value, reason}")
+    left, done = [], []
+    pool = list(acks)
+    for f in findings:
+        keys = {norm(f["value"])} | {norm(m) for m in f["matching"]}
+        ack = next((a for a in pool if norm(str(a["value"])) in keys), None)
+        if ack is None:
+            left.append(f)
+        else:
+            done.append(dict(f, reason=str(ack["reason"])))
+    return left, done
 
 
 # --- fictitious tests ---------------------------------------------------------------
@@ -335,7 +422,7 @@ def fake_answers(compiled, case: int) -> dict[str, Any]:
 # --- the stage -----------------------------------------------------------------------
 
 
-def freeze(ws, *, by: str, version: str, now: str):
+def freeze(ws, *, by: str, version: str, now: str, leak_ack=None):
     """-> FreezeRecord; raises FreezeBlocked."""
     from coquill_engine import ENGINE_VERSION, util, yamlio
     from coquill_engine.authoring import enrich as enrich_mod
@@ -344,7 +431,7 @@ def freeze(ws, *, by: str, version: str, now: str):
     from coquill_engine.errors import CoquillError, UsageError
     from coquill_engine.render.context import today_for
     from coquill_engine.schema._base import dumps
-    from coquill_engine.schema.authoring import FreezeRecord
+    from coquill_engine.schema.authoring import FreezeRecord, LeakFinding
     from coquill_engine.schema.common import Severity, TemplateStatus
     from coquill_engine.schema.overlay import Approval, PackProvenance
     from coquill_engine.template.overlay import dump_overlay, parse_overlay
@@ -374,7 +461,7 @@ def freeze(ws, *, by: str, version: str, now: str):
                 hint=f"run `author tag {ws.id}` again",
                 failed=[c.name for c in again.checks if c.status == "FAIL"],
             )
-    check_roundtrip(ws, compiled.template.sha256)
+    proof_notes = rerun_roundtrip(ws, now=now)
     wsmod.require_ready(record, "S7")
     errors = [f for f in findings if f.severity is Severity.ERROR]
     if errors:
@@ -489,23 +576,29 @@ def freeze(ws, *, by: str, version: str, now: str):
         )
         tests += [f"tests/{name}.answers.yaml", f"tests/{name}.expected.txt"]
 
-    # 3. leak check over every pack file
-    # What the author deliberately put in the overlay (an accepted default,
-    # printing text with a recorded origin) is not a leak of a source.
-    acc = enrich_mod.load_accepted(ws)
-    chosen = {norm(v) for v in acc["defaults"].values()}
-    chosen |= {norm(w["text"]) for w in acc["wording"].values()}
-    values = [(v, sid) for v, sid in source_values(ws, plan) if norm(v) not in chosen]
-    leaks = leak_check(staging, values, docx_to_text(template))
-    if leaks:
-        files = sorted({lk.file for lk in leaks})
+    # 3. leak check over every pack file (DESIGN §12.7a)
+    guarded = guarded_values(ws, plan, final)
+    if not guarded and ws.record.entry == "S5":
+        leak_notes = [NO_SOURCES]
+    else:
+        leak_notes = []
+    findings = leak_check(staging, guarded, fixed_words(template, ws))
+    findings, acknowledged = apply_leak_acks(findings, leak_ack)
+    if findings:
+        files = sorted({f["file"] for f in findings})
         raise _blocked(
             "a source value is in the pack: " + ", ".join(files),
             hint="remove the client's values from the listed files (use invented "
             "values), then freeze again",
             leaks=[
-                {"file": lk.file, "value": mask(lk.value), "source_id": lk.source_id}
-                for lk in leaks
+                {
+                    "file": f["file"],
+                    "matching": f["matching"],
+                    "value": mask(f["value"]),
+                    "source_id": f["source_id"],
+                    "origin": f["origin"],
+                }
+                for f in findings
             ],
         )
 
@@ -545,13 +638,22 @@ def freeze(ws, *, by: str, version: str, now: str):
         pack_dir=_rel(ws.paths.root, pack_root),
         snapshot_dir=_rel(ws.paths.root, version_dir),
         tests=tests,
-        leak_check=[],
+        leak_check=[
+            LeakFinding(
+                file=f["file"],
+                value=f"{mask(f['value'])} ({', '.join(f['matching'])}; "
+                f"acknowledged: {f['reason']})",
+                source_id=f["source_id"],
+            )
+            for f in acknowledged
+        ],
         scrubbed=list(result.removed),
         reported=[f"{k}: {v}" for k, v in sorted(result.reported.items())]
         + [f"kept on purpose (scrub.keep): {f.message}" for f in kept_on_purpose],
         model_wording_rows=[r for r, _ in model_rows],
         provenance=[s.source_id for s in sources],
     )
+    rec.reported += proof_notes + leak_notes
     if kept:
         rec.reported.append(
             "the pack root held a template no version folder had: kept in "
@@ -664,7 +766,9 @@ def printed_wording(ws) -> list[tuple[str, str, str]]:
     acc = enrich_mod.load_accepted(ws)["wording"]
     return [
         (p, t, acc.get(p, {}).get("origin", "?"))
-        for p, t in sorted(enrich_mod.printed_texts(overlay).items())
+        for p, t in sorted(
+            enrich_mod.printed_texts(overlay, enrich_mod.source_literals(ws)).items()
+        )
     ]
 
 

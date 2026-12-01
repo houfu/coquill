@@ -238,49 +238,60 @@ lxml and docxtpl; under ENG-16 they report `DependencyMissing`.
 
 ### 4.3a The type rule (supersedes the type rows of the §4.3 table and §18's type text)
 
-Types are decided once, for the whole pack, by one algorithm that does not depend on document order.
+Types are decided once, for the whole pack, by one algorithm that does not depend on document order
+(`template.compiler._resolve_types`).
 
 **Nodes.** Every top-level field, every item field (named `list.attr`; a loop variable resolves to its
 list) and every overlay computed value. Loop built-ins are not nodes. A filtered term has the filter's
-result type: `x|length` is a `number` term whatever `x` is (`x` is then a list), `x|date(...)` is text.
-A computed value takes its overlay `type`, else the type of its expression (arithmetic over money is
-`money`, over numbers or lengths `number`), and joins the class of what it is compared with.
+result type: `x|length` is a `number` term whatever `x` is, `x|date(...)` is text. `length` claims
+nothing for `x`: on a name that is printed or otherwise text it is the character count.
+A computed value takes its overlay `type`, else the type of its class (`+`/`-` join it to its
+operands, so a sum of money is `money`; `*` and `/` make it numeric).
 
 **Claims** a node can carry, in three tiers:
 1. *Declared:* the overlay's `type`.
 2. *Fixed by use:*
-   - iterated → `list`;
-   - filtered by `date`/`iso` → `date`; by `money` → `money`; by `in_words` → `number`;
-   - in an ordered comparison (`<`, `<=`, `>`, `>=`) or an arithmetic operand (overlay computed) with a
-     number literal → `number`;
-   - in an ordered comparison with a string literal of ISO date form `'YYYY-MM-DD'` → `date`.
-3. *Named:*
-   - suffix `_date` → `date`; `_amount`/`_value` → `money`; `_email` → `email`;
-   - prefix `is_`/`has_`/`include_` → `boolean`.
+   - iterated, or filtered by `join` → `list`;
+   - filtered by `date`/`iso` → `date`; by `money` → `money`;
+   - *numeric*, met by `money` or by `number`: compared (`<`, `<=`, `>`, `>=`, `==`, `!=` or `in`)
+     with a number literal or a number term; filtered by `in_words`; an operand of `*` or `/` in a
+     computed value. A node whose only claim is numeric keeps a `money` or `number` name (so
+     `fee_amount > 10000` stays money), else it is `number`;
+   - in an ordered comparison with a string literal of ISO date form `'YYYY-MM-DD'` → `date`;
+   - compared with `true`/`false` → `boolean`.
+3. *Named:* prefix `is_`/`has_`/`include_` → `boolean`, which beats any suffix (`has_end_date` is
+   boolean); else suffix `_date` → `date`; `_amount`/`_value` → `money`; `_email` → `email`.
 
-**Edges.** Every comparison `==`, `!=`, `<`, `<=`, `>`, `>=` or `in` whose two sides are both nodes joins them.
-So does every arithmetic operation between two nodes in an overlay computed value. Edges are collected
-from all template conditions (body, headers, footers, footnotes), every overlay rule's `check` and
-`when`, and every computed value, before anything is decided. A class is a connected component of this
-graph; it is computed once, so the result is the same whatever the order of the clauses.
+**Edges.** Every comparison `==`, `!=`, `<`, `<=`, `>`, `>=` whose two sides are both nodes joins them.
+So does `+` or `-` between two nodes in an overlay computed value (and the computed value itself);
+`*` and `/` make no edge. Edges are collected from all template conditions (body, headers, footers,
+footnotes), every overlay rule's `check` and `when`, and every computed value, before anything is
+decided. A class is a connected component of this graph; it is computed once, so the result is the
+same whatever the order of the clauses.
 
 **Deciding a class's type** (one type per class, applied to every member):
-1. The strongest tier present wins: declared, then fixed by use, then named.
-2. If two members carry different types at that tier, compilation fails:
-   - OVL004 when any of the claims comes from the overlay;
-   - TPL027 when the members are compared in the template or a rule;
-   - TPL012 otherwise.
-   Each error names every member, its type and the claim's location. Types never merge: `number`
-   with `money` and `email` with `text_block` are conflicts.
-3. No claim: `choice` if every comparison of a member is `==`, `!=` or `in` against string literals.
-   Its keys are those literals, plus `other` (ruling 1). Otherwise `boolean` if members are only
-   truth-tested and never printed; otherwise `text` (with TPL025 for a printed, truth-tested member).
+1. Each node resolves by its own strongest tier (declared, else fixed by use, else named). A declared
+   type that contradicts a fixed-by-use claim on the same node is OVL004 (the template uses the field
+   another way), and so is declaring `text`, `text_block` or `email` for a node the template tests with
+`==`/`!=`/`in` against string literals (§7.2: a choice may not become text); two different
+fixed-by-use claims on one node are TPL012. The resolved members of a
+   class must agree (numeric agrees with money or number); unclaimed members inherit the class's type.
+2. If resolved members of a class disagree, compilation fails with TPL027, whatever the tiers (a
+   declared `money` member does not make a named `date` member money). The error names every member
+   and its type (`data.members`). Types never merge: `number` with `money` and `email` with
+   `text_block` are conflicts.
+3. No claim in the class: `choice` only when it has at least one comparison and every comparison is
+   `==`, `!=` or `in` against string literals; its keys are those literals, plus `other` (ruling 1).
+   Else `number` when two members are in an ordered comparison (ruling F9). Else `boolean` if every
+   member is only truth-tested (never printed, filtered or compared). Else `text` (a print-only field
+   is text), with TPL025 for a printed, truth-tested member.
 
 **Literals against a typed class.** A literal never creates a choice in a class that has a claim.
 - `date` class: a string literal must be ISO form and is compared as a date; anything else is TPL027.
 - `number`/`money` class: a number literal is compared numerically; a string literal is TPL027.
-- `boolean` class: `true`/`false` only.
-- `text`/`email` class: string literals are compared after the class's normalisation.
+- `boolean` and `list` classes: a string literal is TPL027.
+- `text`/`email`/`choice` classes: string literals in `==`, `!=` and `in` are compared after the
+  class's normalisation; an ordered comparison with a string literal is TPL027.
 
 **At render and at finish.** Values are stored and compared in their class's canonical form, so two
 members always compare like with like. A condition or rule that raises a type error at evaluation is
@@ -1287,49 +1298,60 @@ block) → `StageReport.table` with one row per question: label, ask, help, type
 #### 12.6a The S6 expectation (supersedes the earlier S6 text and §20's "exact per span")
 
 **Definition.** For each comparison source `s`, render the S4 template with `s`'s answer set. Compare the
-render with `s` on text, per-character formatting, numbering, tables, sections and other parts. Align by
-paragraph as S2 did (`align`). Every deviation is classified by the plan row whose span (in `s`, through
-the alignment) contains it:
+render with `s` on text, per-character formatting, numbering, tables, sections and other parts (XML
+parts canonically, C14N; binary parts by bytes), paragraph by paragraph in every story. Paragraphs are
+aligned on their *expected* text. Every deviation is classified by the **innermost** plan row whose span
+(in `s`) holds it; a deviation that crosses a row's edge, and a missing or extra copy of a looped unit,
+is UNEXPECTED:
 
 | Row, as decided | Expected in the render | A deviation there is |
 |---|---|---|
-| `variable` | the answer, printed in its format | KNOWN only if it is paragraph-edge whitespace (NOISE); any other difference is UNEXPECTED (a wrong answer) |
+| `variable` | the answer, printed in its format | UNEXPECTED (a wrong answer), except paragraph-edge whitespace (NOISE) and the same typed value written in another format in `s` (equal canonical value, different text: NOISE, listed for the author to read) |
 | `option` (present or absent) | the branch the answer selects, with the wording recorded for it | KNOWN when `s` shows that branch's wording; UNEXPECTED otherwise |
-| choice from an alternatives bracket (`[cheque / bank transfer]`, `[one/two]`) | the wording of the selected key | KNOWN when `s` holds the bracket and the render shows exactly one of its alternatives, the selected one, and no brackets |
+| option or choice on a bracket of `s` (`[cheque / bank transfer]`, `[one/two]`, `[optional clause]`) | what the decision yields for the answer: the selected key's wording, or the clause without its brackets, or the false wording | KNOWN when the render shows exactly that |
 | `artefact` (scaffolding) | absent | KNOWN when `s` has exactly the removed scaffolding there |
+| `one_off` decided in the base | the words without their brackets (the base supplies the text) | KNOWN at exactly the removed brackets |
 | loop (`wrap_condition` on `p`/`tr`) | one copy of the block per answered item | compared copy by copy; a fixed "3.1" printed in every copy is UNEXPECTED |
-| `one_off` or rejected, difference in a non-base source | the base text (the template keeps it) | KNOWN when the deviation is exactly the row's recorded difference for `s`, both sides and extent; anything wider is UNEXPECTED |
+| `one_off` or rejected, difference in a non-base source | the base text (the template keeps it) | KNOWN when the deviation is exactly the row's recorded difference for `s`, both sides and extent (a block present in only one of the two: extra or missing at exactly that text); anything wider is UNEXPECTED. A row inside an accepted row's span does not decide (the accepted row is innermost) |
 | rejected, in the base | the base text, brackets included | no deviation for the base |
+| metadata the plan declares scrubbed (`plan.scrub`) | absent | KNOWN; other scrubbed metadata is NOISE (ENG-18) |
 | no row | identical | UNEXPECTED, except paragraph-edge whitespace (NOISE) |
 
-A clause present only in a non-base source is one of the last three rows by its decision: an option
-renders it when the answer says present, and a one-off or rejected row is KNOWN at its exact extent.
-This holds whichever source is the base (hard rule 2: nothing is an option until the author says so).
+A clause present only in a non-base source is one of the rows above by its decision: an option renders
+it when the answer says present, and a one-off or rejected row is KNOWN at its exact extent. This holds
+whichever source is the base (hard rule 2: nothing is an option until the author says so).
 
-**Blank forms.** Intake records each source's kind: `precedent` (executed), `form` (blank) or `example`
-(a completed example of a form, which the author supplies). This needs a new additive field
-`SourceRecord.kind`, with `precedent` as the default. The comparison sources are every precedent and
-every example; a form is never compared with its own render, because a form has no answers.
-- **With an example:** the model drafts the example's answer set from the example, and the table above
-  applies to it. A wrong answer, a fixed "3.1" and an edited clause are all UNEXPECTED.
-- **Without an example:** S6 checks containment only. The render of any answer set for the form may
-  differ from the form only inside plan rows. Blanks may hold any answer, a choice must show one of its
-  alternatives, and an option may be present or absent. Any difference outside a row is UNEXPECTED.
-  The report and Gate 2 say "no completed example: round trip limited to containment" (PRD §5.4a counts
-  the round trip only for a completed example).
-- The proof answers for a form need not set every optional clause present: either answer is KNOWN.
+**Blank forms.** Intake records each source's kind, confirmed by the author and bound in the workspace
+record: `precedent` (executed; the default), `form` (blank) or `example` (a completed example of the form,
+which the author supplies). The comparison sources are every precedent and every example, each with the
+table above.
+- **With an example:** the model drafts the example's answer set from the example. A wrong answer, a fixed
+  "3.1" and an edited clause are all UNEXPECTED.
+- **Without an example:** the form itself is compared, exactly: the expected render is the form with each
+  accepted row's span replaced by what that row's decision yields for the proof answers (a variable's
+  answer as printed, an option's branch or a choice's wording, a removed artefact; a whole-paragraph
+  option answered absent removes its paragraphs), computed from the decisions, not from the template's
+  tags. Any other difference is UNEXPECTED. What stays unseen is only whether the plan itself was right.
+  The prove report and `freeze.json` say "no completed example: the template was proved consistent with
+  its plan, not against a filled document" (PRD §5.4a counts the round trip only for a completed
+  example). The proof answers may set an optional clause either way.
+- **Nothing slips through.** S6 refuses until every precedent and every example has an answer set (and a
+  form with no example), and refuses a source recorded as `form` when no accepted row is a bracket or a
+  blank in it (a precedent recorded as a form).
 
-**Freeze** re-runs this comparison on the frozen template and the stored answer sets. It never trusts
-`prove/roundtrip.json`, as it already does for the invariant check.
+**Freeze** re-runs this comparison itself, on the template it freezes and the answer sets S6 stored
+(`prove/answers/`). It never trusts `prove/roundtrip.json` or the S6 stage mark, as it already does for the
+invariant check.
 
 **Cases.**
-- `[cheque / bank transfer]` and `[one/two]` accepted as a choice on a blank form: KNOWN (third row),
-  with or without an example.
-- A negotiated present-or-absent clause decided one-off or rejected: KNOWN at its extent, whichever
-  source is the base.
-- A wrong answer, a fixed "3.1" in a loop, an edited clause: UNEXPECTED against a precedent or an
-  example. Against a bare form without an example, a wrong answer cannot be seen; this is stated, not
-  hidden.
+- `[cheque / bank transfer]` and `[one/two]` accepted as a choice on the form: KNOWN (third row); `fill`
+  renders each choice.
+- An optional clause on a blank form (kind `form`) answered either way: KNOWN. The same form recorded as a
+  precedent answered "absent": UNEXPECTED.
+- A clause present in only one of two documents, decided one-off, rejected or (base has it) an option:
+  KNOWN at its extent, whichever source is the base.
+- A wrong answer, a fixed "3.1" in a loop, an edited clause, a real `styles.xml` change: UNEXPECTED
+  against a precedent or an example. A re-serialised XML declaration is not a deviation.
 
 Branch combinations no source shows are rendered to text (every gate assignment when there are at most
 16, else pairwise) for the author to read. S7 requires zero UNEXPECTED.
@@ -1357,60 +1379,60 @@ leak checks still apply.
 6. Show again every row whose wording came from the model (`model_wording_rows`) for Gate 2.
 7. `FreezeRecord` → `freeze.json`; offer `purge author/<pack>`.
 
-#### 12.7a The leak check (supersedes §20's leak rule)
+#### 12.7a The leak check (supersedes §20's leak rule and the earlier text of this section)
 
-**Guarded values.** For every source that was not refused, the guarded values are:
-- the text, in that source, of every row of every class (the literal, and each piece of its evidence);
-- every value in that source's S6 answer set (precedents and examples).
+**Guarded values** come only from `precedent` and `example` sources, never from a form's own text:
+- the source literal at each accepted `variable` row (an option is a boolean or a choice, see below);
+- every S6 answer value for such a source.
 
-**Normalisation.** NFKC, casefold, every non-alphanumeric character becomes a space, and runs of spaces
-collapse. Tokens are the resulting words. A value with six or more digits is also guarded by its digit
-string with all separators removed (`123-456-789` becomes `123456789`).
+An adopted pack with no source documents has no guarded values: the freeze record says "leak check not
+applicable: no source documents", and the metadata scrub is the only control.
 
-**Never guarded.** A token is not guarded when it is any of:
-- a word that appears in the S4 template's own text (tags removed), all parts;
-- a word of the engine's fixed fictitious vocabulary, from which the freeze generates test values;
-- a date, or a part of one (day numbers, month names, years 1900–2100);
-- a number of at most three digits;
-- a common word from `authoring/common_words.txt`, which the engine ships. It holds the 3,000 most
-  frequent words of a named public English frequency list, plus country, capital and nationality
-  names (ISO 3166), plus the legal boilerplate words of `GATE1_QUESTIONS` and the row classes.
-  The file records its sources.
+**Not guarded:** dates; numbers of fewer than 4 digits; values of boolean and choice fields; form
+scaffolding (`[insert name]`, `____`); text that sits under a rejected row (the author decided it is fixed
+text); and the engine's generated tests (`tests/coquill_generated_*`), which use only the engine's
+fictitious sample vocabulary and are not searched.
 
-A guarded token that survives these exclusions and has at least three letters, or at least four digits,
-is **distinctive**.
+**Forms checked.** After case-folding and removing punctuation and runs of spaces, each guarded value is
+looked for as:
+- (a) the whole value, as whole words;
+- (b) each distinctive token: a word of at least 5 letters that is capitalised in the source and occurs
+  nowhere in the base template's text outside tagged spans (nor under a rejected row). The first word of
+  a value that reads as a sentence (a later word of 3+ letters is lower case) is capitalised by grammar,
+  not as a name, and is not a token;
+- (c) for a number of at least 6 digits written with separators (an account number, a phone number), its
+  digits with the separators removed, matching a digit run in the pack text that contains it or is
+  contained in it (at least 6 digits);
+- (d) for an amount, its integer part when that has at least 4 digits (`SGD 48,000.00` guards `48,000`).
+One-word needles are looked for in text only; multi-word phrases also in the markup of the template's
+parts (alt text, link targets).
 
-**Where.** Every file freeze writes into the pack:
-- every string scalar of `coquill.yaml`, including `meta`, provenance, labels, help, examples,
-  defaults, rule messages and computed values;
-- every `tests/` file;
-- the template's text in every part: body, headers, footers, footnotes, document properties
-  (core, app and custom), alt text and hyperlink targets.
+**Where.** Every pack file but the generated tests: all strings of `coquill.yaml`, the author's test
+answers and expected files, the template's text and metadata in every part, any readme.
 
-**Matching, in one sentence.** After normalising both sides, a pack file leaks when it contains a
-distinctive token of a guarded value as a whole word, or contains a guarded digit string as a run of
-digits once separators are removed.
+**What the author sees.** One finding per file and value: the file (and part), the matching words, the
+guarded value (masked in responses) and the row or answer field it came from, with its source id; freeze
+refuses.
 
-**What the author sees.** One finding per match: the file and where in it (YAML key or part and
-paragraph), the matching words, and the guarded value they came from, with its source id and row id or
-answer field. Example: `coquill.yaml fields.client_name.help: 'merlion' from src1 R004 'Merlion Robotics Pte. Ltd.'`.
+**Overruling a finding (awaiting the owner's confirmation).** The author may overrule a finding in the
+freeze body with `leak_ack: [{value: …, reason: …}]`, one entry per finding (matched on the guarded value
+or a matching word). It is recorded in `freeze.json` (`leak_check`) and shown at Gate 2. It lives in one
+code path (`authoring.freeze.apply_leak_acks`) so it can be removed.
 
-**Cases.**
-- "e.g. Merlion", "ask Raman": refused (one distinctive token each).
-- An account number without its dashes: refused (digit string).
-- "due date 15" in an engine-generated test: passes (common words and a small number).
-- "Usually Singapore law for Singapore companies": passes (country name, common words).
-- A distinctive surname that is also in the template text (a party named in fixed wording): passes,
-  because the template is the author's approved wording and is checked by the invariant and S6, not here.
+**Cases.** Refused: the exact planted value in the overlay, a test file and the template's metadata;
+"Merlion Robotics Pte Ltd"; "e.g. Merlion"; "ask Raman"; an account number without its dashes; "China
+Construction Bank" where that is a source value; "48,000" where the source has "SGD 48,000.00".
+Accepted: the spike 1 pair's generated tests; help sharing only ordinary words with a source; a finding
+the author overrules with `leak_ack`.
 
-**Open question for the owner:** may the author overrule a finding with a recorded acknowledgement
-(their words, the finding and the file, kept in `freeze.json` and shown at Gate 2)? Until decided, every
-finding blocks freeze.
-
-`adopt <pack> [--in F]` with the intake provenance body for its one source (the template), so freeze's
-AUT-16 check can pass: lint (errors block), workspace with `entry: S5`, the template as base and as S4 output,
-invariant recorded "not applicable (hand-tagged)", overlay skeleton from the compiled fields, and
-`review: required` proposed when `meta.category` is legal or the text reads as a legal agreement.
+**Printing text in the overlay (hard rule 1).** Overlay text that can print in the document is added
+wording: the labels of a `display: label` choice; the keys of a choice that prints its key, when a key is
+neither a plain identifier nor the source's own words at that row (a literal, or one of a bracket's
+alternatives); literal text quoted in a `format`; string literals in a computed value. Each needs a
+recorded origin (`wording_origins: {path: author | model_accepted}` in the enrich body, bound to the
+text); S5 blocks without one, S6 renders every such choice for the author to read, Gate 2 shows each with
+its origin, and freeze refuses any without one. A default the author has not accepted
+(`accept_defaults`, bound to its value) is likewise refused at freeze, not frozen with a note.
 
 ## 13. Requirements map
 

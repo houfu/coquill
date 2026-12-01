@@ -25,6 +25,9 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
 
     if ctx.paths is None:
         raise UsageError("no project folder; pass --project DIR")
+    from coquill_engine.commands.setvals import bounded_ctx
+
+    ctx = bounded_ctx(ctx, getattr(args, "in_file", None))  # never waits without limit
     data, sha = wsmod.read_yaml_body(ctx, getattr(args, "in_file", None))
     turn = wsmod.body_turn(data)
     overlay, accept, by, origins = enrich_mod.split_body(data)
@@ -44,7 +47,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             set_error(
                 resp,
                 LintErrors(
-                    "the overlay draft or the template has lint errors",
+                    "S5 is blocked: lint errors, or overlay text that prints without a recorded origin",
                     hint=f"see {enrich_mod.LINT}; fix the draft and send it again",
                 ),
                 ExitCode.TEMPLATE_INVALID,

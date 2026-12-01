@@ -456,10 +456,6 @@ def _row_with_signal(root, signal_part, pack="t"):
     return hits[0]["id"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AO1: an alternatives bracket accepted as a choice is blocked at S6 (UNEXPECTED), so it never reaches ready",
-)
 @pytest.mark.req("AUT-5", "AUT-7")
 def test_ao1_an_alternatives_bracket_accepted_as_a_choice_reaches_ready(tmp_path):
     """AO1 ACCEPT: on bracketed_form.docx the alternatives bracket (row R016, "[cheque / bank transfer]") accepted as a choice reaches `ready`, and `fill` renders each choice."""
@@ -491,10 +487,6 @@ def test_ao1_an_alternatives_bracket_accepted_as_a_choice_reaches_ready(tmp_path
         assert pay and pay[0].startswith(f"Payment shall be made by {words}"), pay
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AO2: a clause present in only one source, decided one-off or rejected, is UNEXPECTED at S6",
-)
 @pytest.mark.req("AUT-5", "AUT-7")
 @pytest.mark.parametrize("decision", ["reject", "one_off"])
 @pytest.mark.parametrize("base_has_clause", [True, False])
@@ -543,10 +535,6 @@ def _ca_leaks(
     return root, rc, o, details.get("leaks") or []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AO3: the freeze leak check flags the engine's own generated test text for the spike 1 pair",
-)
 @pytest.mark.req("AUT-5", "AUT-9")
 def test_ao3_the_spike_1_pair_reaches_ready_with_no_overlay_workaround(ca_s5, tmp_path):
     """AO3 ACCEPT: the spike 1 pair reaches `ready` with no overlay workaround."""
@@ -557,7 +545,7 @@ def test_ao3_the_spike_1_pair_reaches_ready_with_no_overlay_workaround(ca_s5, tm
 
 @pytest.mark.xfail(
     strict=True,
-    reason="AO3: ordinary help text is flagged by the leak check",
+    reason="AO3 residual: a place name that is part of a source value (Singapore) is a guarded token; the author overrules with leak_ack",
 )
 @pytest.mark.req("AUT-9")
 def test_ao3_ordinary_help_text_passes_the_leak_check(ca_s5, tmp_path):
@@ -573,10 +561,6 @@ def test_ao3_ordinary_help_text_passes_the_leak_check(ca_s5, tmp_path):
     assert not flagged, flagged
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AO4: a long sentence used as a choice key prints without an origin and is not refused at enrich",
-)
 @pytest.mark.req("AUT-8", "AUT-9")
 def test_ao4_choice_keys_that_would_print_need_an_origin(mnda_s4, tmp_path):
     """AO4 Choice keys that would print (a long sentence as a choice key) need an origin or are refused at enrich."""
@@ -644,10 +628,6 @@ _HELP_LEAKS = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AO6: a help text holding a source's name or its account number without dashes is not flagged by the leak check",
-)
 @pytest.mark.req("AUT-9", "ENG-18")
 @pytest.mark.parametrize("name,help_text,field", _HELP_LEAKS)
 def test_ao6_help_holding_a_sources_value_is_refused_by_the_leak_check(
@@ -660,10 +640,6 @@ def test_ao6_help_holding_a_sources_value_is_refused_by_the_leak_check(
     assert rc != 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AO7: freeze trusts prove/roundtrip.json instead of re-running the round trip",
-)
 @pytest.mark.req("AUT-5", "AUT-7")
 def test_ao7_forging_the_round_trip_record_does_not_let_freeze_pass(tmp_path):
     """AO7 Deleting the UNEXPECTED entries from prove/roundtrip.json and marking S6 done does not let freeze pass (freeze re-runs the round trip)."""

@@ -54,7 +54,9 @@ class Cli:
         return proc.returncode, json.loads(proc.stdout)
 
 
-def start(tmp_path: Path, source: Path, pack: str, origin: str):
+def start(
+    tmp_path: Path, source: Path, pack: str, origin: str, kind: str = "precedent"
+):
     root = tmp_path / "proj"
     (root / "templates").mkdir(parents=True)
     shutil.copy2(source, tmp_path / source.name)
@@ -70,7 +72,7 @@ def start(tmp_path: Path, source: Path, pack: str, origin: str):
         src,
         body=(
             "turn: 1\nconfirmed_by: Pat Example\nsources:\n"
-            f"  {source.name}: {{origin: {origin}, share_scope: firm, "
+            f"  {source.name}: {{origin: {origin}, kind: {kind}, share_scope: firm, "
             "reuse: {basis: firm_form, quote: 'our own form, fine to reuse'}}\n!end\n"
         ),
     )
@@ -147,7 +149,9 @@ def ready(root, pack):
 @pytest.mark.req("AUT-1", "AUT-2", "AUT-7", "AUT-8", "AUT-9", "AUT-16")
 def test_bracketed_form_from_intake_to_ready_and_fill(tmp_path):
     form_before = sha(FORM)
-    root, cli = start(tmp_path, FORM, "services", "fictitious services form")
+    root, cli = start(
+        tmp_path, FORM, "services", "fictitious services form", kind="form"
+    )
     from coquill_engine.authoring import proposal as prop
 
     table = prop.load_table(root / "authoring" / "services")
@@ -353,7 +357,9 @@ def test_tampering_after_gate1_and_tag_is_refused_at_s5_s6_s7(tmp_path):
     after `author tag`, and plan.json edited after Gate 1, are refused by
     enrich, prove and freeze. Also finding 5: the bracketed optional clause
     accepted as a whole-paragraph option with empty wording proves clean."""
-    root, cli = start(tmp_path, FORM, "services", "fictitious services form")
+    root, cli = start(
+        tmp_path, FORM, "services", "fictitious services form", kind="form"
+    )
     from coquill_engine.authoring import proposal as prop
 
     table = prop.load_table(root / "authoring" / "services")

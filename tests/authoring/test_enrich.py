@@ -92,7 +92,7 @@ def test_lint_errors_block_s5_through_the_cli(tmp_path):
     report = out["payload"]
     assert report["status"] == "blocked"
     text = " ".join(report["summary"])
-    assert "OVL006" in text and "OVL004" in text
+    assert "OVL006" in text  # the overlay restates structure: an error
     assert report["table"][0][0] == "Field"  # the table is shown anyway
     rec = json.loads((ws.dir / "workspace.json").read_text("utf-8"))
     assert rec["stages"]["S5"]["status"] == "blocked"

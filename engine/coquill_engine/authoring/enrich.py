@@ -229,10 +229,29 @@ def overlay_defaults(overlay) -> dict[str, str]:
 _QUOTED = re.compile(r"'([^']*)'|\"([^\"]*)\"")
 
 
-def printed_texts(overlay) -> dict[str, str]:
+_IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
+
+def source_literals(ws) -> set[str]:
+    """The base source's own words at each plan row: every literal, and the
+    alternatives of a bracket (``[cheque/bank transfer]`` gives ``cheque``
+    and ``bank transfer``)."""
+    plan = load_plan(ws)
+    out: set[str] = set()
+    for e in plan.entries if plan is not None else []:
+        lit = (e.literal or "").strip()
+        out.add(lit)
+        inner = lit[1 : lit.index("]")] if lit.startswith("[") and "]" in lit else lit
+        out |= {a.strip() for a in inner.split("/") if a.strip()}
+    return out
+
+
+def printed_texts(overlay, literals: set[str] = frozenset()) -> dict[str, str]:
     """Overlay text that can print in the document, by path: the labels of
-    a ``display: label`` choice, literal text quoted in a ``format``, string
-    literals in a computed value. Each is added wording (hard rule 1)."""
+    a ``display: label`` choice; the keys of a choice that prints its key
+    when a key is neither a plain identifier nor the source's own words
+    (``literals``); literal text quoted in a ``format``; string literals in a
+    computed value. Each is added wording (hard rule 1)."""
     out: dict[str, str] = {}
 
     def field(path: str, f) -> None:
@@ -240,6 +259,10 @@ def printed_texts(overlay) -> dict[str, str]:
             for key, c in f.choices.items():
                 if c.label:
                     out[f"{path}.choices.{key}"] = c.label
+        else:
+            for key in f.choices:
+                if not _IDENT.match(key) and key.strip() not in literals:
+                    out[f"{path}.choices.{key}.key"] = key
         if f.format:
             lits = [a or b for a, b in _QUOTED.findall(f.format) if (a or b).strip()]
             if lits:
@@ -272,7 +295,7 @@ def unaccepted(ws, overlay) -> tuple[list[str], list[str]]:
     defaults = sorted(n for n in overlay_defaults(overlay) if n not in ok)
     wording = sorted(
         p
-        for p, text in printed_texts(overlay).items()
+        for p, text in printed_texts(overlay, source_literals(ws)).items()
         if acc["wording"].get(p, {}).get("text") != text
         or acc["wording"].get(p, {}).get("origin") not in ORIGINS
     )
@@ -346,7 +369,7 @@ def enrich(
         draft = load_draft(ws)[0]
         acc = load_accepted(ws)
         defaults = overlay_defaults(draft)
-        texts = printed_texts(draft)
+        texts = printed_texts(draft, source_literals(ws))
         bad = [a for a in accept_defaults or [] if a not in defaults]
         bad += [p for p in wording_origins or {} if p not in texts]
         if bad:
@@ -397,18 +420,26 @@ def enrich(
     ]
     open_q = [f"default for {n} is proposed by Claude: accept it?" for n in proposed]
     _d, wording = unaccepted(ws, overlay)
-    texts = printed_texts(overlay)
+    texts = printed_texts(overlay, source_literals(ws))
     open_q += [
         f"{p} prints in the document: {texts[p]!r}; who wrote it (author or "
         "model_accepted)?"
         for p in wording
     ]
     inputs = sha256_file(template)[:32] + compiled.overlay.sha256[:32]
-    if errors:
+    if wording:
+        summary.append(
+            "printing text without a recorded origin: "
+            + ", ".join(wording)
+            + " (send wording_origins: author or model_accepted)"
+        )
+    if errors or wording:
         wsmod.mark_stage(ws.record, "S5", "blocked", now=now)
-        ws.record.stages["S5"].note = f"{len(errors)} lint errors"
+        ws.record.stages["S5"].note = (
+            f"{len(errors)} lint errors, {len(wording)} printing texts without origin"
+        )
         status = "blocked"
-        summary.append("fix the errors in the overlay draft and send it again")
+        summary.append("fix the overlay draft and send it again")
     else:
         wsmod.mark_stage(ws.record, "S5", "done", now=now, inputs_sha256=inputs)
         status = "done"
@@ -420,7 +451,7 @@ def enrich(
         table=table,
         open_questions=open_q[:10],
         files=files,
-        severity=Severity.ERROR if errors else None,
+        severity=Severity.ERROR if errors or wording else None,
     )
 
 
