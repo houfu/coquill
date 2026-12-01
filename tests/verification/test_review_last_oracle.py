@@ -60,10 +60,6 @@ EQ_BODY = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC1: `x != ''` makes the field a boolean (or a choice), so a text answer is not read as text",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rc1_a_text_answer_prints_the_clause_tested_against_empty(tmp_path):
     """RC1 `special_terms: As agreed on 1 May` prints the clause tested with `!= ''`."""
@@ -83,10 +79,6 @@ def test_rc1_yes_and_no_are_both_non_empty_text(tmp_path, answer):
     assert CLAUSE in final_paras(root), final_paras(root)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC1: lint types a field tested only against '' as boolean",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rc1_a_field_compared_with_empty_is_text_not_boolean(tmp_path):
     """RC1 lint must not type the field boolean: the field list says text."""
@@ -104,10 +96,6 @@ def test_rc1_an_optional_field_not_given_hides_the_clause(tmp_path):
     assert CLAUSE not in final_paras(root)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC1: `== ''` on a skipped optional is false today, so the no-terms clause is lost",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rc1_equal_to_empty_is_true_for_a_skipped_optional(tmp_path):
     """RC1 With `== ''` on an optional field: skipped prints the clause."""
@@ -117,10 +105,6 @@ def test_rc1_equal_to_empty_is_true_for_a_skipped_optional(tmp_path):
     assert "There are no special terms." in final_paras(root)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC1: `x == ''` on a given value is mistyped, so the answer is rejected or the clause prints",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rc1_equal_to_empty_is_false_for_a_given_value(tmp_path):
     """RC1 With `== ''` on an optional field: a given value does not print the clause."""
@@ -138,10 +122,6 @@ NOTES_BODY = [
 NOTES_OV = DRAFT + "fields:\n  notes: {required: false}\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC2: `notes == ''` on a skipped optional is false, so the else branch prints a blank note",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rc2_no_notes_prints_the_no_notes_branch(tmp_path):
     """RC2 `fill` with no notes prints `Order. No notes.`."""
@@ -474,10 +454,6 @@ YEAR_BODY = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC7: a text-class filter result compared with a number field lints clean",
-)
 @pytest.mark.req("ENG-4", "ENG-10")
 def test_rc7_a_text_filter_result_against_a_number_field_is_tpl027(tmp_path):
     """RC7 `signing_date|date('yyyy') == year` with `year: {type: number}`: lint TPL027."""

@@ -201,9 +201,12 @@ def test_skipped_prints_empty_is_falsy_and_equals_nothing():
     assert isinstance(s, SkippedValue)
     assert str(s) == "" and not s and s.canonical is None
     assert finalize(s) == ""
-    for other in ("", None, 0, False, "skipped", "x", D(2026, 1, 1), skipped()):
+    for other in (None, 0, False, "skipped", "x", D(2026, 1, 1), skipped()):
         assert (s == other) is False and (s != other) is False
         assert (other == s) is False and (other != s) is False
+    # the one exception (DESIGN §24 RC2): a skipped value equals ''
+    assert (s == "") is True and (s != "") is False
+    assert ("" == s) is True and ("" != s) is False
     assert (s == w("number", "0")) is False and (s == w("boolean", False)) is False
     assert hash(s) == hash(skipped())
 

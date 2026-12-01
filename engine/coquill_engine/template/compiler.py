@@ -220,6 +220,8 @@ class _Compiler:
         self.ordered_keys: set[str] = set()
         self.arith_operands: list[tuple[str, str]] = []  # (computed, field)
         self.class_of: dict[str, list[str]] = {}  # node key -> its class
+        # (node key, term class, term source, location): §24 RC7
+        self.term_checks: list[tuple[str, str, str, Any]] = []
 
     # -- locations and findings ---------------------------------------------
 
@@ -811,7 +813,10 @@ class _Compiler:
             if y is not None and y[0] == "const":
                 self.literal_vs_term(x, y[1], loc)
                 if y[1] == "" and op in ("==", "!=") and x and x[0] == "node":
-                    x[1].truth = True  # §23 RB8: a truth test, never a choice
+                    # §24 RC1/RC2: text unless something else types it; never
+                    # a boolean or a choice; a skipped value equals '' so no
+                    # TPL026 is needed for this comparison
+                    x[1].cmp_other = True
                     continue
             if x is None or x[0] != "node":
                 continue
@@ -840,6 +845,10 @@ class _Compiler:
             elif y is not None and y[0] == "number":
                 u.numeric = True
                 u.cmp_other = True
+                self.term_checks.append((u.key, "number", y[2], loc))
+            elif y is not None and y[0] == "text":
+                u.cmp_other = True
+                self.term_checks.append((u.key, "text", y[2], loc))
             else:
                 u.cmp_other = True
         if a and b and a[0] == "node" and b[0] == "node":
@@ -1272,6 +1281,27 @@ def _resolve_types(comp: _Compiler, overlay: Overlay | None) -> None:
             ftype, src = FieldType.TEXT, "default"
         for k in members:
             comp.final[k] = (ftype, src)
+
+    # §24 RC7: a filter result against a field of another class
+    for key, cls, src, loc in comp.term_checks:
+        ftype = comp.final.get(key, (FieldType.TEXT, ""))[0]
+        ok = (
+            ftype
+            in (FieldType.TEXT, FieldType.TEXT_BLOCK, FieldType.EMAIL, FieldType.CHOICE)
+            if cls == "text"
+            else ftype in _NUMERIC_OK
+        )
+        if not ok:
+            comp.find(
+                "TPL027",
+                loc or nodes[key].first,
+                subject=key,
+                left=src,
+                left_type=cls,
+                right=key,
+                right_type=ftype.value,
+                expr=f"{src} {key}",
+            )
 
     # literals against a typed class
     for key, u in nodes.items():

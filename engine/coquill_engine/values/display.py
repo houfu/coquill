@@ -202,7 +202,9 @@ class SkippedValue(Value):
     """A skipped optional field, or an optional field still unanswered when
     review was reached (auto-skipped). Falsy; prints the empty string;
     every comparison with it (== != < <= > >=, in) is False, itself
-    included. Never None."""
+    included, with one exception (DESIGN §24 RC2): it equals ``''``, so
+    ``x == ''`` is true and ``x != ''`` false when ``x`` is skipped. Never
+    None."""
 
     __slots__ = ()
 
@@ -215,7 +217,7 @@ class SkippedValue(Value):
         return False
 
     def __hash__(self) -> int:
-        return hash("skipped")
+        return hash("")  # equal to '' (RC2), so it hashes like it
 
     def _operand(self, other: Any, ordering: bool) -> Any:
         if not ordering and isinstance(other, SkippedValue):
@@ -231,9 +233,12 @@ class SkippedValue(Value):
     __le__ = __gt__ = __ge__ = __lt__
 
     def __eq__(self, other: Any) -> Any:
-        return False  # every comparison with a skipped value is false
+        # every comparison with a skipped value is false, except that it
+        # equals the empty string (§24 RC2)
+        return isinstance(other, str) and str.__str__(other) == ""
 
-    __ne__ = __eq__
+    def __ne__(self, other: Any) -> Any:
+        return False  # never unequal: not to '', not to anything else
 
 
 class PendingValue(Value):

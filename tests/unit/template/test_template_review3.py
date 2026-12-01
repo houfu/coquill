@@ -240,3 +240,65 @@ def test_rb10_inputs_to_a_computed_gate_are_gates():
     assert c.fields["qty"].gates == ["approver"]
     # accept side: a field no condition reads is not a gate
     assert c.fields["approver"].gates == []
+
+
+# DESIGN §24 -----------------------------------------------------------------
+
+
+@pytest.mark.req("ENG-1")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{% if special_terms != '' %}Terms: {{ special_terms }}{% endif %}",
+        "{% if special_terms != '' %}Special terms apply.{% endif %}",
+        "{% if special_terms == '' %}None.{% endif %}",
+    ],
+)
+def test_rc1_empty_string_comparison_keeps_text(text):
+    c = compile_text(text)
+    spec = c.fields["special_terms"]
+    assert spec.type.value == "text" and spec.choices == []
+
+
+@pytest.mark.req("ENG-1")
+def test_rc1_empty_string_does_not_override_another_type():
+    c = compile_text("{% if start_date != '' %}x{% endif %}")
+    assert c.fields["start_date"].type.value == "date"
+    assert "TPL027" not in codes(c)
+
+
+@pytest.mark.req("ENG-4")
+def test_rc2_no_tpl026_for_empty_string_but_kept_for_others():
+    ov = overlay("fields:\n  notes: {required: false}\n")
+    c = compile_text(
+        "{% if notes == '' %} No notes.{% else %} Notes: {{ notes }}{% endif %}",
+        overlay=ov,
+    )
+    assert "TPL026" not in codes(c)
+    c = compile_text(
+        "{% if notes == 'none' %}x{% endif %}{{ notes }}",
+        overlay=ov,
+    )
+    assert "TPL026" in codes(c)
+
+
+@pytest.mark.req("ENG-1", "ENG-2")
+def test_rc7_filter_result_against_a_field_of_another_class():
+    ov = overlay("fields:\n  year: {type: number}\n")
+    c = compile_text(
+        "{%p if signing_date|date('yyyy') == year %}", "x", "{%p endif %}", overlay=ov
+    )
+    assert "TPL027" in codes(c)
+    # number term against a field the overlay types as text
+    ov = overlay("fields:\n  label: {type: text}\n")
+    c = compile_text("{% if parties|length == label %}x{% endif %}", overlay=ov)
+    assert "TPL027" in codes(c)
+
+
+@pytest.mark.req("ENG-1")
+def test_rc7_accept_untyped_field_unifies_to_text():
+    c = compile_text("{%p if signing_date|date('yyyy') == year %}", "x", "{%p endif %}")
+    assert c.fields["year"].type.value == "text"
+    assert "TPL027" not in codes(c)
+    c = compile_text("{% if parties|length == n %}x{% endif %}")
+    assert c.fields["n"].type.value == "number" and "TPL027" not in codes(c)
