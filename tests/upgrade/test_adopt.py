@@ -231,11 +231,9 @@ def test_bonterms_reaches_ready_through_the_real_commands(project):
     assert docx.endswith("_DRAFT.docx")  # review: required, not yet signed off
 
 
-@pytest.mark.req("AUT-2", "ENG-11", "AUT-8")
-def test_a_migrated_v3_pack_is_adopted_with_its_wording_and_tests(project):
-    """The path a v3 user takes: migrate, then adopt. The draft keeps the
-    migrated wording and adds provenance and review; prove runs the pack's
-    own tests; freeze takes it to ready."""
+def _migrated_adopted_proved(project, *, accept: bool):
+    """migrate -> pack tests -> adopt -> enrich (accepting the carried-over
+    v2 defaults when ``accept``) -> prove. Returns the workspace id."""
     import json as _json
     import shutil
 
@@ -261,6 +259,11 @@ def test_a_migrated_v3_pack_is_adopted_with_its_wording_and_tests(project):
     )
     r = project.json("adopt", "consulting_agreement", stdin=body)
     assert r.code == 0, r.out
+    # adopt says which carried-over defaults the author must accept
+    assert any(
+        "include_bank_details" in q and "include_ip_clause" in q
+        for q in r.data["payload"]["open_questions"]
+    ), r.data["payload"]["open_questions"]
     ws = "author/consulting_agreement"
     folder = project.root / "authoring" / "consulting_agreement"
     draft_text = (folder / "overlay.draft.yaml").read_text()
@@ -270,7 +273,17 @@ def test_a_migrated_v3_pack_is_adopted_with_its_wording_and_tests(project):
     )
     assert draft["review"] == "required"
     assert draft["meta"]["provenance"]["licence"] == "CC BY 4.0"
-    assert project.json("author", "enrich", ws, stdin=draft_text + "!end\n").code == 0
+    if accept:
+        enrich_body = yamlio.dump(
+            {
+                "overlay": draft,
+                "accept_defaults": ["include_bank_details", "include_ip_clause"],
+                "by": "A. Reviewer",
+            }
+        )
+    else:
+        enrich_body = draft_text
+    assert project.json("author", "enrich", ws, stdin=enrich_body + "!end\n").code == 0
     answers = _json.loads(
         (SPIKE1 / "pack" / "answers_merlion_robotics.json").read_text()
     )
@@ -279,11 +292,39 @@ def test_a_migrated_v3_pack_is_adopted_with_its_wording_and_tests(project):
     )
     assert p.code == 0, p.out
     assert "pack tests: 1 passed" in p.data["payload"]["summary"]
+    return ws
+
+
+@pytest.mark.req("AUT-2", "ENG-11", "AUT-8")
+def test_a_migrated_v3_pack_is_adopted_with_its_wording_and_tests(project):
+    """The path a v3 user takes: migrate, then adopt. The draft keeps the
+    migrated wording and adds provenance and review; prove runs the pack's
+    own tests; once the author accepts the defaults carried over from the v2
+    config, freeze takes it to ready."""
+    ws = _migrated_adopted_proved(project, accept=True)
     f = project.json(
         "author", "freeze", ws, "--version", "1.0.0", stdin="by: A. Reviewer\n!end\n"
     )
     assert f.code == 0, f.out
     assert project.json("test", "consulting_agreement").code == 0
+
+
+@pytest.mark.req("AUT-2", "ENG-11", "AUT-8")
+def test_carried_over_defaults_must_be_accepted_before_freeze(project):
+    """The v2 config's defaults reach the overlay unmarked (the overlay
+    cannot say who wrote a default), so freeze refuses until the author
+    accepts them, naming each one."""
+    ws = _migrated_adopted_proved(project, accept=False)
+    f = project.json(
+        "author", "freeze", ws, "--version", "1.0.0", stdin="by: A. Reviewer\n!end\n"
+    )
+    assert f.code == 13, f.out
+    err = f.data["error"]
+    assert (
+        "include_bank_details" in err["message"]
+        and "include_ip_clause" in err["message"]
+    )
+    assert not (project.root / "templates/consulting_agreement/versions/1.0.0").exists()
 
 
 @pytest.mark.req("AUT-2", "ENG-11")

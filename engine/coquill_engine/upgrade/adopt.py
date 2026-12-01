@@ -112,6 +112,17 @@ def _pack_provenance(record) -> dict | None:
     return p
 
 
+def _draft_fields(text: str) -> dict:
+    from coquill_engine import yamlio
+
+    try:
+        data = yamlio.load(text) or {}
+    except Exception:  # noqa: BLE001 - our own draft; a heuristic only
+        return {}
+    fields = data.get("fields") if isinstance(data, dict) else None
+    return fields if isinstance(fields, dict) else {}
+
+
 def precheck(paths, pack_dir: Path):
     """Layout (PCK) and lint checks, before any workspace file is written.
     -> (template path, LintReport). Raises PackLayoutError, LintErrors."""
@@ -255,6 +266,16 @@ def adopt(paths, pack_dir: Path, *, provenance: dict, now: str, ws=None, checked
             "(start from overlay.draft.yaml)",
         ]
         oq = list(s0.open_questions)
+        defaults = sorted(
+            n
+            for n, spec in _draft_fields(draft_text).items()
+            if isinstance(spec, dict) and spec.get("default") not in (None, "")
+        )
+        if defaults:
+            oq.append(
+                "defaults in the draft that the author must accept at `author "
+                "enrich` (accept_defaults) before freeze: " + ", ".join(defaults)
+            )
         if not own_overlay.is_file() and (pack_dir / "config.yaml").is_file():
             oq.append(
                 f"{pack_dir.name} has a v2/v3 config.yaml but no coquill.yaml: its "
