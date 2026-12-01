@@ -45,9 +45,9 @@ DEFAULT_SCRUB = (
     "part:glossary",
     "rels:external-non-hyperlink",
     "part:customXml-unbound",
+    "custom:*",
 )
 REPORT_ONLY = (
-    "custom:*",
     "hyperlink-targets",
     "alt-text",
     "hidden-text",
@@ -211,8 +211,11 @@ def scrub(
         root = pkg.xml("docProps/custom.xml")
         for el in list(root):
             name = el.get("name") or ""
-            if name in docprop_names:
-                continue  # read by a DOCPROPERTY field: always kept
+            if name in docprop_names or "custom:" + name in protected:
+                # read by a DOCPROPERTY field, or kept by the overlay
+                if "custom:" + name not in result.kept:
+                    result.kept.append("custom:" + name)
+                continue
             if "custom:*" in custom_items or "custom:" + name in custom_items:
                 root.remove(el)
                 pkg.set_xml("docProps/custom.xml", root)
@@ -432,6 +435,10 @@ def _values(docx: Path) -> dict[str, str]:
                 el = s.find("{%s}%s" % (_W, name))
                 if el is not None:
                     found["settings:" + name] = el.get("{%s}id" % _R) or "present"
+        if "docProps/custom.xml" in names:
+            for el in root("docProps/custom.xml"):
+                name = el.get("name") or ""
+                found["custom:" + name] = "".join(el.itertext()).strip()
         if "word/people.xml" in names:
             found["part:people.xml"] = "word/people.xml"
         present = [n for n in _COMMENT_PARTS if n in names]
@@ -460,10 +467,29 @@ _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
+def _part_of(item: str) -> str:
+    return {
+        "core": "docProps/core.xml",
+        "app": "docProps/app.xml",
+        "custom": "docProps/custom.xml",
+        "settings": "word/settings.xml",
+    }.get(item.split(":", 1)[0], "[package]")
+
+
+def _story_of(item: str):
+    from coquill_engine.schema.common import Story
+
+    return Story.DOCPROPS if _part_of(item).startswith("docProps") else Story.OTHER
+
+
 def verify_scrubbed(docx: Path, result: ScrubResult, *, keep: list[str] = ()) -> list:
     """OUT010 emitter: re-read the scrubbed file and report any DEFAULT_SCRUB
     item (not kept) that still holds a value. Called by render.renderer and
     authoring.freeze. Returns ``list[Finding]``.
+
+    Custom properties are scrubbed by default (``custom:*``); each one left
+    without being kept is OUT010. Every item kept on purpose that still holds
+    a value comes back as a DOC021 note, so nothing is left silently.
 
     Items in ``result.kept`` (kept because of ``keep`` or ``tagged_properties``
     at scrub time) and in ``keep`` are not reported. ``part:customXml-unbound``
@@ -474,14 +500,25 @@ def verify_scrubbed(docx: Path, result: ScrubResult, *, keep: list[str] = ()) ->
     allowed = {canonical(i) for i in list(keep) + list(result.kept)}
     values = _values(Path(docx))
     findings = []
-    for item in DEFAULT_SCRUB:
+    checked = [i for i in DEFAULT_SCRUB if i != "custom:*"]
+    checked += sorted(k for k in values if k.startswith("custom:"))
+    for item in sorted(allowed):
+        if item in values:
+            # kept on purpose (overlay keep, a rendered tag, a DOCPROPERTY
+            # field): reported, never silent
+            findings.append(
+                make(
+                    "DOC021",
+                    location=SourceLocation(part=_part_of(item), story=_story_of(item)),
+                    subject=item,
+                    item=item,
+                    value=values[item][:120],
+                )
+            )
+    for item in checked:
         if item in allowed or item not in values:
             continue
-        part = {
-            "core": "docProps/core.xml",
-            "app": "docProps/app.xml",
-            "settings": "word/settings.xml",
-        }.get(item.split(":", 1)[0], "[package]")
+        part = _part_of(item)
         findings.append(
             make(
                 "OUT010",

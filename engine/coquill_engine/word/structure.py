@@ -166,6 +166,14 @@ def count_sections(docx: Path) -> int:
         return _sections(parse(z.read("word/document.xml")))
 
 
+def _parent_of(root: ET.Element, target: ET.Element) -> ET.Element | None:
+    for el in root.iter():
+        for c in el:
+            if c is target:
+                return el
+    return None
+
+
 def _story_word(stem: str) -> str:
     return "header" if stem.startswith("header") else "footer"
 
@@ -360,6 +368,21 @@ def check_output(
                     )
                     f.message = "A %s start has no end (id %s)." % (kind, rid)
                     findings.append(f)
+            # OUT014 section properties out of place
+            if stem == "document":
+                body = root.find(wq("body"))
+                if body is not None:
+                    kids = [c for c in body]
+                    body_sect = [c for c in kids if c.tag == wq("sectPr")]
+                    misplaced = (body_sect and kids[-1].tag != wq("sectPr")) or len(
+                        body_sect
+                    ) > 1
+                    for sp in body.iter(wq("sectPr")):
+                        par = _parent_of(body, sp)
+                        if par is not body and (par is None or par.tag != wq("pPr")):
+                            misplaced = True
+                    if misplaced:
+                        findings.append(_make("OUT014", location=_loc(part)))
             # OUT011 rows with no cell; OUT012 empty header/footer/note;
             # OUT013 text outside a run
             for tr in root.iter(wq("tr")):
@@ -706,6 +729,17 @@ def paragraph_facts(
             parent[id(child)] = el
     tpaths = _table_paths(root)
     row_counts = {id(tbl): len(_rows(tbl)) for tbl in root.iter(wq("tbl"))}
+    seg: dict[int, str] = {}
+    for i, tbl in enumerate(root.iter(wq("tbl"))):
+        seg[id(tbl)] = "tbl%d" % i
+        for j, tr in enumerate(_rows(tbl)):
+            seg[id(tr)] = "tr%d" % j
+            for k, tc in enumerate(_cells(tr)):
+                seg[id(tc)] = "tc%d" % k
+    for i, box in enumerate(root.iter(wq("txbxContent"))):
+        seg[id(box)] = "txbx%d" % i
+    for i, sdt in enumerate(root.iter(wq("sdt"))):
+        seg[id(sdt)] = "sdt%d" % i
     out: list[ParagraphFacts] = []
     for index, p in enumerate(all_paragraphs(root)):
         w = _Walk()
@@ -718,7 +752,10 @@ def paragraph_facts(
         in_cc = w.in_cc
         bound = w.bound
         anc = parent.get(id(p))
+        segments: list[str] = []
         while anc is not None:
+            if id(anc) in seg:
+                segments.append(seg[id(anc)])
             if anc.tag == wq("tc") and cell is None:
                 cell = tpaths.get(id(anc))
                 cell_paras = sum(1 for b in _block_children(anc) if b.tag == wq("p"))
@@ -740,7 +777,7 @@ def paragraph_facts(
             style = st.get(wq("val")) if st is not None else None
             has_sect = ppr.find(wq("sectPr")) is not None
             numbered = ppr.find(wq("numPr")) is not None
-        path = "%s/%s" % (stem, cell) if cell else stem
+        path = "/".join([stem] + segments[::-1])
         out.append(
             ParagraphFacts(
                 index=index,
@@ -963,6 +1000,14 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                 findings.append(_make("DOC001", location=loc(f)))
             if tagged and part.story is Story.COMMENTS:
                 findings.append(_make("DOC002", location=loc(f)))
+            if part.story is Story.OTHER and tagged:
+                findings.append(
+                    _make(
+                        "DOC020",
+                        location=loc(f),
+                        object="%s (%s)" % (part.part, f.path),
+                    )
+                )
             if not part.rendered:
                 continue
             spans = _tag_spans(text)
@@ -1102,7 +1147,21 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                                     kind=_anchor_word(str(a.get("kind"))),
                                 )
                             )
-        findings.extend(_doc022(facts, loc))
+        findings.extend(_doc022(facts, loc, _package_paragraphs(source, part.part)))
+        for r in regions:
+            fa, fb = by_index.get(r.start), by_index.get(r.end)
+            if fa is not None and fb is not None:
+                d25 = _doc025(r, fa, fb, loc)
+                if d25 is not None:
+                    findings.append(d25)
+        single = {
+            f.location.paragraph
+            for f in findings
+            if f.code == "DOC008" and f.location and f.location.part == part.part
+        }
+        for f8 in _doc008_together(regions, by_index, loc):
+            if not single:
+                findings.append(f8)
         findings.extend(_doc023(source, part, facts, regions, loc))
         findings.extend(_doc024(facts, regions, loc))
         # DOC011: REF into optional or repeated text
@@ -1125,6 +1184,7 @@ def lint_structure(source: TemplateSource, tree: list[TreeNode]) -> list[Finding
                         )
                     )
 
+    findings.extend(_package_metadata(source))
     if numbered_in_condition:
         for text, l in typed_refs:
             findings.append(_make("DOC012", location=l, text=text))
@@ -1138,19 +1198,54 @@ def _row_of_cell(cell: str) -> tuple[str, int] | None:
     return (m.group(1), int(m.group(2))) if m else None
 
 
+def _container(path: str) -> str:
+    return re.sub(r"/p\d+$", "", path or "")
+
+
 def _scope_text(facts, f, prefix: str) -> tuple[str, list]:
-    """Text of the paragraph / row / cell holding a block tag."""
-    if prefix == "p" or not f.cell:
+    """The paragraphs of the paragraph / row / cell holding a block tag,
+    nested tables included (by structural path)."""
+    box = _container(f.path)
+    if prefix == "p" or not re.search(r"/tc\d+$", box):
         return "paragraph", [f]
     if prefix == "tc":
-        return "cell", [x for x in facts if x.cell == f.cell]
-    row = f.cell.rsplit("/tc", 1)[0]
-    return "row", [x for x in facts if x.cell and x.cell.rsplit("/tc", 1)[0] == row]
+        return "cell", [x for x in facts if (x.path or "").startswith(box + "/")]
+    row = re.sub(r"/tc\d+$", "", box)
+    return "row", [x for x in facts if (x.path or "").startswith(row + "/")]
 
 
-def _doc022(facts, loc) -> list[Finding]:
+#: Content a block-tag paragraph may not hold besides the tag (deleted with it).
+_NON_TEXT = {
+    "drawing": "a picture",
+    "pict": "a picture",
+    "object": "an embedded object",
+    "footnoteReference": "a footnote reference",
+    "endnoteReference": "an endnote reference",
+    "fldChar": "a field",
+    "fldSimple": "a field",
+    "oMath": "an equation",
+}
+
+
+def _non_text(f, xml_paras) -> str | None:
+    if xml_paras is not None and f.index < len(xml_paras):
+        for el in xml_paras[f.index].iter():
+            what = _NON_TEXT.get(local(el.tag))
+            if what:
+                return what
+        return None
+    for a in f.anchors:
+        if a.get("kind") in ("footnote_ref", "endnote_ref"):
+            return "a %s reference" % str(a["kind"]).split("_")[0]
+    if f.fields:
+        return "a field"
+    return None
+
+
+def _doc022(facts, loc, xml_paras=None) -> list[Finding]:
     """A ``{%p``/``{%tr``/``{%tc`` tag replaces its whole paragraph, row or
-    cell: any other text or tag there is deleted by the renderer."""
+    cell: any other text, tag, picture, note reference, field or object there
+    is deleted by the renderer."""
     out: list[Finding] = []
     seen: set[tuple] = set()
     for f in facts:
@@ -1163,17 +1258,160 @@ def _doc022(facts, loc) -> list[Finding]:
             tag = f.raw_text[m.start() : end]
             scope, members = _scope_text(facts, f, prefix)
             rest = []
+            other = None
             for x in members:
                 text = x.raw_text
                 if x is f:
                     text = text[: m.start()] + text[end:]
                 rest.append(text)
-            if "".join(rest).strip():
+                other = other or _non_text(x, xml_paras)
+            if "".join(rest).strip() or other:
                 key = (scope, tuple(x.index for x in members), tag)
                 if key in seen:
                     continue
                 seen.add(key)
-                out.append(_make("DOC022", location=loc(f), scope=scope, tag=tag))
+                item = _make("DOC022", location=loc(f), scope=scope, tag=tag)
+                if other and not "".join(rest).strip():
+                    item.data["content"] = other
+                    item.message = (
+                        "The %s holding `%s` also holds %s, which the renderer "
+                        "deletes." % (scope, tag, other)
+                    )
+                out.append(item)
+    return out
+
+
+_APP_ITEMS = ("Company", "Manager", "Template", "HyperlinkBase")
+
+
+def _package_metadata(source) -> list[Finding]:
+    """DOC021 for app.xml items and custom properties (read from the package;
+    the reader's TemplateSource carries core properties only)."""
+    out: list[Finding] = []
+    try:
+        with zipfile.ZipFile(source.path) as z:
+            names = z.namelist()
+            app = (
+                parse(z.read("docProps/app.xml"))
+                if "docProps/app.xml" in names
+                else None
+            )
+            custom = (
+                parse(z.read("docProps/custom.xml"))
+                if "docProps/custom.xml" in names
+                else None
+            )
+    except (OSError, KeyError, zipfile.BadZipFile, ET.ParseError, TypeError):
+        return out
+    if app is not None:
+        for el in app:
+            name = local(el.tag)
+            if name in _APP_ITEMS and (el.text or "").strip():
+                out.append(
+                    _make(
+                        "DOC021",
+                        location=_loc("docProps/app.xml", path="app:" + name),
+                        item="app:" + name,
+                        value=el.text.strip(),
+                    )
+                )
+    if custom is not None:
+        for el in custom:
+            name = el.get("name") or ""
+            value = "".join(el.itertext()).strip()
+            out.append(
+                _make(
+                    "DOC021",
+                    location=_loc("docProps/custom.xml", path="custom:" + name),
+                    item="custom:" + name,
+                    value=value,
+                )
+            )
+    return out
+
+
+def _package_paragraphs(source, part: str):
+    """The part's ``w:p`` elements read from the package, or None."""
+    try:
+        with zipfile.ZipFile(source.path) as z:
+            return all_paragraphs(parse(z.read(part)))
+    except (OSError, KeyError, zipfile.BadZipFile, ET.ParseError, TypeError):
+        return None
+
+
+def _scope_word(key: str) -> str:
+    if "/" not in key:
+        return "the %s level" % ("body" if key == "document" else key)
+    last = key.rsplit("/", 1)[1]
+    kind = {"tc": "table cell", "txbx": "text box", "sdt": "content control"}.get(
+        re.sub(r"\d+$", "", last), last
+    )
+    return "%s %s" % (kind, key.split("/", 1)[1])
+
+
+def _doc025(r, first, last, loc) -> Finding | None:
+    """Opening and closing tags of a block at different levels."""
+    if r.start == r.end:
+        return None
+    a, b = _container(first.path), _container(last.path)
+    if r.block == "tr":
+        a = re.sub(r"/tr\d+/tc\d+$", "", a)
+        b = re.sub(r"/tr\d+/tc\d+$", "", b)
+    elif r.block == "tc":
+        a, b = re.sub(r"/tc\d+$", "", a), re.sub(r"/tc\d+$", "", b)
+    if a == b:
+        return None
+    return _make(
+        "DOC025",
+        location=loc(first),
+        open=r.tag,
+        open_scope=_scope_word(a),
+        close_scope=_scope_word(b),
+        **r.data(),
+    )
+
+
+def _doc008_together(regions, by_index, loc) -> list[Finding]:
+    """Row blocks of one table that, together, cover every row."""
+    tables: dict[str, list] = {}
+    for r in regions:
+        if r.block != "tr":
+            continue
+        first, last = by_index.get(r.start), by_index.get(r.end)
+        if first is None or last is None:
+            continue
+        a, b = _container(first.path), _container(last.path)
+        ma = re.search(r"^(.*)/tr(\d+)/tc\d+$", a)
+        mb = re.search(r"^(.*)/tr(\d+)/tc\d+$", b)
+        if not ma or not mb or ma.group(1) != mb.group(1):
+            continue
+        tables.setdefault(ma.group(1), []).append(
+            (r, int(ma.group(2)), int(mb.group(2)), first)
+        )
+    out = []
+    for key, items in tables.items():
+        if len(items) < 2:
+            continue
+        rows = items[0][3].row_count
+        covered = set()
+        for r, s, e, _f in items:
+            covered.update(range(s, e + 1))
+        if rows and covered >= set(range(rows)):
+            blocks = [r.data() for r, *_ in items]
+            item = _make(
+                "DOC008",
+                location=loc(items[0][3]),
+                scope="table",
+                block_kind=(
+                    "if" if any(b["block_kind"] == "if" for b in blocks) else "for"
+                ),
+                blocks=blocks,
+            )
+            item.message = (
+                "The row blocks of this table together wrap every row; when all "
+                "of them are empty the table has no rows."
+            )
+            out.append(item)
     return out
 
 

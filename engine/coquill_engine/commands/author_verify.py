@@ -19,7 +19,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.authoring import workspace as wsmod
     from coquill_engine.commands import author_tag as at
     from coquill_engine.commands.author_intake import now_iso
-    from coquill_engine.errors import InvariantFailed, StateConflict, UsageError
+    from coquill_engine.errors import StateConflict, UsageError
     from coquill_engine.schema.authoring import StageReport
 
     if ctx.paths is None:
@@ -40,14 +40,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         if report.result != "PASS":
             wsmod.mark_stage(ws.record, "S4", "blocked", now=now)
             ws.record.stages["S4"].note = "invariant check failed"
-            failure = InvariantFailed(
-                "build/template.docx fails the invariant check",
-                details={
-                    "failed": [c.name for c in report.checks if c.status == "FAIL"],
-                    "missing": report.missing,
-                    "unplanned": report.unplanned[:10],
-                },
-            )
+            failure = at.invariant_failure(report, plan, at.TEMPLATE)
         stage_report = StageReport(
             stage="S4",
             status=status,

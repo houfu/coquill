@@ -337,3 +337,37 @@ def test_f6_rendered_reproductions_are_caught(tmp_path):
     findings = check_output(out)
     assert "OUT006" in codes(findings)
     assert any(f.data.get("side") == "start" for f in findings if f.code == "OUT006")
+
+
+@pytest.mark.req("ENG-17")
+def test_n2_section_properties_out_of_place_is_out014(tmp_path):
+    inside = (
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>A after</w:t></w:r></w:p><w:sectPr/>"
+        "</w:tc></w:tr></w:tbl>"
+    )
+    path = tmp_path / "x.docx"
+    doc = (
+        '<?xml version="1.0"?><w:document xmlns:w="%s"><w:body>%s</w:body></w:document>'
+        % (W, inside)
+    )
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", doc)
+    assert "OUT014" in codes(check_output(path))
+    # a section break in pPr plus the body's last sectPr is the normal shape
+    ok = make_docx(
+        tmp_path / "ok.docx", "<w:p><w:pPr><w:sectPr/></w:pPr></w:p>" + para("x")
+    )
+    assert check_output(ok) == []
+
+
+@pytest.mark.req("ENG-17")
+def test_n2_rendered_reproduction(tmp_path):
+    body = (
+        '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>'
+        + para("A {% if show %}")
+        + "</w:tc></w:tr></w:tbl>"
+        + para("{% endif %} after")
+        + para("LATER TEXT")
+    )
+    out = _render(tmp_path, body, {"show": False})
+    assert "OUT014" in codes(check_output(out))

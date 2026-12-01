@@ -16,7 +16,15 @@ import pytest
 from coquill_engine.schema.common import Story
 from coquill_engine.schema.reader import ParagraphFacts, PartSource, TemplateSource
 from coquill_engine.word.parts import story_of
-from coquill_engine.word.structure import lint_structure, paragraph_facts
+from coquill_engine.word.structure import lint_structure as lint_all
+from coquill_engine.word.structure import paragraph_facts
+
+
+def lint_structure(source, tree):
+    """Findings without the DOC021 metadata notes (the probe files carry
+    app.xml metadata; DOC021 has tests of its own)."""
+    return [f for f in lint_all(source, tree) if f.code != "DOC021"]
+
 
 CORPUS = Path(__file__).resolve().parents[2] / "corpus"
 WE = CORPUS / "word_engineering"
@@ -294,7 +302,7 @@ def test_package_level_facts_and_docprops():
         comments=True,
         external_template="https://evil.example/t.dotm",
     )
-    findings = lint_structure(src, [])
+    findings = lint_all(src, [])
     assert codes(findings) == ["DOC003", "DOC004", "DOC016", "DOC020", "DOC021"]
     by = {f.code: f for f in findings}
     assert by["DOC004"].data["kinds"] == "ins, rPrChange"
@@ -496,3 +504,146 @@ def test_lookalikes_fullwidth_percent_and_zero_width():
     findings = lint_structure(body_source(body), [])
     assert codes(findings) == ["DOC005", "DOC005", "DOC005"]
     assert {f.location.paragraph for f in findings} == {0, 1, 2}
+
+
+# --- second verifier round (N2, N3d, N3e, F1 leftover, F7, metadata) -----------------
+
+
+def _cell_table(*cells):
+    return "<w:tbl><w:tr>%s</w:tr></w:tbl>" % "".join(
+        "<w:tc>%s</w:tc>" % c for c in cells
+    )
+
+
+@pytest.mark.req("ENG-17")
+def test_n2_inline_block_closing_at_another_depth_is_doc025():
+    body = _cell_table(p("A {% if show %}")) + p("{% endif %} after") + p("LATER TEXT")
+    (f,) = lint_structure(body_source(body), [])
+    assert f.code == "DOC025"
+    assert f.data["open"] == "{% if show %}"
+    assert f.data["open_scope"].startswith("table cell")
+    assert f.data["close_scope"] == "the body level"
+
+
+@pytest.mark.req("ENG-17")
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        "<w:p><w:r><w:pict><w:txbxContent>%s</w:txbxContent></w:pict></w:r></w:p>",
+        "<w:sdt><w:sdtPr/><w:sdtContent>%s</w:sdtContent></w:sdt>",
+    ],
+    ids=["text box", "content control"],
+)
+def test_n2_from_a_text_box_or_content_control(wrap):
+    body = wrap % p("A {% if show %}") + p("{% endif %} after")
+    assert "DOC025" in codes(lint_structure(body_source(body), []))
+
+
+@pytest.mark.req("ENG-17")
+def test_n2_pair_split_across_two_cells_and_sound_shapes():
+    split = _cell_table(p("{% if show %}A"), p("B{% endif %}"))
+    assert codes(lint_structure(body_source(split), [])) == ["DOC025"]
+    # Same level across paragraphs (v3 style) and a {%tr%} pair across rows: fine.
+    same = p("{% if x %}") + p("Clause") + p("{% endif %}")
+    assert lint_structure(body_source(same), []) == []
+    rows = "<w:tbl>%s</w:tbl>" % "".join(
+        "<w:tr><w:tc>%s</w:tc></w:tr>" % p(t)
+        for t in ("Head", "{%tr if x %}", "Row", "{%tr endif %}")
+    )
+    assert lint_structure(body_source(rows), []) == []
+
+
+@pytest.mark.req("ENG-17")
+def test_n3d_two_optional_row_blocks_that_cover_every_row():
+    def row(t):
+        return "<w:tr><w:tc>%s</w:tc></w:tr>" % p(t)
+
+    table = "<w:tbl>%s</w:tbl>" % "".join(
+        row(t)
+        for t in (
+            "{%tr for a in xs %}",
+            "{{ a }}",
+            "{%tr endfor %}",
+            "{%tr for b in ys %}",
+            "{{ b }}",
+            "{%tr endfor %}",
+        )
+    )
+    (f,) = lint_structure(body_source(table), [])
+    assert f.code == "DOC008" and f.data["scope"] == "table"
+    assert [b["list"] for b in f.data["blocks"]] == ["xs", "ys"]
+    with_head = table.replace("<w:tbl>", "<w:tbl>" + row("Heading"), 1)
+    assert lint_structure(body_source(with_head), []) == []
+
+
+@pytest.mark.req("ENG-17")
+def test_n3e_text_in_a_nested_table_counts_for_the_row():
+    nested = "<w:tbl><w:tr><w:tc>%s</w:tc></w:tr></w:tbl>" % p("Fee: {{ fee }}")
+    table = "<w:tbl>%s</w:tbl>" % (
+        "<w:tr><w:tc>%s</w:tc><w:tc>%s%s</w:tc></w:tr>"
+        % (p("{%tr if show %}"), nested, p(""))
+        + "<w:tr><w:tc>%s</w:tc></w:tr>" % p("Row")
+        + "<w:tr><w:tc>%s</w:tc></w:tr>" % p("{%tr endif %}")
+    )
+    found = [f for f in lint_structure(body_source(table), []) if f.code == "DOC022"]
+    assert len(found) == 1 and found[0].data["scope"] == "row"
+
+
+def _docx_with_body(tmp_path, body: str) -> TemplateSource:
+    xml = (
+        '<?xml version="1.0"?><w:document %s><w:body>%s<w:sectPr/></w:body>'
+        "</w:document>" % (NS, body)
+    )
+    path = tmp_path / "t.docx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", xml)
+    return source_of(path)
+
+
+@pytest.mark.req("ENG-17")
+@pytest.mark.parametrize(
+    "inner, what",
+    [
+        ("<w:r><w:drawing/></w:r>", "a picture"),
+        ('<w:r><w:footnoteReference w:id="1"/></w:r>', "a footnote reference"),
+        ('<w:fldSimple w:instr=" PAGE "/>', "a field"),
+    ],
+)
+def test_f1_non_text_content_beside_a_block_tag(tmp_path, inner, what):
+    body = (
+        "<w:p><w:r><w:t>{%p if show %}</w:t></w:r>"
+        + inner
+        + "</w:p>"
+        + p("inner")
+        + p("{%p endif %}")
+    )
+    (f,) = lint_structure(_docx_with_body(tmp_path, body), [])
+    assert f.code == "DOC022" and f.data["content"] == what
+
+
+@pytest.mark.req("ENG-15")
+def test_f7_tag_in_another_part_is_doc020():
+    other = PartSource(
+        "word/numbering.xml",
+        Story.OTHER,
+        "",
+        rendered=False,
+        paragraphs=[ParagraphFacts(0, "word/numbering.xml#lvlText", "{{ n }}.")],
+    )
+    src = TemplateSource(path="t.docx", sha256="0" * 64, parts=[other])
+    (f,) = lint_structure(src, [])
+    assert f.code == "DOC020" and f.location.part == "word/numbering.xml"
+    assert "word/numbering.xml (word/numbering.xml#lvlText)" in f.message
+
+
+@pytest.mark.req("ENG-18")
+def test_lint_reports_custom_and_app_metadata_as_doc021():
+    findings = [
+        f
+        for f in lint_all(source_of(WE / "metadata/p7_src.docx"), [])
+        if f.code == "DOC021"
+    ]
+    items = {f.data["item"]: f.data["value"] for f in findings}
+    assert items["custom:ClientMatter"] == "HEL-0042"
+    assert items["custom:DocID"] == "ACTIVE/123456.1"
+    assert items["app:Company"] == "Helios Grid Pte Ltd"

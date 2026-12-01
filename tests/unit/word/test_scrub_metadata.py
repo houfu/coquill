@@ -40,9 +40,11 @@ def test_planted_client_identifiers_are_gone(tmp_path, name):
         assert item in result.removed
     assert "settings:attachedTemplate" in result.removed
     assert "settings:rsids" in result.removed
-    # Custom properties are reported for the author's decision, not removed.
-    assert result.reported["custom:DocID"] == "ACTIVE/123456.1"
-    assert result.reported["custom:ClientMatter"] == "HEL-0042"
+    # Custom properties (a DMS reference, a client matter number) are removed
+    # by default (coordinator ruling on PRD §5.3).
+    assert {"custom:DocID", "custom:ClientMatter"} <= set(result.removed)
+    custom = parts(out).get("docProps/custom.xml", b"")
+    assert b"HEL-0042" not in custom and b"ACTIVE/123456.1" not in custom
     # The input is never written; untouched parts are byte-identical.
     assert (META / name).read_bytes() == src.read_bytes()
     before, after = parts(src), parts(out)
@@ -79,8 +81,15 @@ def test_tagged_properties_and_keep_are_kept(tmp_path):
     assert b"Helios Grid Pte Ltd" in data["docProps/app.xml"]
     assert set(result.kept) == {"core:title", "core:creator", "app:Company"}
     # Kept items are not OUT010.
-    assert verify_scrubbed(out, result) == []
-    # Without the result's memory, they would be.
+    # Kept on purpose: reported as DOC021 notes, never silent; no OUT010.
+    kept = verify_scrubbed(out, result)
+    assert {f.code for f in kept} == {"DOC021"}
+    assert {f.data["item"] for f in kept} == {
+        "core:title",
+        "core:creator",
+        "app:Company",
+    }
+    # Without the result's memory, they would be OUT010.
     from coquill_engine.word.scrub import ScrubResult
 
     assert {f.data["item"] for f in verify_scrubbed(out, ScrubResult())} == {
@@ -227,3 +236,23 @@ def test_ox_save_is_faithful_and_deterministic(tmp_path):
         b"<?xml version='1.0' encoding='UTF-8' standalone='yes'?>"
     )
     assert b"<w:body>" in parts(a)["word/document.xml"]
+
+
+@pytest.mark.req("ENG-18")
+def test_custom_properties_scrubbed_by_default_unless_kept(tmp_path):
+    """Verifier finding 8: a never-authored template's DMS reference and
+    client matter number reached the output with `scrub ok`."""
+    out = tmp_path / "out.docx"
+    result = scrub(META / "p7_out.docx", out)
+    assert verify_scrubbed(out, result) == []
+    # The unscrubbed render reports both as OUT010.
+    left = verify_scrubbed(META / "p7_out.docx", result)
+    items = {f.data["item"] for f in left if f.code == "OUT010"}
+    assert {"custom:DocID", "custom:ClientMatter"} <= items
+    # Overlay keep names one: kept, and reported as DOC021.
+    kept_out = tmp_path / "kept.docx"
+    kept = scrub(META / "p7_out.docx", kept_out, keep=["custom:DocID"])
+    assert b"ACTIVE/123456.1" in parts(kept_out)["docProps/custom.xml"]
+    assert b"HEL-0042" not in parts(kept_out)["docProps/custom.xml"]
+    notes = verify_scrubbed(kept_out, kept)
+    assert [(f.code, f.data["item"]) for f in notes] == [("DOC021", "custom:DocID")]

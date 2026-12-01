@@ -80,6 +80,83 @@ def report_lines(report) -> list[str]:
     return lines
 
 
+def _short(value, n: int = 60) -> str:
+    text = str(value if value is not None else "")
+    text = text.replace("\n", " / ")
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def _around_difference(a: str, b: str) -> tuple[str, str]:
+    """Both strings cut to a window starting shortly before they differ."""
+    i = 0
+    while i < min(len(a), len(b)) and a[i] == b[i]:
+        i += 1
+    start = max(0, i - 20)
+    if start == 0:
+        return a, b
+    return "…" + a[start:], "…" + b[start:]
+
+
+def paragraph_label(plan, part: str | None, index) -> str:
+    if part is None:
+        return "package"
+    if index is None:
+        return part
+    stem = part.rsplit("/", 1)[-1].removesuffix(".xml")
+    story = "body" if stem == "document" else stem
+    return "%s/%s/%04d" % (plan.base_source_id, story, int(index))
+
+
+def invariant_failure(report, plan, what: str, limit: int = 6):
+    """InvariantFailed whose message says where (AUT-6): each failed check
+    with its part, paragraph id, expected and found; capped, then the file."""
+    from coquill_engine.errors import InvariantFailed
+
+    lines = []
+    for u in report.unplanned:
+        where = paragraph_label(plan, u.get("part"), u.get("paragraph"))
+        bits = ["%s at %s" % (u["check"], where)]
+        if u.get("kind"):
+            bits.append(str(u["kind"]))
+        exp, got = u.get("expected"), u.get("found")
+        if isinstance(exp, str) and isinstance(got, str):
+            exp, got = _around_difference(exp, got)
+        if "expected" in u:
+            bits.append("expected %r" % _short(exp))
+        if "found" in u:
+            bits.append("found %r" % _short(got))
+        lines.append("; ".join(bits))
+    for row in report.missing:
+        lines.append("plan row %s not found in the template" % row)
+    if not lines:
+        lines = [
+            "%s (%s): %s" % (c.name, c.part or "package", c.detail or "")
+            for c in report.checks
+            if c.status == "FAIL"
+        ]
+    shown = lines[:limit]
+    more = len(lines) - len(shown)
+    message = "%s fails the invariant check:\n  %s" % (what, "\n  ".join(shown))
+    if more:
+        message += "\n  (+%d more in %s)" % (more, INVARIANT)
+    return InvariantFailed(
+        message,
+        hint="the full report is %s" % INVARIANT,
+        details={
+            "failed": [c.name for c in report.checks if c.status == "FAIL"],
+            "missing": report.missing,
+            "unplanned": report.unplanned[:10],
+        },
+    )
+
+
+def verify_gate1(ws) -> None:
+    """Refuse a plan.json that is not the plan Gate 1 wrote (package H)."""
+    from coquill_engine.authoring import proposal
+
+    proposal.verify_plan(ws)
+
+
 def response(command: str, ws_id: str, stage_report, exit_code: int = 0) -> Response:
     from coquill_engine.schema.common import Mode
     from coquill_engine.schema.response import State
@@ -109,7 +186,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.authoring import invariant, tagger
     from coquill_engine.authoring import workspace as wsmod
     from coquill_engine.commands.author_intake import now_iso
-    from coquill_engine.errors import InvariantFailed, TagRefused, UsageError
+    from coquill_engine.errors import TagRefused, UsageError
     from coquill_engine.schema.authoring import StageReport
 
     if ctx.paths is None:
@@ -118,6 +195,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     failure: Exception | None = None
     with wsmod.open_workspace(ctx.paths, args.workspace, command="author tag") as ws:
         wsmod.require_ready(ws.record, "S4")
+        verify_gate1(ws)
         plan = load_plan(ws)
         base = base_path(ws, plan)
         out = ws.dir / TEMPLATE
@@ -153,15 +231,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             ws.record.stages["S4"].note = "invariant check failed"
             summary = report_lines(report)
             status = "blocked"
-            failure = InvariantFailed(
-                "the tagged template fails the invariant check",
-                hint=f"see {INVARIANT}; fix the plan and run `author tag` again",
-                details={
-                    "failed": [c.name for c in report.checks if c.status == "FAIL"],
-                    "missing": report.missing,
-                    "unplanned": report.unplanned[:10],
-                },
-            )
+            failure = invariant_failure(report, plan, TEMPLATE)
         stage_report = StageReport(
             stage="S4",
             status=status,

@@ -30,6 +30,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
         ctx.paths, args.workspace, command="author redline"
     ) as ws:
         wsmod.require_ready(ws.record, "S4")
+        at.verify_gate1(ws)
         plan = at.load_plan(ws)
         base = at.base_path(ws, plan)
         out = ws.dir / at.REDLINE

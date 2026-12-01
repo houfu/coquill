@@ -181,6 +181,12 @@ def accept(redline, out, plan, *, base=None, author: str = T.AUTHOR):
         pkg.set_xml(part, root)
     for part in COMMENT_PARTS:
         pkg.remove(part)
+    # a .rels part left with no relationship (e.g. the one make_redline had
+    # to create for its comments) is removed
+    for name in list(pkg.names()):
+        if name.endswith(".rels") and name != "_rels/.rels":
+            if not pkg.relationships_of_rels(name):
+                pkg.parts.pop(name, None)
     pkg.save(out)
     if base is not None:
         from coquill_engine.authoring import invariant

@@ -23,7 +23,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.authoring import workspace as wsmod
     from coquill_engine.commands import author_tag as at
     from coquill_engine.commands.author_intake import now_iso
-    from coquill_engine.errors import InvariantFailed, StateConflict, UsageError
+    from coquill_engine.errors import StateConflict, UsageError
     from coquill_engine.schema.authoring import StageReport
 
     if ctx.paths is None:
@@ -32,6 +32,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     failure = None
     with wsmod.open_workspace(ctx.paths, args.workspace, command="author accept") as ws:
         wsmod.require_ready(ws.record, "S4")
+        at.verify_gate1(ws)
         plan = at.load_plan(ws)
         base = at.base_path(ws, plan)
         source = (
@@ -72,14 +73,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             ws.record.stages["S4"].note = "accepted redline fails the invariant check"
             status = "blocked"
             summary = at.report_lines(report)
-            failure = InvariantFailed(
-                "the accepted redline fails the invariant check",
-                details={
-                    "failed": [c.name for c in report.checks if c.status == "FAIL"],
-                    "missing": report.missing,
-                    "unplanned": report.unplanned[:10],
-                },
-            )
+            failure = at.invariant_failure(report, plan, "the accepted redline")
         stage_report = StageReport(
             stage="S4",
             status=status,

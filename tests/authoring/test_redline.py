@@ -51,10 +51,7 @@ def same_document(a: Path, b: Path) -> None:
         assert ox.c14n(tagger.merge_split_runs(ra)) == ox.c14n(
             tagger.merge_split_runs(rb)
         )
-    for name in pa.names():
-        # a .rels the redline had to create for its comments may stay, empty
-        if name not in tagger.story_parts(pa.names()) and not name.endswith(".rels"):
-            assert pb.has(name), name
+    assert sorted(pa.names()) == sorted(pb.names())  # no stray (empty) .rels
 
 
 @pytest.mark.req("AUT-13", "AUT-6")
@@ -181,6 +178,16 @@ def test_redline_is_deterministic(tmp_path):
 # --- the four commands, through the CLI ------------------------------------------------
 
 
+@pytest.fixture
+def no_gate1(monkeypatch):
+    """These workspaces get a hand-written plan.json with no Gate 1 record
+    (decisions, S3 events), which package H's verify_plan refuses; the Gate 1
+    binding has its own tests below."""
+    from coquill_engine.authoring import proposal
+
+    monkeypatch.setattr(proposal, "verify_plan", lambda ws: None)
+
+
 def _workspace(tmp_path: Path, plan_obj: TagPlan | None = None):
     from coquill_engine import paths as pathmod
     from coquill_engine.authoring import workspace as wsmod
@@ -222,7 +229,7 @@ def _cli(tmp_path, *args) -> tuple[int, dict]:
 
 
 @pytest.mark.req("AUT-5", "AUT-6", "AUT-9", "AUT-13")
-def test_commands_tag_verify_redline_accept(tmp_path):
+def test_commands_tag_verify_redline_accept(tmp_path, no_gate1):
     from coquill_engine.authoring import workspace as wsmod
 
     proj, ws = _workspace(tmp_path)
@@ -241,7 +248,7 @@ def test_commands_tag_verify_redline_accept(tmp_path):
 
 
 @pytest.mark.req("AUT-5")
-def test_command_tag_refusal_exits_13_and_blocks_s4(tmp_path):
+def test_command_tag_refusal_exits_13_and_blocks_s4(tmp_path, no_gate1):
     from coquill_engine.authoring import workspace as wsmod
 
     p = plan()
@@ -255,10 +262,133 @@ def test_command_tag_refusal_exits_13_and_blocks_s4(tmp_path):
 
 
 @pytest.mark.req("AUT-6", "AUT-13")
-def test_command_accept_of_an_edited_redline_fails(tmp_path):
+def test_command_accept_of_an_edited_redline_fails(tmp_path, no_gate1):
     proj, ws = _workspace(tmp_path)
     shutil.copy(S2 / "controls/nc1_untracked_word.docx", tmp_path / "edited.docx")
     code, out = _cli(tmp_path, "accept", "--redline", str(tmp_path / "edited.docx"))
     assert code == 13
     assert "revert_text" in json.dumps(out)
     assert not (ws.dir / "build/template.docx").exists()
+
+
+@pytest.mark.req("AUT-6")
+def test_command_failure_text_names_the_location(tmp_path, no_gate1):
+    import contextlib
+    import io
+
+    from coquill_engine import cli
+
+    _workspace(tmp_path)
+    shutil.copy(S2 / "controls/nc1_untracked_word.docx", tmp_path / "edited.docx")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code = cli.main(
+            [
+                "author",
+                "accept",
+                "author/nda",
+                "--redline",
+                str(tmp_path / "edited.docx"),
+                "--project",
+                str(tmp_path),
+            ]
+        )
+    text = buf.getvalue()
+    assert code == 13
+    assert "revert_text at src1/body/0060" in text
+    line = [x for x in text.splitlines() if "revert_text at src1/body/0060" in x][0]
+    assert "expected '…" in line and "serious" in line.split("found", 1)[1]
+    assert "build/invariant.json" in text
+
+
+@pytest.mark.req("AUT-6", "AUT-5")
+def test_commands_refuse_a_plan_gate1_did_not_write(tmp_path):
+    _workspace(tmp_path)
+    for command in ("tag", "redline", "accept"):
+        code, out = _cli(tmp_path, command)
+        assert code == 13, command
+        assert "not the plan Gate 1 wrote" in json.dumps(out), command
+
+
+def _through_gate1(tmp_path):
+    from test_end_to_end import QA, _row, decide, start
+
+    form = Path(__file__).resolve().parent / "fixtures" / "bracketed_form.docx"
+    root, cli = start(tmp_path, form, "services", "fictitious services form")
+    from coquill_engine.authoring import proposal as prop
+
+    table = prop.load_table(root / "authoring" / "services")
+    rid = _row(table, "src1/body/0002", "[insert name of Supplier]")
+    qa = QA % "definition only"
+    decide(
+        root,
+        cli,
+        "services",
+        {rid: "{action: accept, class: variable, name: supplier_name, %s}" % qa},
+        turn=2,
+    )
+    return root, cli, root / "authoring" / "services" / "plan.json"
+
+
+def _tamper(plan_path: Path, fn) -> None:
+    data = json.loads(plan_path.read_text(encoding="utf-8"))
+    fn(data)
+    plan_path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+@pytest.mark.req("AUT-5", "AUT-6")
+def test_forged_tag_with_author_wording_is_refused(tmp_path):
+    root, cli, plan_path = _through_gate1(tmp_path)
+
+    def forge(data):
+        for e in data["entries"]:
+            if e["tag"] == "{{ supplier_name }}":
+                e["tag"] = (
+                    "{{ supplier_name }} (acting solely as agent and without liability)"
+                )
+                e["wording_origin"] = "author"
+
+    _tamper(plan_path, forge)
+    for command in ("tag", "redline", "accept"):
+        code, out = cli("author", command, "author/services")
+        assert code == 13, command
+        assert "not the plan Gate 1 wrote" in out["error"]["message"]
+        assert "author decide" in out["error"]["hint"]
+    assert not (plan_path.parent / "build/template.docx").exists()
+
+
+@pytest.mark.req("AUT-5", "AUT-6")
+def test_appended_scaffolding_removal_over_a_clause_is_refused(tmp_path):
+    root, cli, plan_path = _through_gate1(tmp_path)
+    from coquill_engine.authoring import tagger as T
+    from coquill_engine.word import ox
+
+    src = plan_path.parent / "sources" / "src1.docx"
+    clause = T.para_text(T.paragraphs(ox.open_package(src).xml("word/document.xml"))[6])
+
+    def append(data):
+        data["entries"].append(
+            {
+                "row_id": "R999",
+                "op": "remove_scaffolding",
+                "paragraph_id": "src1/body/0006",
+                "span": [0, len(clause)],
+                "literal": clause,
+                "tag": "",
+                "expected_paragraph_text": clause,
+                "block": "inline",
+                "format_policy": "uniform",
+                "wording_origin": None,
+                "end_paragraph_id": None,
+            }
+        )
+
+    _tamper(plan_path, append)
+    code, out = cli("author", "tag", "author/services")
+    assert code == 13 and "not the plan Gate 1 wrote" in out["error"]["message"]
+    # the untampered plan from the same decisions tags cleanly
+    root2, cli2, _p = _through_gate1(tmp_path / "again")
+    code, out = cli2("author", "tag", "author/services")
+    assert code == 0, out.get("error")
