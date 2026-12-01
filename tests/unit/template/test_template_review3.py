@@ -302,3 +302,64 @@ def test_rc7_accept_untyped_field_unifies_to_text():
     assert "TPL027" not in codes(c)
     c = compile_text("{% if parties|length == n %}x{% endif %}")
     assert c.fields["n"].type.value == "number" and "TPL027" not in codes(c)
+
+
+# DESIGN §25 -----------------------------------------------------------------
+
+
+@pytest.mark.req("ENG-1", "ENG-2")
+@pytest.mark.parametrize(
+    "paragraphs,ov",
+    [
+        (
+            [
+                "{% if tier == 'gold' %}GOLD{% else %}OTHER{% endif %}",
+                "{% if tier != '' %}Tier: {{ tier }}{% endif %}",
+            ],
+            None,
+        ),
+        (["{% if tier == 'gold' %}GOLD{% elif tier == '' %}NONE{% endif %}"], None),
+        (["{% if tier in ['', 'gold'] %}G{% endif %}"], None),
+        (
+            ["{% if tier == 'gold' %}GOLD{% else %}OTHER{% endif %}"],
+            "rules:\n  - {id: r, check: \"tier != ''\", message: m}\n",
+        ),
+    ],
+)
+def test_rd1_empty_string_does_not_stop_a_choice(paragraphs, ov):
+    c = compile_text(*paragraphs, overlay=overlay(ov) if ov else None)
+    spec = c.fields["tier"]
+    assert spec.type.value == "choice"
+    assert [ch.key for ch in spec.choices] == ["gold", "other"]
+
+
+@pytest.mark.req("ENG-1")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{% if tier %}x{% endif %}{% if tier != '' %}y{% endif %}",
+        "{% if tier != '' %}y{% endif %}",
+        "{% if tier in [''] %}y{% endif %}",
+    ],
+)
+def test_rd1_empty_string_with_a_truth_test_or_alone_is_text(text):
+    c = compile_text(text)
+    assert c.fields["tier"].type.value == "text"
+    assert c.fields["tier"].choices == []
+
+
+@pytest.mark.req("ENG-1", "ENG-2")
+def test_rd3_iso_against_a_date_field_is_allowed():
+    c = compile_text("{% if start_date|iso == end_date %}SAME{% endif %}")
+    assert "TPL027" not in codes(c)
+    assert c.fields["end_date"].type.value == "date"
+    c = compile_text("{% if start_date|iso == '2026-01-02' %}x{% endif %}")
+    assert "TPL027" not in codes(c)
+    # other text-class results against a non-text field stay TPL027
+    ov = overlay("fields:\n  year: {type: number}\n")
+    c = compile_text(
+        "{% if signing_date|date('yyyy') == year %}x{% endif %}", overlay=ov
+    )
+    assert "TPL027" in codes(c)
+    c = compile_text("{% if start_date|date('yyyy') == end_date %}x{% endif %}")
+    assert "TPL027" in codes(c)

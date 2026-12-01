@@ -52,10 +52,6 @@ TIER_BODY = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD1: a `!= ''` beside `== 'gold'` turns the choice into text, so `Gold` prints OTHER",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rd1_a_field_tested_with_gold_and_not_empty_is_a_choice(tmp_path):
     """RD1 `tier == 'gold'` beside `tier != ''`, tier optional: `tier` is a choice and the answer `Gold` prints GOLD."""
@@ -73,10 +69,6 @@ ELIF_BODY = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD1: an `elif tier == ''` makes the field text, so `Gold` prints OTHER",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rd1_an_elif_on_empty_keeps_the_choice(tmp_path):
     """RD1 with `{% elif tier == '' %}` in the chain, `Gold` prints GOLD."""
@@ -102,10 +94,6 @@ RULE_OV = (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD1: an overlay rule `tier != ''` turns the template's choice into text",
-)
 @pytest.mark.req("ENG-3", "ENG-4")
 def test_rd1_an_overlay_rule_on_empty_keeps_the_choice(tmp_path):
     """RD1 with an overlay rule `check: "tier != ''"` beside the template test, `Gold` prints GOLD."""
@@ -152,10 +140,6 @@ ISO_BODY = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RD3: `x|iso == date_field` is refused as TPL027 although a date equals its ISO string",
-)
 @pytest.mark.req("ENG-4", "ENG-10")
 def test_rd3_iso_against_a_date_field_is_allowed(tmp_path):
     """RD3 `{% if start_date|iso == end_date %}`, both 1 March 2026: lint has no TPL027 and SAME prints."""

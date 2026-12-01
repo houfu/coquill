@@ -165,6 +165,7 @@ class _Usage:
     filtered: bool = False  # used through a filter (|upper, |date...)
     compared: bool = False  # in a comparison (==, !=, <, <=, >, >=, in)
     cmp_other: bool = False  # a comparison other than ==/!=/in vs a string
+    empty_cmp: bool = False  # compared with '' (§25: no type claim)
     # fixed-by-use claims (tier 2)
     iterated: bool = False
     list_join: bool = False  # |join on the bare name
@@ -813,10 +814,11 @@ class _Compiler:
             if y is not None and y[0] == "const":
                 self.literal_vs_term(x, y[1], loc)
                 if y[1] == "" and op in ("==", "!=") and x and x[0] == "node":
-                    # §24 RC1/RC2: text unless something else types it; never
-                    # a boolean or a choice; a skipped value equals '' so no
-                    # TPL026 is needed for this comparison
-                    x[1].cmp_other = True
+                    # §25 RD1: claims nothing about the type and does not stop
+                    # other tests from typing it; only a bare truth test
+                    # beside it stays text. A skipped value equals '' (§24
+                    # RC2), so no TPL026 is needed for this comparison.
+                    x[1].empty_cmp = True
                     continue
             if x is None or x[0] != "node":
                 continue
@@ -871,6 +873,8 @@ class _Compiler:
             elif isinstance(v, str):
                 if v != "":  # §23 RB8: never a choice key
                     u.str_lits.setdefault(v, []).append(loc)
+                else:
+                    u.empty_cmp = True
             elif isinstance(v, (int, float)):
                 u.numeric = True
                 u.cmp_other = True
@@ -1270,12 +1274,19 @@ def _resolve_types(comp: _Compiler, overlay: Overlay | None) -> None:
         # step 3: no claim anywhere in the class
         us = [nodes[k] for k in members]
         compared = [u for u in us if u.compared]
-        if compared and not any(u.cmp_other for u in us):
+        if (
+            compared
+            and not any(u.cmp_other for u in us)
+            and any(u.str_lits for u in us)
+        ):
             ftype, src = FieldType.CHOICE, "template"
         elif comp.ordered_keys & set(members):
             # an ordered comparison between unclaimed fields: numbers (F9)
             ftype, src = FieldType.NUMBER, "template"
-        elif all(u.truth and not (u.printed or u.filtered or u.compared) for u in us):
+        elif all(
+            u.truth and not (u.printed or u.filtered or u.compared or u.empty_cmp)
+            for u in us
+        ):
             ftype, src = FieldType.BOOLEAN, "template"
         else:
             ftype, src = FieldType.TEXT, "default"
@@ -1288,6 +1299,8 @@ def _resolve_types(comp: _Compiler, overlay: Overlay | None) -> None:
         ok = (
             ftype
             in (FieldType.TEXT, FieldType.TEXT_BLOCK, FieldType.EMAIL, FieldType.CHOICE)
+            # §25 RD3: a date equals its ISO string (§5.2)
+            or (ftype is FieldType.DATE and src.endswith("|iso"))
             if cls == "text"
             else ftype in _NUMERIC_OK
         )
