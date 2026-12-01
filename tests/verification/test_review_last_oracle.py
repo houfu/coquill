@@ -267,10 +267,6 @@ def client_case(tmp_path, name, signature, help_text="", extra="", readme=None, 
 # ----------------------------------------------------------------------- RC3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC3: the leak search reads one run at a time, so a value split across runs is not found",
-)
 @pytest.mark.req("AUT-9", "ENG-18")
 def test_rc3_a_value_split_across_runs_is_a_leak(tmp_path):
     """RC3 `Signed for and on behalf of MERLION ROBO` + `TICS PTE LTD` (two runs) left in the template: freeze refuses (exit 13)."""
@@ -382,10 +378,6 @@ def test_rc4_twin_the_default_whole_paragraph_option_removes_it_when_false(tmp_p
 # ----------------------------------------------------------------------- RC5
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC5: freeze searches the staging folder only, so a README in the pack root is not read",
-)
 @pytest.mark.req("AUT-9", "ENG-18")
 def test_rc5_a_readme_naming_the_client_is_a_leak(tmp_path):
     """RC5 a README.md in templates/<pack>/ naming the client's whole value: freeze refuses (exit 13)."""
@@ -409,10 +401,6 @@ def test_rc5_twin_a_readme_with_ordinary_words_freezes(tmp_path):
 HELP = "e.g. Merlion; ask the Robotics authority"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="RC6: a leak_ack for one word overrules the whole finding, so the other word is let through",
-)
 @pytest.mark.req("AUT-9", "ENG-18")
 def test_rc6_an_ack_for_one_word_does_not_overrule_the_other(tmp_path):
     """RC6 help naming Merlion and Robotics with `leak_ack` for Robotics only: freeze still refuses, naming Merlion."""

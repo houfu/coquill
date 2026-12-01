@@ -798,3 +798,94 @@ def test_a_one_word_value_the_template_itself_says_is_not_a_leak(tmp_path):
         fixed={"the", "courts", "singapore"},
     )
     assert found == []
+
+
+def _docx_with_runs(path, runs: list[str]) -> None:
+    W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    body = "".join(f'<w:r><w:t xml:space="preserve">{r}</w:t></w:r>' for r in runs)
+    doc = (
+        f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{W}">'
+        f"<w:body><w:p>{body}</w:p></w:body></w:document>"
+    )
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", doc)
+
+
+@pytest.mark.req("AUT-8", "ENG-18")
+@pytest.mark.parametrize(
+    "runs",
+    [
+        ["Signed for and on behalf of MERLION ROBO", "TICS PTE LTD"],  # split
+        ["Signed for and on behalf of MERLION ROBOTICS PTE LTD"],  # one run
+    ],
+)
+def test_a_value_split_across_runs_is_found(tmp_path, runs):
+    """RC3: the template's text is read paragraph by paragraph with the runs
+    joined, so a split value (and an upper-case copy) is found."""
+    from coquill_engine.authoring.freeze import Guarded, leak_check
+
+    root = tmp_path / "pack"
+    root.mkdir()
+    _docx_with_runs(root / "t.docx", runs)
+    found = leak_check(
+        root, [Guarded("Merlion Robotics Pte. Ltd.", "src1", "R004")], fixed=set()
+    )
+    assert [f["file"] for f in found] == ["t.docx:word/document.xml"]
+
+
+@pytest.mark.req("AUT-8")
+def test_split_runs_without_a_value_pass(tmp_path):
+    from coquill_engine.authoring.freeze import Guarded, leak_check
+
+    root = tmp_path / "pack"
+    root.mkdir()
+    _docx_with_runs(root / "t.docx", ["Signed for and on behalf of the ", "Supplier"])
+    assert (
+        leak_check(root, [Guarded("Merlion Robotics", "src1", "R004")], fixed=set())
+        == []
+    )
+
+
+@pytest.mark.req("AUT-8")
+def test_a_readme_in_the_pack_root_is_searched(tmp_path):
+    """RC5: every file freeze keeps in the pack root is searched; a readme
+    naming the client blocks, an ordinary one stays."""
+    from coquill_engine.errors import FreezeBlocked
+
+    paths, ws = proved(tmp_path)
+    root = paths.templates / "nda"
+    root.mkdir()
+    (root / "README.md").write_text("Made for Helios Grid Pte. Ltd.\n")
+    with pytest.raises(FreezeBlocked) as exc:
+        do_freeze(ws)
+    assert "README.md" in exc.value.message
+    (root / "README.md").write_text("A mutual NDA for two companies.\n")
+    assert do_freeze(ws).status == "ready"
+    assert (root / "README.md").is_file()
+
+
+@pytest.mark.req("AUT-8")
+def test_a_leak_ack_overrules_only_the_word_it_names():
+    """RC6: an entry naming one matching word leaves the finding standing
+    while another word is not overruled; naming the value or every word
+    overrules it."""
+    from coquill_engine.authoring.freeze import apply_leak_acks
+
+    finding = {
+        "file": "coquill.yaml",
+        "matching": ["merlion", "robotics"],
+        "value": "Merlion Robotics Pte. Ltd.",
+        "source_id": "src1",
+        "origin": "R004",
+    }
+    left, done = apply_leak_acks([finding], [{"value": "Robotics", "reason": "x"}])
+    assert [f["matching"] for f in left] == [["merlion"]] and done == []
+    left, done = apply_leak_acks(
+        [finding],
+        [{"value": "Robotics", "reason": "x"}, {"value": "Merlion", "reason": "y"}],
+    )
+    assert left == [] and done[0]["reason"] == "x; y"
+    left, done = apply_leak_acks(
+        [finding], [{"value": "Merlion Robotics Pte. Ltd.", "reason": "z"}]
+    )
+    assert left == [] and done[0]["reason"] == "z"

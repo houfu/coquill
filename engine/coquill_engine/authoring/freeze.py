@@ -300,26 +300,75 @@ def _needles(
     return phrases, sorted(set(tokens)), digit_run, amount
 
 
-def _file_texts(pack_dir: Path) -> list[tuple[str, str, str]]:
+_STORY_PART = re.compile(
+    r"^word/(document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$"
+)
+
+
+def _story_text(raw: bytes) -> str:
+    """A story part's text paragraph by paragraph, runs joined (DESIGN §24):
+    a value split across runs reads as one word, as ``fixed_words`` reads it."""
+    from coquill_engine.word.text import all_paragraphs, paragraph_text, parse
+
+    return "\n".join(paragraph_text(p) for p in all_paragraphs(parse(raw)))
+
+
+def _file_texts(
+    pack_dir: Path, extra: list[tuple[str, Path]] = ()
+) -> list[tuple[str, str, str]]:
     """(relative file name, text, markup) for every pack file except the
-    engine's generated tests; a .docx gives one entry per part, with the
-    unescaped markup (attribute values: alt text, link targets) apart."""
+    engine's generated tests, plus ``extra`` (other files kept in the pack
+    root: a readme); a .docx gives one entry per part, with the unescaped
+    markup (attribute values: alt text, link targets) apart."""
+    files = [
+        (p.relative_to(pack_dir).as_posix(), p)
+        for p in sorted(pack_dir.rglob("*"))
+        if p.is_file()
+    ] + list(extra)
     out = []
-    for path in sorted(p for p in pack_dir.rglob("*") if p.is_file()):
-        rel = path.relative_to(pack_dir).as_posix()
+    for rel, path in files:
         if path.name.startswith(GENERATED):
             continue  # the engine's fictitious sample vocabulary only
         if path.suffix.lower() == ".docx":
             with zipfile.ZipFile(path) as z:
                 for name in sorted(z.namelist()):
-                    raw = z.read(name).decode("utf-8", "replace")
-                    if name.endswith((".xml", ".rels")):
+                    data = z.read(name)
+                    raw = data.decode("utf-8", "replace")
+                    if _STORY_PART.match(name):
+                        try:
+                            text = _story_text(data)
+                        except Exception:  # noqa: BLE001 - not XML: as plain text
+                            text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+                        out.append((f"{rel}:{name}", text, html.unescape(raw)))
+                    elif name.endswith((".xml", ".rels")):
                         text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
                         out.append((f"{rel}:{name}", text, html.unescape(raw)))
                     else:
                         out.append((f"{rel}:{name}", raw, ""))
         else:
             out.append((rel, path.read_bytes().decode("utf-8", "replace"), ""))
+    return out
+
+
+def kept_root_files(pack_root: Path) -> list[tuple[str, Path]]:
+    """Files freeze leaves in the pack root besides what it writes: anything
+    other than the template, ``coquill.yaml``, ``tests/`` (carried into the
+    staging copy), ``versions/`` and the ``.coquill`` cache. A readme."""
+    if not pack_root.is_dir():
+        return []
+    out = []
+    for p in sorted(pack_root.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(pack_root)
+        top = rel.parts[0]
+        if top in ("versions", ".coquill", "tests"):
+            continue
+        if len(rel.parts) == 1 and (
+            p.suffix.lower() == ".docx" or p.name == "coquill.yaml"
+        ):
+            continue
+        out.append((rel.as_posix(), p))
     return out
 
 
@@ -336,11 +385,16 @@ def _numbers(text: str) -> set[str]:
     }
 
 
-def leak_check(pack_dir: Path, guarded: list[Guarded], fixed: set[str]) -> list[dict]:
+def leak_check(
+    pack_dir: Path,
+    guarded: list[Guarded],
+    fixed: set[str],
+    extra: list[tuple[str, Path]] = (),
+) -> list[dict]:
     """Findings: {file, matching, value, source_id, origin}."""
     prepared = [(g, *_needles(g, fixed)) for g in guarded]
     findings = []
-    for name, text, markup in _file_texts(pack_dir):
+    for name, text, markup in _file_texts(pack_dir, extra):
         hay = f" {norm(text)} "
         full = f" {norm(text + ' ' + markup)} " if markup else hay
         runs = [r for r in _digit_runs(text) if len(r) >= 6]
@@ -365,15 +419,30 @@ def leak_check(pack_dir: Path, guarded: list[Guarded], fixed: set[str]) -> list[
     return findings
 
 
+def _as_written(finding: dict) -> list[str]:
+    """The matching words as the source writes them (``merlion`` ->
+    ``Merlion``), so the refusal names what is left to remove."""
+    value = finding["value"]
+    out = []
+    for m in finding["matching"]:
+        hit = re.search(
+            r"(?i)(?<![\w])" + r"\W+".join(map(re.escape, m.split())) + r"(?![\w])",
+            value,
+        )
+        out.append(hit.group(0) if hit else m)
+    return out
+
+
 def mask(value: str) -> str:
     return value[:2] + "…" + value[-1:] if len(value) > 4 else value[:1] + "…"
 
 
 def apply_leak_acks(findings: list[dict], acks) -> tuple[list[dict], list[dict]]:
     """AWAITING THE OWNER'S CONFIRMATION (DESIGN §12.7a): the author may
-    overrule a finding in the freeze body, ``leak_ack: [{value, reason}]``,
-    one entry per finding (matched on the guarded value or on a matching
-    word). Returns (findings still blocking, acknowledged findings with the
+    overrule a finding in the freeze body, ``leak_ack: [{value, reason}]``.
+    An entry naming the guarded value overrules the finding; an entry
+    naming a matching word removes only that word, and the finding stays
+    while any other matching word is left (DESIGN §24). Returns (findings still blocking, acknowledged findings with the
     reason). The one code path for this rule; remove it here to withdraw it."""
     from coquill_engine.errors import GrammarError
 
@@ -384,14 +453,19 @@ def apply_leak_acks(findings: list[dict], acks) -> tuple[list[dict], list[dict]]
     ):
         raise GrammarError("leak_ack is a list of {value, reason}")
     left, done = [], []
-    pool = list(acks)
+    named = {norm(str(a["value"])): str(a["reason"]) for a in acks}
     for f in findings:
-        keys = {norm(f["value"])} | {norm(m) for m in f["matching"]}
-        ack = next((a for a in pool if norm(str(a["value"])) in keys), None)
-        if ack is None:
-            left.append(f)
+        if norm(f["value"]) in named:  # the whole value is overruled
+            done.append(dict(f, reason=named[norm(f["value"])]))
+            continue
+        # An entry removes only the word it names (DESIGN §24): the finding
+        # stays while any other matching word is not overruled.
+        rest = [m for m in f["matching"] if norm(m) not in named]
+        if rest:
+            left.append(dict(f, matching=rest))
         else:
-            done.append(dict(f, reason=str(ack["reason"])))
+            reasons = sorted({named[norm(m)] for m in f["matching"]})
+            done.append(dict(f, reason="; ".join(reasons)))
     return left, done
 
 
@@ -623,7 +697,9 @@ def freeze(ws, *, by: str, version: str, now: str, leak_ack=None):
             f"source(s) ({', '.join(used)})"
         )
     leak_notes = [leak_line]
-    findings = leak_check(staging, guarded, fixed_words(template, ws))
+    findings = leak_check(
+        staging, guarded, fixed_words(template, ws), kept_root_files(pack_root)
+    )
     findings, acknowledged = apply_leak_acks(findings, leak_ack)
     if guarded and not findings:
         leak_notes = [
@@ -636,9 +712,15 @@ def freeze(ws, *, by: str, version: str, now: str, leak_ack=None):
             )
         ]
     if findings:
-        files = sorted({f["file"] for f in findings})
+        named = {}
+        for f in findings:
+            named.setdefault(f["file"], set()).update(_as_written(f))
         raise _blocked(
-            "a source value is in the pack: " + ", ".join(files),
+            "a source value is in the pack: "
+            + "; ".join(
+                f"{name} ({', '.join(sorted(words))})"
+                for name, words in sorted(named.items())
+            ),
             hint="remove the client's values from the listed files (use invented "
             "values), then freeze again",
             leaks=[
