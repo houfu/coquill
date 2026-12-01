@@ -111,7 +111,9 @@ print(json.dumps({
     for name in ("docxtpl", "jinja2", "markupsafe", "yaml", "typing_extensions"):
         assert origins[name].startswith(archive + "/"), (name, origins[name])
     assert origins["docx"].startswith(out["docx_dir"] + "/")
-    assert origins["lxml"].startswith(str(Path(__import__("lxml").__file__).parent))
+    # compare resolved paths: the environment may sit behind a symlink (/tmp on macOS)
+    lxml_home = Path(__import__("lxml").__file__).resolve().parent
+    assert str(Path(origins["lxml"]).resolve()).startswith(str(lxml_home))
     repo = str(Path(__file__).resolve().parents[2])
     for entry in out["path"]:
         assert not entry.startswith(repo + "/vendor"), entry

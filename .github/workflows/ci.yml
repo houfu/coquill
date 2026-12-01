@@ -7,10 +7,10 @@
 # whole pytest suite), black, the corpus scrub check, a real LibreOffice PDF
 # conversion, and plugin validation when the Claude CLI is available.
 #
-# STATUS: written and checked locally (YAML parsed, every command run on macOS
-# with Python 3.13). This workflow has NOT yet run on GitHub Actions, so the
-# Ubuntu runs, Python 3.11 and 3.12, and the LibreOffice job are unproven
-# until its first run.
+# STATUS: written and checked locally (YAML parsed, every command of the test
+# job run on macOS with Python 3.11, 3.12 and 3.13 from the locked
+# dependencies). This workflow has NOT yet run on GitHub Actions, so the
+# Ubuntu runs and the LibreOffice job are unproven until its first run.
 name: CI
 
 on:

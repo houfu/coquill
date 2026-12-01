@@ -34,7 +34,7 @@ Stage 1 exits when all of these hold.
 | Protocol and job file | Done locally | Two verification passes and the code reviews. T3 met; 290 random kills with no torn file or lost answer; a body gives the same job in any line order, tested by shuffling every shipped answers file | None known. T2 and T4a are measured with a byte estimate |
 | Authoring code | Done locally | Two verification passes and the code reviews. S0 to S7 run end to end on a blank form, a precedent pair and an adopted template; Gate 1, the tagger, the invariant check, S6 by source kind (§12.6a) and the leak check (§12.7a, §23, §24) hold | None known |
 | Upgrade path | Done locally | `migrate` on the spike 1 pack renders `word/document.xml` byte-identical to v3; `adopt` takes the Bonterms NDA to ready; Markdown and HTML packs refused | None |
-| Model-free CI | Not done | Layers 1 to 3, goldens, T1 byte proxy and the removed-file check pass locally | The workflow has never run (nothing is pushed). Plugin validation is deferred to Stage 3 with the v4 manifest (PKG-1) |
+| Model-free CI | Not done | Every step of the workflow's test job was run by hand on macOS under Python 3.11, 3.12 and 3.13 from the locked dependencies: vendored pins checked, archive built (byte-identical under 3.11 and 3.12), whole suite, black, corpus scrub check. Under 3.11 and 3.12 the suite gave 2,665 passed and 1 failed; the failure was a test comparing unresolved paths in a scratch environment under `/tmp`, fixed and passing | The workflow itself has never run (nothing is pushed), so Ubuntu and the real LibreOffice PDF job are unproven. Plugin validation is deferred to Stage 3 with the v4 manifest (PKG-1) |
 | Built archive | Done locally | Reproducible; 5 companion files, 2.99 MB; `fill`, an interview and authoring run from the archive with only lxml | Claude cloud session, Claude Code as host, Copilot Cowork (check 15) |
 
 "None known" is not "none". The find rate of the code review passes did not fall until the scope was
@@ -132,8 +132,8 @@ apart from its entry path, and the commands not named in the history below. The 
 were not read by a reviewer after they were applied. Two are byte-identical to patches the reviewer
 trialled; the third (paragraphs with no container) was checked by running the reviewer's probes on the
 tree before the patch and after it: every table-cell and body case is unchanged, and only the footnote
-case differs, back to what it was before the round. The engine compiles and every module imports under
-Python 3.11; the suite itself has only run under 3.13 here.
+case differs, back to what it was before the round. The whole suite was then run
+under Python 3.11, 3.12 and 3.13.
 
 ## Suspected, not confirmed
 
@@ -159,7 +159,7 @@ file, or did not try. They are not fixed and not tested. They belong with decisi
 
 ## Owed outside this machine
 
-- CI on GitHub: Ubuntu, Python 3.11 and 3.12, real LibreOffice PDF conversion, the skill validator.
+- CI on GitHub: Ubuntu, real LibreOffice PDF conversion (LibreOffice is not installed on this machine, so the PDF test skips here), the skill validator. Python 3.11 and 3.12 were run locally on macOS.
 - A real PowerShell run of the `--in` file transport (ENG-19).
 - Microsoft Word opening the redline and the rendered probes (check 10, Stage 2 gate).
 - The Open XML SDK validator (not set up).
