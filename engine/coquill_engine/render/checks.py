@@ -256,74 +256,25 @@ def _not_evaluable(names: list[str], res: Any) -> bool:
     return False
 
 
-def _rule_inputs(rule: Any, compiled: CompiledTemplate) -> set[str]:
-    """Top-level names a rule reads, computed values expanded to theirs."""
-    todo = list(rule.check.names) + (list(rule.when.names) if rule.when else [])
-    seen: set[str] = set()
-    while todo:
-        root = todo.pop().split(".", 1)[0].split("[", 1)[0]
-        if root in seen:
-            continue
-        seen.add(root)
-        comp = compiled.computed.get(root)
-        if comp is not None:
-            todo.extend(comp.expr.names)
-    return {n for n in seen if n not in compiled.computed}
-
-
-def _entries(job: JobFile, name: str) -> list[ValueEntry]:
-    out = [job.scalars[name]] if name in job.scalars else []
-    for item in job.lists.get(name, []):
-        out.extend(item.fields.values())
-    return out
+def _type_name(name: str, compiled: CompiledTemplate) -> str:
+    root = name.split(".", 1)[0].split("[", 1)[0]
+    if root in compiled.fields:
+        return compiled.fields[root].type.value
+    comp = compiled.computed.get(root)
+    if comp is not None:
+        return comp.type.value if comp.type else "computed"
+    return "unknown"
 
 
 def ack_covers(job: JobFile, rule: Any, compiled: CompiledTemplate) -> bool:
-    """An acknowledgement covers the rule at the values it was given
-    against: when any value the rule reads differs from the basis stored on
-    the acknowledgement (``job.apply.ack_basis``), the rule needs
-    acknowledging again. An ack with no stored basis (an older job file)
-    falls back to the log: a value changed by a later event outside the
-    acknowledging turn lapses it."""
-    from coquill_engine.schema._base import to_jsonable
+    """An acknowledgement covers the rule at the values it was given against
+    (scalars, lists by value, computed values with their inputs); when any of
+    them has changed since, the rule needs acknowledging again. The basis and
+    the comparison are package F's (``job.apply.ack_holds``), so the
+    interview and the render cannot disagree."""
+    from coquill_engine.job.apply import ack_holds
 
-    acks = [a for a in job.acks if a.rule_id == rule.id]
-    if not acks:
-        return False
-    ack = acks[-1]
-    event = next(
-        (
-            e
-            for e in reversed(job.events)
-            if e.kind == "rule_ack"
-            and (e.data.get("rule_id") or e.data.get("rule")) == rule.id
-        ),
-        None,
-    )
-    names = _rule_inputs(rule, compiled)
-    from coquill_engine.job.apply import ack_basis
-
-    stored = ack_basis(job, rule.id)  # F: the values the ack was given against
-    if isinstance(stored, dict):
-        for n in sorted(set(stored) | names):
-            entry = job.scalars.get(n)
-            now = (
-                (entry.value if entry is not None else None)
-                if n not in job.lists
-                else to_jsonable(job.lists.get(n))
-            )
-            if stored.get(n) != now:
-                return False
-        return True
-    if event is None:
-        return True  # no log to compare against (an imported job): trust it
-    for n in names:
-        for e in _entries(job, n):
-            if ack.turn is not None and e.turn == ack.turn:
-                continue  # set in the same message as the acknowledgement
-            if e.seq > event.seq:
-                return False
-    return True
+    return ack_holds(job, compiled, rule.id)
 
 
 def evaluate_rules(
@@ -354,8 +305,29 @@ def evaluate_rules(
                 ):
                     continue
             t = truth(rule.check, res.context, answered=res.answered)
-        except (TypeError, ArithmeticError, PendingGate):
-            continue  # e.g. ordering a skipped value: not evaluated
+        except PendingGate:
+            continue  # a pending value: not evaluated yet
+        except (TypeError, ArithmeticError, ValueError) as exc:
+            # A rule that cannot be evaluated is a refusal, never a pass or
+            # a skip: name the rule, the fields and their types.
+            typed = {n: _type_name(n, compiled) for n in dict.fromkeys(names)}
+            findings.append(
+                make(
+                    "RUL001",
+                    subject=rule.id,
+                    severity=Severity.ERROR,
+                    message=(
+                        f"rule {rule.id} cannot be checked: "
+                        + ", ".join(f"{n} ({t})" for n, t in typed.items())
+                        + " cannot be compared or combined; fix the pack"
+                    ),
+                    rule=rule.id,
+                    fields=list(typed),
+                    types=typed,
+                    evaluation_error=f"{type(exc).__name__}: {exc}",
+                )
+            )
+            continue
         if t is not Truth.FALSE:
             continue
         findings.append(

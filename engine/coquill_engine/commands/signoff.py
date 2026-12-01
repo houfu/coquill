@@ -62,13 +62,81 @@ def parse_signoff_body(text: str) -> str | None:
     return name
 
 
+def _ends_with_end(buf: bytes) -> bool:
+    lines = [ln for ln in buf.replace(b"\r", b"\n").split(b"\n") if ln.strip()]
+    return bool(lines) and lines[-1].strip() == b"!end"
+
+
+def read_stdin_bounded(
+    stdin, *, allow_silent: bool, wait: float | None = None
+) -> bytes:
+    """Read a body from stdin without ever waiting without limit.
+
+    * Nothing at all within ``wait`` seconds (the interview commands' bound,
+      ``commands.setvals.STDIN_WAIT_SECONDS``): refused (exit 5), or an empty
+      body when ``allow_silent`` (``--by`` was given).
+    * Data keeps arriving in pieces: each piece gets the same ``wait``.
+    * As soon as the body read so far ends with a ``!end`` line, reading
+      stops: the writer need not close the stream (no wait for end-of-file).
+    * End-of-file ends the body as usual.
+    Where readiness cannot be told (Windows, no file descriptor) this falls
+    back to the plain read."""
+    import os
+
+    from coquill_engine.commands.setvals import STDIN_WAIT_SECONDS
+    from coquill_engine.job import setgrammar
+
+    wait = STDIN_WAIT_SECONDS if wait is None else wait
+    if stdin is None:
+        return b""
+    try:
+        fd = stdin.fileno()
+        if os.name == "nt" or os.isatty(fd):
+            raise OSError("cannot poll")
+        import select
+    except (AttributeError, ValueError, OSError, ImportError):
+        raw, _ = setgrammar.read_body(stdin, None, inbox=None)
+        return raw
+    buf = b""
+    while True:
+        try:
+            ready, _, _ = select.select([fd], [], [], wait)
+        except (OSError, ValueError):
+            raw, _ = setgrammar.read_body(stdin, None, inbox=None)
+            return buf + raw
+        if not ready:
+            if buf:
+                return buf  # it stopped arriving: the parser judges it
+            if allow_silent:
+                return b""
+            raise InputRefused(
+                f"no body arrived on standard input within {wait:g} seconds; "
+                "nothing was recorded",
+                hint="send: by: <reviewer name>, then !end, in a quoted "
+                "here-document (or with --in <file>)",
+            )
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return buf  # end of file
+        buf += chunk
+        if len(buf) > setgrammar.MAX_BODY_BYTES:
+            from coquill_engine.errors import BodyTooLarge
+
+            raise BodyTooLarge("the body is too large")
+        if _ends_with_end(buf):
+            return buf
+
+
 def _reviewer(args: argparse.Namespace, ctx: RunContext, inbox: Path) -> str:
     from coquill_engine.job import setgrammar
     from coquill_engine.schema.common import FieldType
     from coquill_engine.values.normalise import normalise
 
     in_file = Path(args.in_file) if getattr(args, "in_file", None) else None
-    raw, _ = setgrammar.read_body(ctx.stdin, in_file, inbox=inbox)
+    if in_file is not None:
+        raw, _ = setgrammar.read_body(None, in_file, inbox=inbox)
+    else:
+        raw = read_stdin_bounded(ctx.stdin, allow_silent=bool(args.by))
     name = parse_signoff_body(setgrammar.decode(raw))
     if name is None:
         name = (args.by or "").strip() or None

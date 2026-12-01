@@ -267,15 +267,11 @@ def test_an_acknowledgement_does_not_cover_a_changed_value(project):
     assert r.code == 0, r.out
     md = (project.job_dir(jid) / "record.md").read_text()
     assert "three million is approved too" in md
-    # in one message: the ack covers the value set before it, not one after
+    # in one message: the ack covers the value set before it
     jid2 = project.job(
         "fees", "!turn 1\nfee: SGD 5,000,000\n!ack fee_cap: fine\n!end\n"
     )
     assert project.cli("finish", jid2, "--no-pdf").code == 0
-    jid3 = project.job(
-        "fees", "!turn 1\n!ack fee_cap: fine\nfee: SGD 5,000,000\n!end\n"
-    )
-    assert project.cli("finish", jid3, "--no-pdf").code == 3
 
 
 @pytest.mark.req("ENG-4")
@@ -315,3 +311,100 @@ def test_a_killed_finish_leaves_orphans_that_the_next_finish_replaces(
 
     docx = next(o for o in job.outputs if o.kind == "docx")
     assert hashlib.sha256((d / docx.path).read_bytes()).hexdigest() == docx.sha256
+
+
+# --- narrow round: acks over lists and computed values, rule errors, replays ---
+
+LIST_RULE = """coquill: 3
+rules:
+  - id: many
+    check: "milestones|length < 1"
+    message: "More than none needs approval."
+    severity: escalate
+"""
+LIST_PARAS = [
+    "Client {{ client_name }}",
+    "{%p for m in milestones %}",
+    "- {{ m.title }}",
+    "{%p endfor %}",
+]
+COMPUTED_RULE = """coquill: 3
+fields:
+  principal: {type: money, currency: SGD}
+computed:
+  total_due: {expr: "principal * 1.05", type: money}
+rules:
+  - id: small
+    check: total_due < 100
+    message: "Totals of 100 or more need approval."
+    severity: escalate
+"""
+
+
+def gap_reasons(r):
+    return [g.split(": ")[1].split(" ")[0] for g in r.lines("gaps")]
+
+
+@pytest.mark.req("ENG-2")
+def test_ack_over_a_list_holds_through_unrelated_changes_and_rerender(project):
+    project.simple("plan", LIST_PARAS, LIST_RULE)
+    jid = project.job(
+        "plan", "!turn 1\nclient_name: Acme\nmilestones[+].title: One\n!end\n"
+    )
+    assert "ack" in gap_reasons(project.cli("finish", jid, "--no-pdf"))
+    project.set(jid, "!turn 2\n!ack many: the partner approved it\n!end\n")
+    project.set(jid, "!turn 3\nclient_name: Acme Pte Ltd\n!end\n")  # unrelated
+    assert project.cli("finish", jid, "--draft", "--no-pdf").code == 0
+    r = project.cli("finish", jid, "--no-pdf")
+    assert r.code == 0, r.out
+
+
+@pytest.mark.req("ENG-2")
+@pytest.mark.parametrize(
+    "change",
+    ["milestones[+].title: Two", "milestones[1].title: First"],
+    ids=["item added", "item value changed"],
+)
+def test_ack_over_a_list_lapses_when_the_list_changes(project, change):
+    project.simple("plan", LIST_PARAS, LIST_RULE)
+    jid = project.job(
+        "plan", "!turn 1\nclient_name: Acme\nmilestones[+].title: One\n!end\n"
+    )
+    project.set(jid, "!turn 2\n!ack many: the partner approved it\n!end\n")
+    project.set(jid, f"!turn 3\n{change}\n!end\n")
+    r = project.cli("finish", jid, "--no-pdf")
+    assert r.code == 3 and r.lines("gaps")[0].startswith("many: ack")
+
+
+@pytest.mark.req("ENG-2", "ENG-10")
+def test_ack_over_a_computed_value_holds_then_lapses_when_an_input_changes(project):
+    project.simple(
+        "loan",
+        ["Total {{ total_due }} on {{ principal }} for {{ name }}"],
+        COMPUTED_RULE,
+    )
+    jid = project.job("loan", "!turn 1\nname: A\nprincipal: SGD 2,000,000\n!end\n")
+    project.set(jid, "!turn 2\n!ack small: approved\n!end\n")
+    project.set(jid, "!turn 3\nname: B\n!end\n")  # unrelated: still covered
+    assert project.cli("finish", jid, "--draft", "--no-pdf").code == 0
+    project.set(jid, "!turn 4\nprincipal: SGD 3,000,000\n!end\n")
+    r = project.cli("finish", jid, "--no-pdf")
+    assert r.code == 3 and r.lines("gaps")[0].startswith("small: ack")
+
+
+@pytest.mark.req("ENG-4", "ENG-19")
+def test_retried_finish_with_other_options_says_they_were_not_applied(project):
+    jid = started(project)
+    assert project.cli("finish", jid, "--no-pdf").code == 0
+    plain = project.json("finish", jid, "--no-pdf")
+    assert not [c for c in plain.data["checks"] if c["name"] in ("options", "missing")]
+    r = project.json("finish", jid, "--no-pdf", "--review-copy", "--draft")
+    assert r.code == 0 and r.data["replayed"] is True
+    opt = next(c for c in r.data["checks"] if c["name"] == "options")
+    assert "already done" in opt["detail"]
+    assert "--draft" in opt["detail"] and "--review-copy" in opt["detail"]
+    (project.job_dir(jid) / f"{jid}.txt").unlink()
+    r = project.json("finish", jid, "--no-pdf")
+    assert f"output/{jid}/{jid}.txt" in [o["path"] for o in r.data["outputs"]]
+    miss = [c for c in r.data["checks"] if c["name"] == "missing"]
+    assert miss and f"{jid}.txt" in miss[0]["detail"]

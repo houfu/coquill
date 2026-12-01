@@ -197,26 +197,69 @@ def last_render_outputs(job: JobFile) -> list[Any]:
     return found
 
 
+def missing_outputs(paths: Any, job: JobFile) -> list[str]:
+    """Outputs of the latest render no longer in the job folder."""
+    from coquill_engine import paths as P
+
+    d = P.job_dir(paths, job.job_id)
+    return [
+        rel(paths, d / o.path)
+        for o in last_render_outputs(job)
+        if not (d / o.path).is_file()
+    ]
+
+
 def output_infos(paths: Any, job: JobFile) -> list[OutputInfo]:
     """``outputs:`` lines for the latest render (and the record), for
-    ``finish`` replays and ``status <job>``."""
+    ``finish`` replays and ``status <job>``. A file deleted since keeps its
+    line (see :func:`missing_outputs` for the warning)."""
     from coquill_engine import paths as P
 
     d = P.job_dir(paths, job.job_id)
     infos = [
         OutputInfo(o.kind, rel(paths, d / o.path), o.draft)
         for o in last_render_outputs(job)
-        if (d / o.path).is_file()
     ]
     if infos and (d / "record.md").is_file():
         infos.append(OutputInfo("record", rel(paths, d / "record.md")))
     return infos
 
 
-def replay_done(paths: Any, job: JobFile, *, command: str) -> Response:
+def replay_done(
+    paths: Any,
+    job: JobFile,
+    *,
+    command: str,
+    draft: bool = False,
+    review_copy: bool = False,
+) -> Response:
     """``finish`` on a done job is a retry (PRD §5.2: retries are harmless):
-    the same outputs again, nothing rendered, nothing written."""
-    return Response(
+    the same outputs again, nothing rendered, nothing written. Options the
+    earlier finish did not have (``--draft``, ``--review-copy``) are not
+    applied, and the response says so; an output deleted since is named."""
+    extra: list[CheckResult] = []
+    unapplied = []
+    if draft:
+        unapplied.append("--draft")
+    if review_copy and not any(
+        o.kind == "review_docx" for o in last_render_outputs(job)
+    ):
+        unapplied.append("--review-copy")
+    if unapplied:
+        extra.append(
+            CheckResult(
+                "options",
+                "warn",
+                "the job is already done, so "
+                + " and ".join(unapplied)
+                + " were not applied; nothing was rendered",
+            )
+        )
+    for path in missing_outputs(paths, job):
+        extra.append(
+            CheckResult("missing", "fail", f"{path} has been deleted since the render")
+        )
+    resp = Response(
         state=State.DONE,
         mode=Mode.INTERVIEW,
         command=command,
@@ -231,10 +274,12 @@ def replay_done(paths: Any, job: JobFile, *, command: str) -> Response:
                 "already done: these are the outputs of the earlier finish; "
                 "nothing was rendered again",
             )
-        ],
+        ]
+        + extra,
         findings=list(job.warnings),
         deliver=deliver(paths, job),
     )
+    return resp
 
 
 _OUTPUT_SUFFIXES = (".docx", ".txt", ".pdf")
@@ -302,7 +347,9 @@ def finish_job(
     if job.status is JobStatus.CANCELLED:
         raise StateConflict(f"job {job.job_id} is cancelled; it cannot be rendered")
     if job.status is JobStatus.DONE:
-        return replay_done(paths, job, command=command)
+        return replay_done(
+            paths, job, command=command, draft=draft, review_copy=review_copy
+        )
     now = util.utc_now_iso()
     job_dir = P.job_dir(paths, job.job_id)
     recovered = remove_orphans(paths, job, compiled, now=now)
@@ -425,7 +472,13 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     check_job_id(args.job, "finish")
     with store.open_job(paths, args.job, command="finish") as job:
         if job.status is JobStatus.DONE:
-            return replay_done(paths, job, command="finish")
+            return replay_done(
+                paths,
+                job,
+                command="finish",
+                draft=bool(args.draft),
+                review_copy=bool(args.review_copy),
+            )
         events_before = len(job.events)
         try:
             pack, compiled = compile_for_job(paths, job, now=util.utc_now_iso())

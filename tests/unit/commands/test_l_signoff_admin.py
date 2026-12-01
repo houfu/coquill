@@ -223,3 +223,64 @@ def test_purge_removes_an_authoring_workspace(project):
     assert not ws.exists()
     assert project.cli("purge", "author/nda").code == 6
     assert project.cli("purge", "../etc").code == 2
+
+
+# --- signoff never waits without limit on stdin --------------------------------
+
+
+def _popen(project, *argv):
+    env = {k: v for k, v in os.environ.items() if k != "COQUILL_PROJECT"}
+    env.update(PYTHONPATH=os.pathsep.join([str(ENGINE), str(VENDOR)]), COQUILL_NOW=NOW)
+    return subprocess.Popen(
+        [sys.executable, "-B", "-m", "coquill_engine", *argv],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        cwd=project.root,
+    )
+
+
+@pytest.mark.req("GEN-10", "ENG-19")
+def test_signoff_on_an_idle_stdin_refuses_instead_of_waiting(project):
+    import time
+
+    jid = finished(project)
+    start = time.monotonic()
+    p = _popen(project, "signoff", jid)  # stdin open, nothing sent
+    try:
+        code = p.wait(timeout=20)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert code == 5 and time.monotonic() - start < 15
+    assert project.load(jid).signoff is None
+    q = _popen(project, "signoff", jid, "--by", "Arg Name")  # idle stdin + --by
+    try:
+        assert q.wait(timeout=20) == 0
+    finally:
+        if q.poll() is None:
+            q.kill()
+        q.stdin.close()
+    assert project.load(jid).signoff.by == "Arg Name"
+    p.stdin.close()
+
+
+@pytest.mark.req("GEN-10")
+def test_signoff_accepts_a_slow_body_in_pieces_without_waiting_for_eof(project):
+    import time
+
+    jid = finished(project)
+    p = _popen(project, "signoff", jid)
+    try:
+        p.stdin.write(b"by: Slow ")
+        p.stdin.flush()
+        time.sleep(3)
+        p.stdin.write(b"Reviewer\n!end\n")
+        p.stdin.flush()  # the stream stays open: no EOF is sent
+        assert p.wait(timeout=15) == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.stdin.close()
+    assert project.load(jid).signoff.by == "Slow Reviewer"

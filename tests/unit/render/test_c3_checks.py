@@ -180,3 +180,63 @@ def test_rules_reading_unanswered_or_skipped_values_are_not_evaluated(compiled):
     # once notes has a value the same rule is evaluated (and here fails)
     job = full(notes=entry("a", state=ValueState.SET))
     assert [f.subject for f in evaluate_rules(job, compiled)] == ["notes_order"]
+
+
+TYPED = """coquill: 3
+fields:
+  start_date: {type: date}
+  end: {type: text}
+  qty: {type: text}
+  cap: {type: number}
+rules:
+  - id: ends_after
+    check: end >= start_date
+    message: "The end must not be before the start."
+  - id: qty_cap
+    check: qty <= cap
+    message: "Too many."
+"""
+
+
+@pytest.mark.req("ENG-4", "ENG-2")
+def test_a_rule_that_cannot_be_evaluated_is_a_refusal_not_a_pass(tmp_path):
+    from coquill_engine.render.renderer import render_job
+    from coquill_engine.errors import IncompleteError
+
+    template = make_docx(
+        tmp_path / "r.docx", ["{{ start_date }} {{ end }} {{ qty }} {{ cap }}"]
+    )
+    compiled = compile_docx(template, TYPED, tmp=tmp_path)
+    job = job_with(
+        {
+            "start_date": "2026-01-01",
+            "end": "1 December 2025",
+            "qty": "500",
+            "cap": "10",
+        }
+    )
+    found = {f.subject: f for f in evaluate_rules(job, compiled)}
+    assert set(found) == {"ends_after", "qty_cap"}
+    f = found["ends_after"]
+    assert f.severity is Severity.ERROR
+    assert "end (text)" in f.message and "start_date (date)" in f.message
+    assert found["qty_cap"].data["types"] == {"qty": "text", "cap": "number"}
+    d = tmp_path / "out"
+    with pytest.raises(IncompleteError) as exc:
+        render_job(job, compiled, template, d, pdf=False)
+    assert {(g["field"], g["reason"]) for g in exc.value.details["gaps"]} == {
+        ("ends_after", "rule"),
+        ("qty_cap", "rule"),
+    }
+    # still "not evaluated" (decided from its names) when a value is unanswered
+    del job.scalars["end"]
+    assert "ends_after" not in {f.subject for f in evaluate_rules(job, compiled)}
+
+
+@pytest.mark.req("ENG-4", "ENG-2")
+def test_a_well_typed_rule_still_passes_and_fails(compiled):
+    assert evaluate_rules(full(end_date="2026-06-30"), compiled) == []
+    failed = evaluate_rules(full(end_date="2025-06-30"), compiled)
+    assert [(f.subject, f.severity) for f in failed] == [
+        ("end_after_start", Severity.ERROR)
+    ]
