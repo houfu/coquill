@@ -1939,8 +1939,8 @@ RD8). Each case below worked before §24's fixes and must work again, without re
   file that cannot be read as the format its name suggests (a `.docx` that is not a zip) is searched as
   plain bytes and never stops freeze.
 - **Whole-paragraph option in a sole paragraph (RD7; refines §24).** The block form is used only where
-  a paragraph may be removed. When the paragraph is the only one in its table cell, header, footer,
-  footnote or endnote, the option keeps the inline form (the paragraph stays, empty on the empty
+  a paragraph may be removed. When the paragraph is the only one in its table cell, header or footer
+  (footnotes and endnotes: see §26), the option keeps the inline form (the paragraph stays, empty on the empty
   branch), because Word requires a paragraph there.
 - **Other words on a form (RD8).** A whole-paragraph bracket on a blank form accepted as an option whose
   non-empty side is the author's own words (not the bracket's words) proves with either answer: S6
@@ -1952,3 +1952,31 @@ RD8). Each case below worked before §24's fixes and must work again, without re
 Recorded, not changed: a value split across two paragraphs or two table cells is still found by the
 tag-stripped search (a refusal the author can overrule); a kept root file named `coquill_generated_*`
 and a UTF-16 readme are not searched.
+
+## 26. Amendments after the second re-check (2026-12-02)
+
+Rules written before the fixes; pinned by `tests/verification/test_review_recheck2_oracle.py` (RE1 to
+RE3). The fixes for §25 went wider than their findings; these rules narrow them back.
+
+- **Rules and unknown values (RE1; overrides §5.3 for rules, narrows §25 "Rules and the empty
+  string").** A rule is evaluated only when every leaf of its `check` and `when` can be read: if any
+  leaf reads an unanswered, pending, skipped or closed value, the rule is not evaluated, whatever the
+  other leaves say. The one exception is a leaf that compares a skipped value with `''`, which is read
+  as the template reads it (§24). Three-valued logic is for gates; it is not applied to rules. So
+  `check: "has_renewal and renewal_notice_days >= 30"` does not fire when `has_renewal` is no and the
+  renewal field is closed. Whether such a rule should fire is an owner decision; the build keeps the
+  behaviour verified before §25.
+- **A reworded clause in a precedent (RE2; narrows §25 "Other words on a form").** S6 expects the
+  author's own words in place of the source's only where the source text is a form's bracket (the
+  source kind is `form`, or the literal is a bracket). An ordinary clause of a precedent that the author
+  reworded is still an UNEXPECTED deviation against that precedent (§12.6a), for the author to decide.
+- **Paragraphs with no container (RE3; narrows §25 "Whole-paragraph option in a sole paragraph").** The
+  paragraph model records a container for body, table-cell, header and footer paragraphs only. For a
+  paragraph with no recorded container (footnotes, endnotes, text boxes) the engine behaves as before
+  §25: the block form is used and Gate 1 makes no "every paragraph of its container" refusal. A sole
+  paragraph of a footnote accepted as a removable option is therefore still refused at S5 by lint, as
+  it always was; that is recorded as a residual.
+
+Recorded, not changed: the interview does not show an escalate rule on `x != ''` for an optional field
+until that field is skipped or answered, although `finish` reports it; and `x in ['', 'a']` on a skipped
+value is true in the template and unevaluated in a rule.
