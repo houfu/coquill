@@ -28,6 +28,7 @@ testpaths = [
     "tests/authoring",
     "tests/upgrade",
     "tests/build",
+    "tests/verification",
 ]
 markers = [
     "req(*ids): requirement IDs from the v4 PRD that this test covers, e.g. req(\"PKG-11\")",
