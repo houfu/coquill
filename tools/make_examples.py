@@ -141,7 +141,19 @@ def author_to_ready(project: Project, pack: str, provenance: str, answers: dict)
     draft = (project.root / "authoring" / pack / "overlay.draft.yaml").read_text(
         encoding="utf-8"
     )
-    project.run("author", "enrich", ws, stdin=draft + "!end\n")
+    sys.path[:0] = [str(REPO / "engine"), str(REPO / "vendor")]
+    from coquill_engine import yamlio
+
+    overlay = yamlio.load(draft)
+    # The author reviews the drafted overlay and accepts every default it
+    # carries (for a migrated pack these are the v2 config's own defaults).
+    defaults = sorted(
+        name
+        for name, spec in (overlay.get("fields") or {}).items()
+        if isinstance(spec, dict) and "default" in spec
+    )
+    body = {"overlay": overlay, "accept_defaults": defaults, "by": APPROVER}
+    project.run("author", "enrich", ws, stdin=yamlio.dump(body) + "!end\n")
     project.run("author", "prove", ws, stdin=_yaml_mapping("src1", answers))
     project.run(
         "author",
@@ -199,15 +211,7 @@ def consulting(project: Project) -> Path:
         (SPIKE1 / "pack" / "answers_merlion_robotics.json").read_text("utf-8")
     )
     author_to_ready(project, "consulting_agreement", CONSULTING_PROVENANCE, answers)
-    tidy(pack)
-    for case in ("merlion_robotics", "northwind_hospitality"):
-        add_case(
-            project,
-            pack,
-            case,
-            SPIKE1 / "pack" / f"answers_{case}.json",
-            docx_to_text(SPIKE1 / "v3_rendered" / f"{case}.docx"),
-        )
+    tidy(pack)  # freeze keeps the named cases written before adopt
     project.run("lint", "consulting_agreement")
     project.run("test", "consulting_agreement")
     return pack
