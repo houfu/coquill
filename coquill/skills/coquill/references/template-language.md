@@ -143,6 +143,8 @@ Severity: **error** stops compilation, **warning** is shown to the author, **not
 | OVL014 | warning | Key has no effect | `{key}` on `{name}` has no effect: {detail}. | Remove the key. |
 | OVL015 | error | Key given twice | coquill.yaml gives `{key}` twice (line {line}); the earlier one would be lost. | Merge the two blocks into one. |
 | OVL016 | error | Computed value depends on itself | Computed value `{name}` reads `{field}`, which is asked only once `{name}` is known. | Take `{field}` out of the condition, or out of the computed value. |
+| OVL017 | error | Arithmetic on a field with no number type | Computed value `{name}` adds or subtracts `{field}`, which has no number, money or date type; it would be joined as text. | Give `{field}` a type in coquill.yaml, or put a quoted string in the expression if joining text is intended. |
+| OVL018 | warning | Computed value reads a field that may be absent | Computed value `{name}` reads `{field}`, which is optional or asked only under a condition; when it is absent `{name}` cannot be worked out. | Make `{field}` required and always asked, or print `{name}` only under the same condition. |
 
 ### NAM: Naming
 

@@ -704,6 +704,24 @@ _CODES: tuple[LintCode, ...] = (
         "Take `{field}` out of the condition, or out of the computed value.",
         ("ENG-10",),
     ),
+    LintCode(
+        "OVL017",
+        E,
+        "overlay",
+        "Arithmetic on a field with no number type",
+        "Computed value `{name}` adds or subtracts `{field}`, which has no number, money or date type; it would be joined as text.",
+        "Give `{field}` a type in coquill.yaml, or put a quoted string in the expression if joining text is intended.",
+        ("ENG-10",),
+    ),
+    LintCode(
+        "OVL018",
+        W,
+        "overlay",
+        "Computed value reads a field that may be absent",
+        "Computed value `{name}` reads `{field}`, which is optional or asked only under a condition; when it is absent `{name}` cannot be worked out.",
+        "Make `{field}` required and always asked, or print `{name}` only under the same condition.",
+        ("ENG-10",),
+    ),
     # ---- NAM: naming guide (AUT-14) -----------------------------------------
     LintCode(
         "NAM001",

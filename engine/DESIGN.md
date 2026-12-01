@@ -1850,3 +1850,47 @@ RA5). This section governs where it differs from §12.
 - **Main part (RA5).** The census reads the story parts through the package relationships
   (`word.parts.package_facts`), the same way everything else does. A document whose main story has no
   paragraphs is refused at S0 (exit 9) with the part named.
+
+## 23. Amendments after the third code review (2026-12-01)
+
+Rules written before the fixes; pinned by `tests/verification/test_review_final_oracle.py` (RB1 to
+RB11). This section governs where it differs from earlier ones.
+
+- **List lines (RB1, RB11; completes §21 "Line order").** A `list[-1].attr` line belongs to the item
+  that was current when the line was first read, and keeps that item on every retry. A `[+]` line that
+  has already created its item is not counted against `max_items` when it is retried. The line-order
+  property is tested by generation: every answers file under `examples/` and `tests/golden/`, plus a
+  two-item list with different values per item, is applied with its lines shuffled under several seeds
+  (item fields included, the `[+]` line of each item kept first within that item), and the rendered
+  document must be identical every time.
+- **Arithmetic in a computed value (RB2).** `+` with a quoted string among its operands joins text;
+  that is the designed way to build text. Otherwise every field operand of `+` or `-` needs a number,
+  money or date claim (its overlay type, or a claim from the template); an operand with none is lint
+  error OVL017, never a silent join. An operand the overlay types as text, with no quoted string in
+  the expression, is the same error. Operands of `+` or `-` nested under `*` or `/` carry the numeric
+  claim. A computed value that reads a field which is optional or sits behind a condition draws
+  warning OVL018.
+- **Filter result classes (RB3; replaces the filter lists in §21 "Comparison sides").** Every filter
+  in the fixed set (ENG-10) declares its result class in the filter registry: text, number, list, or
+  same-as-input. No filter is "unknown". The compiler takes the class of a filtered side from there. A
+  test walks the whole registry against each literal kind, so adding a filter without a class fails
+  the suite.
+- **Empty string (RB8).** `x == ''` and `x != ''` are truth tests on `x`. An empty-string literal never
+  makes a choice key.
+- **Declared choices (RB6).** When the overlay declares a field's choices, every string literal the
+  template compares that field with is checked against the declared keys (TPL013) and counted as
+  tested (TPL014), whatever type the template side would otherwise derive.
+- **Type clash reporting (RB7).** A clash among three or more members reports the conflicting pair; it
+  never raises.
+- **Inputs to a computed gate (RB10).** A field read by a computed value that a condition tests is a
+  gate, exactly as if the condition tested it directly: it needs the user's words quoted (GEN-15), and
+  a pending one is a `pending_gate` gap (exit 3), not a render failure.
+- **Duplicate keys in JSON (RB5; completes §21).** Every user-supplied YAML or JSON document (answers
+  files, batch maps, bodies, `resume` imports) is read through `yamlio`, which refuses a repeated key
+  in either format.
+- **One-word source values (RB4; amends §12.7a form (a)).** The whole value is always looked for, one
+  word or many, after case-folding, unless that exact word occurs in the base template's own text
+  outside tagged spans. Form (b)'s limits (5 letters, capitalised) apply to tokens taken out of a
+  longer value only. As built and kept: a value's first word that is capitalised only by grammar is
+  not a token; scaffolding is never guarded; a place name inside a longer source value is still a
+  token (the residual the author overrules).
