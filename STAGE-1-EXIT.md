@@ -7,9 +7,10 @@ review passes and two re-checks of the fix rounds is fixed or recorded. The firs
 under Python 3.11, 3.12 and 3.13 (2,666 passed, 2 skipped each), the PDF tests through a real
 LibreOffice 26.2 (11 passed, none skipped), and skill validation.
 
-What is left of Stage 1 is the design-shaping product checks, which need the owner at their own Claude
-apps (see the first row below). The owner is running them in a separate Checks session on branch
-`claude/competent-moser-4b0e21`; its outcomes are merged here when the owner says so. Stage 1 is not declared exited here: that is the owner's call once those
+What is left of Stage 1 is small and is the owner's: check 1 with package installs off, and check 15
+(Copilot Cowork, which needs a tenant). The owner ran checks 4 (c), 5 and 7 and deferred checks 3, 6 and
+14 to Stage 3 on 2026-12-02; the outcomes are in `checks/OUTCOMES.md`, merged from the Checks session's
+branch `claude/competent-moser-4b0e21` on the owner's word. Stage 1 is not declared exited here: that is the owner's call once those
 checks are in.
 
 Nothing known is open in the code, but read the history before trusting that: every review pass and both re-checks found blocking
@@ -35,7 +36,7 @@ Stage 1 exits when all of these hold.
 
 | Row | Status | Evidence | Open |
 | --- | --- | --- | --- |
-| Design-shaping checks (1, 3, 4, 5, 6, 7, 11, 14) | Not done | Kit in `checks/`. Checks 1 (installs on only), 4 (a, b, d) and 11 are recorded by the owner in `checks/OUTCOMES.md` (the Checks branch was merged here on 2026-12-02) | 1 with installs off, 3, 4 (c), 5, 6, 7, 14. All need the owner's Claude hosts |
+| Design-shaping checks (1, 3, 4, 5, 6, 7, 11, 14) | Partly done; rest deferred by the owner | Run by the owner and recorded in `checks/OUTCOMES.md`: 1 (installs on), 4 (a to d), 5, 7 in Claude Code (phases 1 to 4), 11. Deferred to Stage 3 by the owner on 2026-12-02, because they need a test marketplace published on GitHub and Stage 3's exit already requires a marketplace install: 3, 6, 14, the apps half of 7, and 7 phase 5 | 1 with package installs off (the owner found no setting for it in the app) |
 | Repair the core | Done locally | Three verification passes and the code reviews. D4 to D11 and D13 closed; one type rule (DESIGN §4.3a) with every filter and comparison side classed (§21, §23, §24) | None known |
 | Protocol and job file | Done locally | Two verification passes and the code reviews. T3 met; 290 random kills with no torn file or lost answer; a body gives the same job in any line order, tested by shuffling every shipped answers file | None known. T2 and T4a are measured with a byte estimate |
 | Authoring code | Done locally | Two verification passes and the code reviews. S0 to S7 run end to end on a blank form, a precedent pair and an adopted template; Gate 1, the tagger, the invariant check, S6 by source kind (§12.6a) and the leak check (§12.7a, §23, §24) hold | None known |
@@ -87,6 +88,23 @@ The owner has not confirmed them.
 34. **Reworded text.** S6 accepts the author's own wording in place of the source's only for a blank form's bracket. A reworded clause in a precedent is an unexpected deviation for the author to decide.
 35. **Sole paragraphs.** A whole-paragraph option on the only paragraph of a table cell, header or footer keeps the paragraph, empty on the empty branch. `x|iso` may be compared with a date.
 
+## What the owner's checks mean for the build
+
+- **Check 5 (question card).** A card takes at most 4 questions of 4 options; a skipped card returns no
+  answer and names no question; free text comes back like a picked option; the host rewords question
+  text. Ruling 12 (cards for two to four options) holds. The engine already checks every value against
+  the option list. The skill now says a skipped card is no answer. Matching answers by position matters
+  only if a card ever carries more than one question; the skill uses one.
+- **Check 7 (permission prompts, Claude Code).** One saved rule narrowed to the engine's path covers every
+  call form, here-documents and `--in` files included, so the fixed-prefix ruling holds and no one-line
+  form is needed. The host suggests the far wider `python3 *`. For Stage 3's documentation: tell users to
+  save the narrowed rule.
+- **Check 4 (c) (app closed mid-run).** Quitting the app kills the running command and the session runs it
+  again from the start. The job file is written whole (temporary file, then a link), verified by 290
+  random kills. `start`, `set`, `finish` and the authoring commands replay a repeated turn. `fill` and
+  `batch` do not: run twice, they make a second job and a second set of outputs. Nothing is overwritten
+  or left half-written, but a retried `fill` leaves a duplicate. Recorded as a residual.
+
 ## Decisions for the owner
 
 1. **More review before Stage 2.** Four code review passes found 8, 4, 6 and 4 blocking defects, and two re-checks of the fix rounds found 6 and 3 more, all introduced by the fixes. Everything that decides what prints or what is certified has now been read once, but the find rate never reached zero. The code not read line by line is listed under "Not reviewed" below.
@@ -109,6 +127,7 @@ Jobs and files:
 - A hand-edited job file is not detected as such; its values are validated against the template before rendering.
 - A hand-edited compiled cache with its key left intact is trusted. A cache written by a different compiler is not.
 - A boolean copied from another job into a text field is accepted as "needs confirming" and refused at `finish`.
+- `fill` and `batch` are not replay-safe the way the interview commands are: a host that retries one after a kill makes a second job with its own outputs (check 4 (c)).
 - `doctor` checks the whole library; there is no per-pack form.
 - A resume in the middle of one conversation costs three engine calls beyond T4a's bound.
 - T2 and T4a are measured with a bytes ÷ 3 estimator, not a tokenizer.

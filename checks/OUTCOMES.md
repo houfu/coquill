@@ -216,7 +216,7 @@ The owner's own settings have `defaultMode: auto` and the Bash sandbox on, so wi
 | 4 | None | default: P5 Y, P2 Y. accept edits: P5 Y, P2 Y. auto: P5 N, P2 N. plan: wrote a plan, ran neither. Bypass: not offered |
 
 - "Don't ask again" opens a box to set the rule. Its suggested text was `python3 *` for the one-line form and for the here-document alike.
-- The box does not say where the rule is saved. On disk, the rules appeared in `/Users/houfu/Projects/Codraft/.claude/settings.local.json` (the main checkout), not in the worktree's own `.claude/settings.local.json`.
+- The box does not say where the rule is saved. On disk, the rules appeared in `~/Projects/Codraft/.claude/settings.local.json` (the main checkout), not in the worktree's own `.claude/settings.local.json`.
 - The final job state held `Müller 東京`, `Baker & Finch`, and a recital with the `END` line and the `; echo SHOULD-NOT-RUN` text kept as values. The `cq-jobs/` folder was deleted afterwards.
 
 ## Owner run 5: check 4 (c), app closed mid-run, 2026-12-02

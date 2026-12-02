@@ -60,7 +60,7 @@ COQUILL_END_2AZO
 ## Reading the response
 
 Line 1 is `state:`.
-- `collecting`: talk freely. `ask:` is the author's next question, an offer, not an order. `confirm:` needs the user's explicit yes, then `!confirm`. `card:` suits a question card (AskUserQuestion), else chat; a bigger choice is an `ask:` with keys (`explain` for labels). `+N more fields`: `... status <job> --fields 1`. Relay `rejected:`, `opened:`, `closed:` and `rules:` in plain words.
+- `collecting`: talk freely. `ask:` is the author's next question, an offer, not an order. `confirm:` needs the user's explicit yes, then `!confirm`. `card:` suits a question card (AskUserQuestion), else chat; a skipped card is no answer; a bigger choice is an `ask:` with keys (`explain` for labels). `+N more fields`: `... status <job> --fields 1`. Relay `rejected:`, `opened:`, `closed:` and `rules:` in plain words.
 - `review`: relay the table (next page `... status <job> --table 2`); on a yes, `... finish <job>`.
 - `done`: give the `outputs:`. `handoff: pdf`: offer the host's PDF skill for that step only. `deliver:`: hand the user that job file. A `_DRAFT` name needs sign-off: `... signoff <job>`, body `by: <name>`.
 - `error`: stop; relay `error:` and `hint:`. With `gaps:`, ask for them.
