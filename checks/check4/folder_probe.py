@@ -7,6 +7,9 @@ Usage (run from the folder's top, or pass --root):
   python3 folder_probe.py tick              (c) add one numbered line to output/x/ticks.txt
   python3 folder_probe.py show              read back state.json and ticks.txt
   python3 folder_probe.py readall           (d) read every file in templates/ once, with timing
+  python3 folder_probe.py slow [S] [I]      (c) keep running for S seconds (default 90), adding one
+                                            line to output/x/slow.txt every I seconds (default 3), so
+                                            the app can be closed while the script is still running
 
 Every command prints one block between two marker lines.
 If the folder is not there, that is a result, not an error: the block says so.
@@ -68,10 +71,53 @@ def main():
             row("wrote", os.path.relpath(path, root))
             row("exists_after_write", os.path.isfile(path))
             row("size_bytes", os.path.getsize(path))
+        elif cmd == "slow":
+            total_s = float(argv[1]) if len(argv) > 1 else 90.0
+            interval = float(argv[2]) if len(argv) > 2 else 3.0
+            path = os.path.join(out, "slow.txt")
+            ok = failed = 0
+            first_error = None
+            biggest_gap = 0.0
+            last_ok = None
+            n = 0
+            row("started_utc", time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(started)))
+            while True:
+                n += 1
+                now = time.time()
+                try:
+                    os.makedirs(out, exist_ok=True)
+                    with open(path, "a", encoding="utf-8") as fh:
+                        fh.write("slow %03d at unix_time %d\n" % (n, int(now)))
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    ok += 1
+                    if last_ok is not None:
+                        biggest_gap = max(biggest_gap, now - last_ok)
+                    last_ok = now
+                except Exception as exc:  # noqa: BLE001 - a failed write is a result here
+                    failed += 1
+                    if first_error is None:
+                        first_error = "line %d: %s: %s" % (n, type(exc).__name__, exc)
+                if now - started >= total_s:
+                    break
+                time.sleep(interval)
+            row("lines_attempted", n)
+            row("lines_written_ok", ok)
+            row("lines_failed", failed)
+            row("first_error", first_error or "none")
+            row("biggest_gap_between_good_writes_s", "%.1f" % biggest_gap)
+            row("finished_utc", time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()))
         elif cmd == "show":
-            for name in ("state.json", "ticks.txt"):
+            for name in ("state.json", "ticks.txt", "slow.txt"):
                 p = os.path.join(out, name)
-                if os.path.isfile(p):
+                if os.path.isfile(p) and name == "slow.txt":
+                    lines = open(p, encoding="utf-8").read().splitlines()
+                    times = [int(x.rsplit(" ", 1)[1]) for x in lines if x.rsplit(" ", 1)[-1].isdigit()]
+                    gaps = [b - a for a, b in zip(times, times[1:])]
+                    row(name, "%d lines; first: %s; last: %s; biggest gap between lines: %ss"
+                        % (len(lines), lines[0] if lines else "-", lines[-1] if lines else "-",
+                           max(gaps) if gaps else "-"))
+                elif os.path.isfile(p):
                     row(name, open(p, encoding="utf-8").read().strip().replace("\n", " | "))
                 else:
                     row(name, "NOT FOUND at output/x/%s" % name)
