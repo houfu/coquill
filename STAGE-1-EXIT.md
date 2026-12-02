@@ -1,11 +1,15 @@
 # CoQuill v4, Stage 1: exit record
 
-Status on 2026-12-02: **not exited; nothing known is open in the code**. Every Stage 1 package is built.
-Every finding from seven verification passes, four code review passes and two re-checks of the fix
-rounds is fixed or recorded, and the model-free suite passes on a quiet tree (2,666 passed, 2 skipped). Two things stand between
-here and the exit: the first CI run, now started (the branch was pushed and a draft pull request,
-houfu/coquill pull 21, opened on 2026-12-02 with the owner's go-ahead), and the design-shaping product
-checks, most of which need the owner's Claude hosts.
+Status on 2026-12-02: **all model-free tests pass, locally and in CI; one row is left and it is the
+owner's**. Every Stage 1 package is built. Every finding from seven verification passes, four code
+review passes and two re-checks of the fix rounds is fixed or recorded. The first CI run on GitHub
+(draft pull request houfu/coquill pull 21, run 46818362198) passed every job: the whole suite on Ubuntu
+under Python 3.11, 3.12 and 3.13 (2,666 passed, 2 skipped each), the PDF tests through a real
+LibreOffice 26.2 (11 passed, none skipped), and skill validation.
+
+What is left of Stage 1 is the design-shaping product checks, which need the owner at their own Claude
+apps (see the first row below). Stage 1 is not declared exited here: that is the owner's call once those
+checks are in.
 
 Read the history before trusting "nothing known": every review pass and both re-checks found blocking
 defects, and the last two rounds of them were regressions introduced by the fixes themselves. The last
@@ -35,7 +39,7 @@ Stage 1 exits when all of these hold.
 | Protocol and job file | Done locally | Two verification passes and the code reviews. T3 met; 290 random kills with no torn file or lost answer; a body gives the same job in any line order, tested by shuffling every shipped answers file | None known. T2 and T4a are measured with a byte estimate |
 | Authoring code | Done locally | Two verification passes and the code reviews. S0 to S7 run end to end on a blank form, a precedent pair and an adopted template; Gate 1, the tagger, the invariant check, S6 by source kind (§12.6a) and the leak check (§12.7a, §23, §24) hold | None known |
 | Upgrade path | Done locally | `migrate` on the spike 1 pack renders `word/document.xml` byte-identical to v3; `adopt` takes the Bonterms NDA to ready; Markdown and HTML packs refused | None |
-| Model-free CI | Not done | Every step of the workflow's test job was run by hand on macOS under Python 3.11, 3.12 and 3.13 from the locked dependencies: vendored pins checked, archive built (byte-identical under 3.11 and 3.12), whole suite, black, corpus scrub check. Under 3.11 and 3.12 the suite gave 2,665 passed and 1 failed; the failure was a test comparing unresolved paths in a scratch environment under `/tmp`, fixed and passing | The first run on GitHub started with the draft pull request; its result is not in this record yet, so Ubuntu and the real LibreOffice PDF job are unproven until it is. Plugin validation is deferred to Stage 3 with the v4 manifest (PKG-1) |
+| Model-free CI | Done | First run on GitHub passed (pull 21, run 46818362198): tests on Ubuntu under Python 3.11, 3.12 and 3.13 (2,666 passed, 2 skipped, 4 expected failures each), PDF through a real LibreOffice 26.2 (11 passed, none skipped), skill validation. The same steps were also run by hand on macOS under all three versions | The PowerShell transport job is manual and was not run. Plugin validation is deferred to Stage 3 with the v4 manifest (PKG-1) |
 | Built archive | Done locally | Reproducible; 5 companion files, 2.99 MB; `fill`, an interview and authoring run from the archive with only lxml | Claude cloud session, Claude Code as host, Copilot Cowork (check 15) |
 
 "None known" is not "none". The find rate of the code review passes did not fall until the scope was
@@ -158,7 +162,6 @@ file, or did not try. They are not fixed and not tested. They belong with decisi
 
 ## Owed outside this machine
 
-- CI on GitHub: Ubuntu, real LibreOffice PDF conversion (LibreOffice is not installed on this machine, so the PDF test skips here), the skill validator. Python 3.11 and 3.12 were run locally on macOS.
 - A real PowerShell run of the `--in` file transport (ENG-19).
 - Microsoft Word opening the redline and the rendered probes (check 10, Stage 2 gate).
 - The Open XML SDK validator (not set up).
