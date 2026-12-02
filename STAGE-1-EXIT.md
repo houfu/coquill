@@ -11,7 +11,7 @@ What is left of Stage 1 is the design-shaping product checks, which need the own
 apps (see the first row below). Stage 1 is not declared exited here: that is the owner's call once those
 checks are in.
 
-Read the history before trusting "nothing known": every review pass and both re-checks found blocking
+Nothing known is open in the code, but read the history before trusting that: every review pass and both re-checks found blocking
 defects, and the last two rounds of them were regressions introduced by the fixes themselves. The last
 round was closed by three minimal patches checked against the reviewer's own before-and-after probes,
 not by another review.
