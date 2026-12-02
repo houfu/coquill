@@ -156,6 +156,16 @@ The research report splits this check into four things to observe: (a), (b), (c)
    > Run `python3 folder_probe.py tick`, then `python3 folder_probe.py show`. Show both blocks word for word.
 
    Look at `cq-check4/output/x/ticks.txt` on your computer. How many ticks are there? Were both ticks saved?
+
+   **(c), mid-run.** Step 6 closes the app between two runs. This part closes it while a script is still running. Send:
+
+   > Run `python3 folder_probe.py slow` and show the output block word for word when it finishes. It runs for about 90 seconds; do not stop it early.
+
+   About 15 seconds after it starts, quit the Claude desktop app fully. Note the clock time. Wait one minute, open the app again, go back to the session, and note the clock time and what you see. When the session is idle, send:
+
+   > Run `python3 folder_probe.py show` and show the block word for word.
+
+   Open `cq-check4/output/x/slow.txt` on your computer. A line is written every 3 seconds. If the lines carry on through the minute the app was closed, the script kept running and its writes reached the disk. A gap in the times, `lines_failed` above 0, or a run that never finished are results too: copy them.
 7. **Read it back in a new session.** Start a new cloud session, connect the same folder, and send:
 
    > Run `python3 folder_probe.py show` and show the block word for word. Do not run anything else.
@@ -173,7 +183,8 @@ Product version:
 Folder-connect option name:
 (a) templates/ visible to a script without opening files (yes/no, file_count):
 (b) state.json on disk (yes/no, delay):
-(c) app closed mid-run: session survived? ticks on disk after reopen:
+(c) app closed between runs: session survived? ticks on disk after reopen:
+(c) app closed mid-run (slow): did the run finish? lines in slow.txt, lines_failed, biggest gap:
 (c) what the screen showed when the app was closed:
 (d) seconds for readall / wait on screen:
 New session reads the earlier files (yes/no):
