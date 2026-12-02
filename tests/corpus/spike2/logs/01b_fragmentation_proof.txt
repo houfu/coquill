@@ -1,0 +1,19 @@
+== fragmentation proof: merge_runs.py on a COPY of P2, then compare P1 vs merged-P2
+Merged 33 runs; wrote spike2/out/tmp/p2_merged.docx
+ "fragmentation_only": 3,
+D01 TEXT word/document.xml document/tbl1/tr1/tc1/p0 [Key Terms|Purpose] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 1] proofErr=[1, 0]
+D02 TEXT word/document.xml document/tbl1/tr2/tc1/p0 [Key Terms|Effective Date] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 1] proofErr=[1, 0]
+D03 TEXT word/document.xml document/tbl1/tr3/tc1/p0 [Key Terms|Term of NDA] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 1] proofErr=[1, 0]
+D04 TEXT word/document.xml document/tbl1/tr4/tc1/p0 [Key Terms|Confidentiality Period] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 1] proofErr=[1, 0]
+D05 TEXT word/document.xml document/tbl1/tr5/tc1/p0 [Key Terms|Governing Law] | numbered=False ws_only=False same_norm_fmt=True runs=[2, 1] proofErr=[1, 0]
+D06 TEXT word/document.xml document/tbl1/tr6/tc1/p0 [Key Terms|Courts] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 1] proofErr=[1, 0]
+D07 TEXT word/document.xml document/tbl2/tr2/tc0/p0 [Additional Terms|None.] | numbered=False ws_only=False same_norm_fmt=True runs=[1, 1] proofErr=[0, 0]
+D08 TEXT word/document.xml document/tbl3/tr2/tc0/p0 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[5, 2] proofErr=[1, 0]
+D09 TEXT word/document.xml document/tbl3/tr2/tc0/p4 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[4, 1] proofErr=[1, 0]
+D10 TEXT word/document.xml document/tbl3/tr2/tc0/p6 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[4, 2] proofErr=[1, 0]
+D11 TEXT word/document.xml document/tbl3/tr2/tc1/p0 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[6, 3] proofErr=[1, 0]
+D12 TEXT word/document.xml document/tbl3/tr2/tc1/p4 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[5, 2] proofErr=[1, 0]
+D13 TEXT word/document.xml document/tbl3/tr2/tc1/p6 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[5, 3] proofErr=[1, 0]
+D14 TRACKED b word/document.xml document/p23 [None|None] ins J. O'Connor 2026-08-28T10:12:00Z ' Nothing in this NDA grants a licence by implication or estoppel.'
+D15 TEXT word/document.xml document/p26 [None|None] | numbered=True ws_only=False same_norm_fmt=True runs=[2, 2] proofErr=[0, 0]
+same classification-relevant diffs as unmerged P2: True 15 15

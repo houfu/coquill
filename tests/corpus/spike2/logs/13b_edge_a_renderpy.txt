@@ -1,0 +1,15 @@
+== (a3) render.py on the unaccepted redline with an EMPTY context {}
+  "validation": {
+    "passed": true,
+    "unfilled_variables": [],
+    "unprocessed_tags": []
+  }
+ins texts after rendering {}: ['Effective Date ', 'Term of NDA', 'Confidentiality Period  ']
+== same template, accepted (template.docx), empty context
+  "validation": {
+    "passed": true,
+    "unfilled_variables": [],
+    "unprocessed_tags": []
+  }
+python-docx 1.2.0
+python-docx (uv env) 1.2.0

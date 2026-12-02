@@ -1,0 +1,10 @@
+schema_version: 2
+template: template_redline.docx
+template_path: spike2/out/edge_a/redline_tpl/template_redline.docx
+format: docx
+analyzed_at: '2026-11-29T05:58:52Z'
+variable_count: 0
+variables: []
+conditionals: []
+loops: []
+dependencies: {}

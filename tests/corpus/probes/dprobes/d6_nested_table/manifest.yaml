@@ -1,0 +1,13 @@
+schema_version: 2
+template: d6_nested_table.docx
+template_path: dprobes/d6_nested_table/d6_nested_table.docx
+format: docx
+analyzed_at: '2026-11-29T05:23:05Z'
+variable_count: 1
+variables:
+- name: body_var
+  label: Body Var
+  type: text
+conditionals: []
+loops: []
+dependencies: {}

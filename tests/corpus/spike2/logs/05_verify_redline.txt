@@ -1,0 +1,23 @@
+PASS parts      non-document parts byte-identical (10 parts)
+PASS parts      rels: +4 comment relationships, -0
+PASS parts      content types: +4 comment overrides, -0
+PASS inventory  word/document.xml: 30 CoQuill changes = 15 del/ins pairs; plan has 15; matches plan: True
+PASS accept     word/document.xml: range markers inside CoQuill deletions (lost on accept): none
+PASS others     word/document.xml: other authors' tracked changes original=0 redline=0 identical=True
+PASS revert     word/document.xml: text of 62 paragraphs equal after revert
+PASS revert     word/document.xml: per-character formatting equal after revert
+PASS revert     word/document.xml: paragraph properties/numbering equal=True, tables equal=True, sections equal=True
+PASS revert     word/document.xml: canonical XML identical after merging split runs
+PASS accept     word/footer1.xml: range markers inside CoQuill deletions (lost on accept): none
+PASS others     word/footer1.xml: other authors' tracked changes original=0 redline=0 identical=True
+PASS revert     word/footer1.xml: text of 1 paragraphs equal after revert
+PASS revert     word/footer1.xml: per-character formatting equal after revert
+PASS revert     word/footer1.xml: paragraph properties/numbering equal=True, tables equal=True, sections equal=True
+PASS revert     word/footer1.xml: canonical XML identical after merging split runs
+PASS accept     word/header1.xml: range markers inside CoQuill deletions (lost on accept): none
+PASS others     word/header1.xml: other authors' tracked changes original=0 redline=0 identical=True
+PASS revert     word/header1.xml: text of 1 paragraphs equal after revert
+PASS revert     word/header1.xml: per-character formatting equal after revert
+PASS revert     word/header1.xml: paragraph properties/numbering equal=True, tables equal=True, sections equal=True
+PASS revert     word/header1.xml: canonical XML identical after merging split runs
+RESULT: PASS | warnings: 0

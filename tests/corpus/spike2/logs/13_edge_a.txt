@@ -1,0 +1,14 @@
+== (a) render template_redline.docx (not accepted) with answers_p2, autoescape+StrictUndefined
+rendered spike2/out/edge_a/redline_rendered_p2.docx
+exit=0
+tracked changes in output: ins=15 del=15 authors=['CoQuill']
+deleted text still in file (sample): ['Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia', '14 April 2026', '2 years from the Effective Date', '5 years from the date of disclosure']
+inserted text (sample): ['Discussing a possible software licensing arrangement for clinical scheduling tools', '2 September 2026', '1 year from the Effective Date', '3 years from the date of disclosure, and for trade secrets for as long as they remain trade secrets']
+comments parts carried into output: ['word/comments.xml', 'word/commentsExtended.xml', 'word/commentsIds.xml', 'word/commentsExtensible.xml']
+comment mentions precedent-1 parties: True | mentions precedent-2 parties: True
+party-1 paragraph, accepted view: 'Party Name: Northlake Medical Systems, Inc.'
+party-1 paragraph, rejected view: 'Party Name: Helios Grid Pte. Ltd.'
+python-docx cell text (what render.py validate_docx sees): 'Party Name: '
+
+== (a2) unrendered redline through render.py validator: does python-docx see the tags inside w:ins?
+''

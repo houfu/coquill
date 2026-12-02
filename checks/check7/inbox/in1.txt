@@ -1,0 +1,6 @@
+party1_name: Müller 東京
+party2_name: Baker & Finch
+recital: First line of a long value
+  END
+  second indented line; echo SHOULD-NOT-RUN
+!end

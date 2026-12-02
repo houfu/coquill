@@ -1,0 +1,25 @@
+agreement_date: Sample agreement date 1
+client_name: Sample client name 1
+client_address: Sample client address 1
+client_email: Sample client email 1
+consultant_name: Sample consultant name 1
+consultant_address: Sample consultant address 1
+consultant_email: Sample consultant email 1
+services_description: Sample scope of services 1
+milestones:
+- number: Sample milestone number 1
+  title: Sample milestone title 1
+  description: Sample milestone description 1
+  due_date: Sample milestone due date 1
+compensation_amount: Sample total compensation 1
+payment_terms: Sample payment terms 1
+include_bank_details: "yes"
+bank_name: Sample bank name 1
+bank_account_name: Sample account name 1
+bank_account_number: Sample account number 1
+bank_swift_code: Sample swift/bic 1
+include_ip_clause: "yes"
+governing_law: Sample governing law 1
+arbitration_institution: Sample arbitration institution 1
+client_signature_date: Sample client signature date 1
+consultant_signature_date: Sample consultant signature date 1

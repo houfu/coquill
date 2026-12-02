@@ -1,0 +1,2 @@
+shared footer, 2 sections: err None footer= 'Ref Acme {{ 7*7 }} Ltd'
+undeclared with distinct endnote var: {'body_only'}

@@ -1,0 +1,23 @@
+{
+ "author": "CoQuill",
+ "entries": [
+  {
+   "var": "straddle",
+   "tag": "{{ straddle }}",
+   "treatment": "test",
+   "location": {
+    "part": "word/document.xml",
+    "path": "document/p25",
+    "idx": 59
+   },
+   "expected_paragraph_text": " Governing Law and Courts. The Governing Law governs this NDA and any action arising out of or relating to this NDA, without reference to conflict of law rules. The parties will adjudicate any such action in the Courts and each party consents to the exclusive jurisdiction and venue of the Courts for these purposes. Nonetheless, either party may seek equitable relief or enforcement of a judgment in any court of competent jurisdiction.",
+   "start": 27,
+   "end": 52,
+   "literal": "The Governing Law governs",
+   "p1_value": "The Governing Law governs",
+   "p2_value": "The Governing Law governs",
+   "format_policy": "first_char",
+   "comment": "CoQuill test: literal straddles three differently formatted runs."
+  }
+ ]
+}

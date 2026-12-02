@@ -1,0 +1,72 @@
+=================== nc1_untracked_word
+--- skill validate.py --original p1 --author CoQuill
+FAILED - Document text doesn't match after removing the tracked changes
+Differences:
+Equitable Relief. A breach of this NDA may cause {+serious +}irreparable harm for which monetary damages are an insufficient remedy. Upon a breach of this NDA, Discloser is entitled to seek appropriate equitable relief, including an injunction, in addition to its other remedies.
+skill exit=1
+--- verify.py
+FAIL revert     word/document.xml: text of 62 paragraphs equal after revert; differs: [('document/p26', 'Equitable Relief. A breach of this NDA may cause irreparable harm for which monetary damages are an insufficient remedy. Upon
+FAIL revert     word/document.xml: per-character formatting equal after revert; differs at ['document/p26']
+FAIL revert     word/document.xml: canonical XML DIFFERS
+RESULT: FAIL (3) | warnings: 0
+=================== nc2_untracked_bold
+--- skill validate.py --original p1 --author CoQuill
+All validations PASSED!
+skill exit=0
+--- verify.py
+FAIL revert     word/document.xml: per-character formatting equal after revert; differs at ['document/p26']
+FAIL revert     word/document.xml: canonical XML DIFFERS
+RESULT: FAIL (2) | warnings: 0
+=================== nc3_tracked_other_author
+--- skill validate.py --original p1 --author CoQuill
+All validations PASSED!
+skill exit=0
+--- verify.py
+FAIL others     word/document.xml: other authors' tracked changes original=0 redline=1 identical=False
+FAIL revert     word/document.xml: text of 62 paragraphs equal after revert; differs: [('document/p26', 'Equitable Relief. A breach of this NDA may cause irreparable harm for which monetary damages are an insufficient remedy. Upon
+FAIL revert     word/document.xml: per-character formatting equal after revert; differs at ['document/p26']
+FAIL revert     word/document.xml: canonical XML DIFFERS
+RESULT: FAIL (4) | warnings: 0
+=================== nc4_coquill_unplanned
+--- skill validate.py --original p1 --author CoQuill
+All validations PASSED!
+skill exit=0
+--- verify.py
+FAIL inventory  word/document.xml: 32 CoQuill changes = 16 del/ins pairs; plan has 15; matches plan: False
+FAIL inventory    unplanned: (60, 'A breach of this NDA may cause irreparable harm for which monetary damages are an insufficient remedy. Upon a breach of this NDA, Discloser is entitled to seek appropriate equitable relief, inclu
+RESULT: FAIL (2) | warnings: 0
+=================== nc5_merge_runs
+--- skill validate.py --original p1 --author CoQuill
+All validations PASSED!
+skill exit=0
+--- verify.py
+FAIL revert     word/document.xml: canonical XML DIFFERS
+RESULT: FAIL (1) | warnings: 0
+=================== nc6_untracked_footer
+--- skill validate.py --original p1 --author CoQuill
+FAILED - Document text doesn't match after removing the tracked changes
+Differences in word/footer1.xml:
+{+DRAFT+}
+skill exit=1
+--- verify.py
+FAIL parts      non-document parts byte-identical: differ ['word/footer1.xml']
+FAIL revert     word/footer1.xml: text of 1 paragraphs equal after revert; differs: [('footer1/p0', '', 'DRAFT')]
+FAIL revert     word/footer1.xml: per-character formatting equal after revert; differs at ['footer1/p0']
+FAIL revert     word/footer1.xml: canonical XML DIFFERS
+RESULT: FAIL (4) | warnings: 0
+=================== nc7_wrong_tag
+--- skill validate.py --original p1 --author CoQuill
+All validations PASSED!
+skill exit=0
+--- verify.py
+FAIL inventory  word/document.xml: 30 CoQuill changes = 15 del/ins pairs; plan has 15; matches plan: False
+FAIL inventory    unplanned: (7, 'Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia', '{{ purpse }}')
+FAIL inventory    missing:   (7, 'Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia', '{{ purpose }}')
+RESULT: FAIL (3) | warnings: 0
+=================== nc8_style_change
+--- skill validate.py --original p1 --author CoQuill
+All validations PASSED!
+skill exit=0
+--- verify.py
+FAIL parts      non-document parts byte-identical: differ ['word/styles.xml']
+RESULT: FAIL (1) | warnings: 0

@@ -1,0 +1,12 @@
+[
+ {
+  "path": "document/p23",
+  "kind": "tracked_change_in_precedent",
+  "reason": "unaccepted insertion, not part of the form"
+ },
+ {
+  "path": "document/p26",
+  "kind": "text",
+  "reason": "one-off negotiated edit, P1 wording kept"
+ }
+]

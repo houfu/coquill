@@ -1,0 +1,58 @@
+CONSULTING AGREEMENT
+1. PARTIES
+This Consulting Agreement ("Agreement") is entered into on 12 January 2026 by and between:
+1.1 Client
+Name: Merlion Robotics Pte. Ltd.
+Address: 71 Ayer Rajah Crescent, #05-12, Singapore 139951
+Email: legal@merlionrobotics.example
+1.2 Consultant
+Name: Priya Raman
+Address: 22 Jalan Kembangan, Singapore 419127
+Email: priya@ramanadvisory.example
+2. SCOPE OF SERVICES
+The Consultant shall provide the following consulting services:
+Design and delivery of a warehouse automation feasibility study, including site surveys, vendor shortlisting and a final written report
+3. PROJECT MILESTONES
+The project shall be completed in the following milestones:
+Milestone	Description
+
+3.1 Site survey
+   Description: On-site assessment of the Tuas and Jurong warehouses
+   Due Date: 30 January 2026
+
+3.2 Vendor shortlist
+   Description: Comparison of at least four automation vendors with pricing
+   Due Date: 27 February 2026
+
+3.3 Final report
+   Description: Written feasibility report and board presentation
+   Due Date: 31 March 2026
+
+4. COMPENSATION
+The total compensation for the Services shall be: 48,000
+Payment shall be made as follows:
+40% on signing, 30% on delivery of the vendor shortlist, 30% on acceptance of the final report
+
+4.1 Bank Transfer Details
+Bank Name: DBS Bank Ltd
+Account Name: Raman Advisory
+Account Number: 003-918274-5
+SWIFT/BIC: DBSSSGSG
+
+
+5. INTELLECTUAL PROPERTY
+The Client shall own all Intellectual Property rights in the deliverables created by the Consultant under this Agreement.
+
+6. GOVERNING LAW AND DISPUTE RESOLUTION
+This Agreement shall be governed by and construed in accordance with the laws of Singapore.
+Any disputes arising out of or in connection with this Agreement shall be settled by arbitration in accordance with the rules of the Singapore International Arbitration Centre.
+
+
+7. SIGNATURES
+IN WITNESS WHEREOF, the parties have executed this Agreement as of the date first above written.
+
+Client Signature: __________________________
+Date: 12 January 2026
+
+Consultant Signature: __________________________
+Date: 13 January 2026

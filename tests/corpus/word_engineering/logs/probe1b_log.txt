@@ -1,0 +1,2 @@
+answer-value payload, 2 sections, sandbox=False: err=None footnote='Signed for Acme r2_word Ltd'
+answer-value payload, 2 sections, sandbox=True: err=SecurityError: access to attribute '__init__' of 'type' object is unsafe. footnote=''

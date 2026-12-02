@@ -1,0 +1,8 @@
+{
+  "name": "cq-pack",
+  "version": "0.0.1",
+  "description": "CoQuill design check 6: a stand-in frozen pack that hands its template path to another plugin.",
+  "author": {
+    "name": "CoQuill checks"
+  }
+}

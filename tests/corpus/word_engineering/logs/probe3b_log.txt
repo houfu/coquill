@@ -1,0 +1,5 @@
+'Acme\x07Ltd' err= None | paragraphs: 2 numbered paras: 2 page breaks: 0 w:br: 0
+'Acme\x0cLtd' err= None | paragraphs: 3 numbered paras: 2 page breaks: 1 w:br: 0
+'Acme\nLtd' err= None | paragraphs: 1 numbered paras: 1 page breaks: 0 w:br: 1
+'Acme\x0bLtd' err= None | paragraphs: 1 numbered paras: 1 page breaks: 0 w:br: 0
+'Acme\x0cLtd' err= None | paragraphs: 3 numbered paras: 2 page breaks: 1 w:br: 0

@@ -1,0 +1,22 @@
+schema_version: 2
+template: d2_p_tags.docx
+template_path: dprobes/d2_p_tags/d2_p_tags.docx
+format: docx
+analyzed_at: '2026-11-29T05:23:04Z'
+variable_count: 4
+variables:
+- name: seat_city
+  label: Seat City
+  type: text
+- name: party.name
+  label: Party.Name
+  type: text
+- name: party.place_of_incorporation
+  label: Party.Place Of Incorporation
+  type: text
+- name: signatory_name
+  label: Signatory Name
+  type: text
+conditionals: []
+loops: []
+dependencies: {}

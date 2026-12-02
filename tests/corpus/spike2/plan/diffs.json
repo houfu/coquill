@@ -1,0 +1,1171 @@
+{
+ "a": "spike2/in/p1.docx",
+ "b": "spike2/in/p2.docx",
+ "stats": {
+  "paragraph_pairs": 64,
+  "identical_text": 50,
+  "fragmentation_only": 1,
+  "non_story_parts_identical": [
+   "[Content_Types].xml",
+   "_rels/.rels",
+   "docProps/app.xml",
+   "docProps/core.xml",
+   "word/_rels/document.xml.rels",
+   "word/fontTable.xml",
+   "word/numbering.xml",
+   "word/settings.xml",
+   "word/styles.xml",
+   "word/theme/theme1.xml"
+  ],
+  "non_story_parts_different": []
+ },
+ "diffs": [
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 7,
+    "path": "document/tbl1/tr1/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 1,
+    "cell": 1,
+    "row_label": "Purpose",
+    "style": "Plain",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 7,
+    "path": "document/tbl1/tr1/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 1,
+    "cell": 1,
+    "row_label": "Purpose",
+    "style": "Plain",
+    "numbered": false
+   },
+   "a": "Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia",
+   "b": "Discussing a possible software licensing arrangement for clinical scheduling tools",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "Evaluating",
+     "b": "Discussing",
+     "a_span": [
+      0,
+      10
+     ],
+     "b_span": [
+      0,
+      10
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "potential",
+     "b": "possible",
+     "a_span": [
+      13,
+      22
+     ],
+     "b_span": [
+      13,
+      21
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "joint",
+     "b": "software",
+     "a_span": [
+      23,
+      28
+     ],
+     "b_span": [
+      22,
+      30
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "venture",
+     "b": "licensing arrangement",
+     "a_span": [
+      29,
+      36
+     ],
+     "b_span": [
+      31,
+      52
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "the",
+     "b": "clinical",
+     "a_span": [
+      41,
+      44
+     ],
+     "b_span": [
+      57,
+      65
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "distribution",
+     "b": "scheduling",
+     "a_span": [
+      45,
+      57
+     ],
+     "b_span": [
+      66,
+      76
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "of solar inverters in Southeast Asia",
+     "b": "tools",
+     "a_span": [
+      58,
+      94
+     ],
+     "b_span": [
+      77,
+      82
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    3,
+    3
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D01"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 9,
+    "path": "document/tbl1/tr2/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Effective Date",
+    "style": "Plain",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 9,
+    "path": "document/tbl1/tr2/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Effective Date",
+    "style": "Plain",
+    "numbered": false
+   },
+   "a": "14 April 2026",
+   "b": "2 September 2026",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "14",
+     "b": "2",
+     "a_span": [
+      0,
+      2
+     ],
+     "b_span": [
+      0,
+      1
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "April",
+     "b": "September",
+     "a_span": [
+      3,
+      8
+     ],
+     "b_span": [
+      2,
+      11
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    3,
+    3
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D02"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 11,
+    "path": "document/tbl1/tr3/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 3,
+    "cell": 1,
+    "row_label": "Term of NDA",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 11,
+    "path": "document/tbl1/tr3/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 3,
+    "cell": 1,
+    "row_label": "Term of NDA",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "2 years from the Effective Date",
+   "b": "1 year from the Effective Date",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "2",
+     "b": "1",
+     "a_span": [
+      0,
+      1
+     ],
+     "b_span": [
+      0,
+      1
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "years",
+     "b": "year",
+     "a_span": [
+      2,
+      7
+     ],
+     "b_span": [
+      2,
+      6
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    3,
+    3
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D03"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 13,
+    "path": "document/tbl1/tr4/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 4,
+    "cell": 1,
+    "row_label": "Confidentiality Period",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 13,
+    "path": "document/tbl1/tr4/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 4,
+    "cell": 1,
+    "row_label": "Confidentiality Period",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "5 years from the date of disclosure",
+   "b": "3 years from the date of disclosure, and for trade secrets for as long as they remain trade secrets",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "5",
+     "b": "3",
+     "a_span": [
+      0,
+      1
+     ],
+     "b_span": [
+      0,
+      1
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "disclosure",
+     "b": "disclosure, and for trade secrets for as long as they remain trade secrets",
+     "a_span": [
+      25,
+      35
+     ],
+     "b_span": [
+      25,
+      99
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    3,
+    3
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D04"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 15,
+    "path": "document/tbl1/tr5/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 5,
+    "cell": 1,
+    "row_label": "Governing Law",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 15,
+    "path": "document/tbl1/tr5/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 5,
+    "cell": 1,
+    "row_label": "Governing Law",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "Singapore law ",
+   "b": "the laws of the State of New York",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "Singapore",
+     "b": "the",
+     "a_span": [
+      0,
+      9
+     ],
+     "b_span": [
+      0,
+      3
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "law",
+     "b": "laws",
+     "a_span": [
+      10,
+      13
+     ],
+     "b_span": [
+      4,
+      8
+     ]
+    },
+    {
+     "op": "insert",
+     "a": "",
+     "b": "of the State of New York",
+     "a_span": [
+      14,
+      14
+     ],
+     "b_span": [
+      9,
+      33
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    2,
+    3
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D05"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 17,
+    "path": "document/tbl1/tr6/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 6,
+    "cell": 1,
+    "row_label": "Courts",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 17,
+    "path": "document/tbl1/tr6/tc1/p0",
+    "table": 1,
+    "table_label": "Key Terms",
+    "row": 6,
+    "cell": 1,
+    "row_label": "Courts",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "the courts of Singapore",
+   "b": "the state and federal courts located in New York County, New York",
+   "ops": [
+    {
+     "op": "insert",
+     "a": "",
+     "b": " state and federal",
+     "a_span": [
+      3,
+      3
+     ],
+     "b_span": [
+      3,
+      21
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "of",
+     "b": "located",
+     "a_span": [
+      11,
+      13
+     ],
+     "b_span": [
+      29,
+      36
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Singapore",
+     "b": "in New York County, New York",
+     "a_span": [
+      14,
+      23
+     ],
+     "b_span": [
+      37,
+      65
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    3,
+    3
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D06"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 22,
+    "path": "document/tbl2/tr2/tc0/p0",
+    "table": 2,
+    "table_label": "Additional Terms",
+    "row": 2,
+    "cell": 0,
+    "row_label": "None.",
+    "style": null,
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 22,
+    "path": "document/tbl2/tr2/tc0/p0",
+    "table": 2,
+    "table_label": "Additional Terms",
+    "row": 2,
+    "cell": 0,
+    "row_label": "Section 3 (Exceptions) is amended so that Recipient must notify Discloser in writing within 10 business days of relying on any exception.",
+    "style": null,
+    "numbered": false
+   },
+   "a": "None.",
+   "b": "Section 3 (Exceptions) is amended so that Recipient must notify Discloser in writing within 10 business days of relying on any exception.",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "None.",
+     "b": "Section 3 (Exceptions) is amended so that Recipient must notify Discloser in writing within 10 business days of relying on any exception.",
+     "a_span": [
+      0,
+      5
+     ],
+     "b_span": [
+      0,
+      137
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    1,
+    3
+   ],
+   "proof_marks": [
+    0,
+    1
+   ],
+   "id": "D07"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 27,
+    "path": "document/tbl3/tr2/tc0/p0",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 0,
+    "row_label": "Party Name: Helios Grid Pte. Ltd.",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 27,
+    "path": "document/tbl3/tr2/tc0/p0",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 0,
+    "row_label": "Party Name: Northlake Medical Systems, Inc.",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "Party Name: Helios Grid Pte. Ltd.",
+   "b": "Party Name: Northlake Medical Systems, Inc.",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "Helios",
+     "b": "Northlake",
+     "a_span": [
+      12,
+      18
+     ],
+     "b_span": [
+      12,
+      21
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Grid",
+     "b": "Medical",
+     "a_span": [
+      19,
+      23
+     ],
+     "b_span": [
+      22,
+      29
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Pte.",
+     "b": "Systems,",
+     "a_span": [
+      24,
+      28
+     ],
+     "b_span": [
+      30,
+      38
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Ltd.",
+     "b": "Inc.",
+     "a_span": [
+      29,
+      33
+     ],
+     "b_span": [
+      39,
+      43
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    5,
+    5
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D08"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 31,
+    "path": "document/tbl3/tr2/tc0/p4",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 0,
+    "row_label": "Party Name: Helios Grid Pte. Ltd.",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 31,
+    "path": "document/tbl3/tr2/tc0/p4",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 0,
+    "row_label": "Party Name: Northlake Medical Systems, Inc.",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "Name and Title: Tan Wei Ling, Chief Executive Officer",
+   "b": "Name and Title: Dr. Aisha Rahman, General Counsel",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "Tan",
+     "b": "Dr.",
+     "a_span": [
+      16,
+      19
+     ],
+     "b_span": [
+      16,
+      19
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Wei",
+     "b": "Aisha",
+     "a_span": [
+      20,
+      23
+     ],
+     "b_span": [
+      20,
+      25
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Ling,",
+     "b": "Rahman,",
+     "a_span": [
+      24,
+      29
+     ],
+     "b_span": [
+      26,
+      33
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Chief",
+     "b": "General",
+     "a_span": [
+      30,
+      35
+     ],
+     "b_span": [
+      34,
+      41
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Executive Officer",
+     "b": "Counsel",
+     "a_span": [
+      36,
+      53
+     ],
+     "b_span": [
+      42,
+      49
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    4,
+    4
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D09"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 33,
+    "path": "document/tbl3/tr2/tc0/p6",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 0,
+    "row_label": "Party Name: Helios Grid Pte. Ltd.",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 33,
+    "path": "document/tbl3/tr2/tc0/p6",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 0,
+    "row_label": "Party Name: Northlake Medical Systems, Inc.",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "Date: 14 April 2026",
+   "b": "Date: 2 September 2026",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "14",
+     "b": "2",
+     "a_span": [
+      6,
+      8
+     ],
+     "b_span": [
+      6,
+      7
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "April",
+     "b": "September",
+     "a_span": [
+      9,
+      14
+     ],
+     "b_span": [
+      8,
+      17
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    4,
+    4
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D10"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 34,
+    "path": "document/tbl3/tr2/tc1/p0",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Party Name: Helios Grid Pte. Ltd.",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 34,
+    "path": "document/tbl3/tr2/tc1/p0",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Party Name: Northlake Medical Systems, Inc.",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "Party Name: Baker & Finch Energy LLP",
+   "b": "Party Name: Calder Health Analytics Ltd",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "Baker",
+     "b": "Calder",
+     "a_span": [
+      12,
+      17
+     ],
+     "b_span": [
+      12,
+      18
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "&",
+     "b": "Health",
+     "a_span": [
+      18,
+      19
+     ],
+     "b_span": [
+      19,
+      25
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Finch",
+     "b": "Analytics",
+     "a_span": [
+      20,
+      25
+     ],
+     "b_span": [
+      26,
+      35
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Energy LLP",
+     "b": "Ltd",
+     "a_span": [
+      26,
+      36
+     ],
+     "b_span": [
+      36,
+      39
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    6,
+    6
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D11"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 38,
+    "path": "document/tbl3/tr2/tc1/p4",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Party Name: Helios Grid Pte. Ltd.",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 38,
+    "path": "document/tbl3/tr2/tc1/p4",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Party Name: Northlake Medical Systems, Inc.",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "Name and Title: Marcus Finch, Managing Partner",
+   "b": "Name and Title: James O'Connor, Director",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "Marcus",
+     "b": "James",
+     "a_span": [
+      16,
+      22
+     ],
+     "b_span": [
+      16,
+      21
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Finch,",
+     "b": "O'Connor,",
+     "a_span": [
+      23,
+      29
+     ],
+     "b_span": [
+      22,
+      31
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "Managing Partner",
+     "b": "Director",
+     "a_span": [
+      30,
+      46
+     ],
+     "b_span": [
+      32,
+      40
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    5,
+    5
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D12"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 40,
+    "path": "document/tbl3/tr2/tc1/p6",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Party Name: Helios Grid Pte. Ltd.",
+    "style": "Body",
+    "numbered": false
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 40,
+    "path": "document/tbl3/tr2/tc1/p6",
+    "table": 3,
+    "table_label": "Signatures",
+    "row": 2,
+    "cell": 1,
+    "row_label": "Party Name: Northlake Medical Systems, Inc.",
+    "style": "Body",
+    "numbered": false
+   },
+   "a": "Date: 15 April 2026",
+   "b": "Date: 4 September 2026",
+   "ops": [
+    {
+     "op": "replace",
+     "a": "15",
+     "b": "4",
+     "a_span": [
+      6,
+      8
+     ],
+     "b_span": [
+      6,
+      7
+     ]
+    },
+    {
+     "op": "replace",
+     "a": "April",
+     "b": "September",
+     "a_span": [
+      9,
+      14
+     ],
+     "b_span": [
+      8,
+      17
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    5,
+    5
+   ],
+   "proof_marks": [
+    1,
+    1
+   ],
+   "id": "D13"
+  },
+  {
+   "kind": "tracked_change",
+   "side": "b",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 57,
+    "path": "document/p23",
+    "table": null,
+    "table_label": null,
+    "row": null,
+    "cell": null,
+    "row_label": null,
+    "style": "Body",
+    "numbered": true
+   },
+   "change": {
+    "kind": "ins",
+    "id": "901",
+    "author": "J. O'Connor",
+    "date": "2026-08-28T10:12:00Z",
+    "text": " Nothing in this NDA grants a licence by implication or estoppel.",
+    "paragraph_mark": false
+   },
+   "context": "Proprietary Rights. Discloser retains all of its intellectual property and other rights in its Confidential Information and its disclosure to Recipient grants no license under such rights. Nothing in this NDA prohibits Recipient from developing products, concepts, systems or techniques that are similar to or compete with products, concepts, systems or techniques described in Confidential Information, provided Recipient does not violate any of its obligations under this NDA in connection with such development.[+ Nothing in this NDA grants a licence by implication or estoppel.+]",
+   "id": "D14"
+  },
+  {
+   "kind": "text_difference",
+   "loc": {
+    "part": "word/document.xml",
+    "idx": 60,
+    "path": "document/p26",
+    "table": null,
+    "table_label": null,
+    "row": null,
+    "cell": null,
+    "row_label": null,
+    "style": "Body",
+    "numbered": true
+   },
+   "loc_b": {
+    "part": "word/document.xml",
+    "idx": 60,
+    "path": "document/p26",
+    "table": null,
+    "table_label": null,
+    "row": null,
+    "cell": null,
+    "row_label": null,
+    "style": "Body",
+    "numbered": true
+   },
+   "a": "Equitable Relief. A breach of this NDA may cause irreparable harm for which monetary damages are an insufficient remedy. Upon a breach of this NDA, Discloser is entitled to seek appropriate equitable relief, including an injunction, in addition to its other remedies.",
+   "b": "Equitable Relief. A breach of this NDA may cause serious and irreparable harm for which monetary damages are an insufficient remedy. Upon a breach of this NDA, Discloser is entitled to seek appropriate equitable relief, including an injunction, in addition to its other remedies.",
+   "ops": [
+    {
+     "op": "insert",
+     "a": "",
+     "b": " serious and",
+     "a_span": [
+      48,
+      48
+     ],
+     "b_span": [
+      48,
+      60
+     ]
+    }
+   ],
+   "whitespace_only": false,
+   "same_normalised_formatting": true,
+   "raw_runs": [
+    2,
+    2
+   ],
+   "proof_marks": [
+    0,
+    0
+   ],
+   "id": "D15"
+  }
+ ]
+}

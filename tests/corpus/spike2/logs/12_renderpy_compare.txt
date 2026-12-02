@@ -1,0 +1,18 @@
+== compare p1 precedent vs render.py output
+UNEXPECTED                   document/tbl3/tr2/tc1/p0 text                           replace ' & '->'  '
+compared 64 paragraphs; deviations=1 unexpected=1
+== compare p2 precedent vs render.py output
+NOISE(edge whitespace)       document/tbl1/tr5/tc1/p0 edge_whitespace                insert ''->' '
+KNOWN(unaccepted insertion,  document/p23       tracked_change_in_precedent    ins by J. O'Connor: ' Nothing in this NDA grants a licence by implication or estoppel.' (precedent shows it; render has no tracked changes)
+KNOWN(one-off negotiated edi document/p26       text                           delete ' serious and'->''
+compared 64 paragraphs; deviations=3 unexpected=0
+== party name XML in render.py output (p1)
+ang w:val="en-US"/></w:rPr><w:t xml:space="preserve">Baker  Finch Energy LLP</w:t>
+== same in docxtpl autoescape render
+:val="en-US"/></w:rPr><w:t xml:space="preserve">Baker &amp; Finch Energy LLP</w:t>
+== python-docx reading render.py p1
+Party Name: Baker  Finch Energy LLP
+
+Signature: 
+
+Name and T

@@ -1,0 +1,29 @@
+rendered spike2/out/roundtrip/render_p1.docx
+rendered spike2/out/roundtrip/render_p2.docx
+== compare p1 (raw)
+compared 64 paragraphs; deviations=0 unexpected=0
+exit=0
+== compare p2 (raw)
+UNEXPECTED                   document/tbl1/tr5/tc1/p0 text_whitespace_only           insert ''->' '
+KNOWN(unaccepted insertion,  document/p23       tracked_change_in_precedent    ins by J. O'Connor: ' Nothing in this NDA grants a licence by implication or estoppel.' (precedent shows it; render has no tracked changes)
+KNOWN(one-off negotiated edi document/p26       text                           delete ' serious and'->''
+compared 64 paragraphs; deviations=3 unexpected=1
+exit=1
+== compare p1 --normalise-edge-ws
+compared 64 paragraphs; deviations=0 unexpected=0
+exit=0
+== compare p2 --normalise-edge-ws
+NOISE(edge whitespace)       document/tbl1/tr5/tc1/p0 edge_whitespace                insert ''->' '
+KNOWN(unaccepted insertion,  document/p23       tracked_change_in_precedent    ins by J. O'Connor: ' Nothing in this NDA grants a licence by implication or estoppel.' (precedent shows it; render has no tracked changes)
+KNOWN(one-off negotiated edi document/p26       text                           delete ' serious and'->''
+compared 64 paragraphs; deviations=3 unexpected=0
+exit=0
+66c66
+<     Proprietary Rights. Discloser retains all of its intellectual property and other rights in its Confidential Information and its disclosure to Recipient grants no license under such rights. Nothing in this NDA prohibits Recipient from developing products, concepts, systems or techniques that are similar to or compete with products, concepts, systems or techniques described in Confidential Information, provided Recipient does not violate any of its obligations under this NDA in connection with such development. Nothing in this NDA grants a licence by implication or estoppel.
+---
+>     Proprietary Rights. Discloser retains all of its intellectual property and other rights in its Confidential Information and its disclosure to Recipient grants no license under such rights. Nothing in this NDA prohibits Recipient from developing products, concepts, systems or techniques that are similar to or compete with products, concepts, systems or techniques described in Confidential Information, provided Recipient does not violate any of its obligations under this NDA in connection with such development.
+72c72
+<     Equitable Relief. A breach of this NDA may cause serious and irreparable harm for which monetary damages are an insufficient remedy. Upon a breach of this NDA, Discloser is entitled to seek appropriate equitable relief, including an injunction, in addition to its other remedies.
+---
+>     Equitable Relief. A breach of this NDA may cause irreparable harm for which monetary damages are an insufficient remedy. Upon a breach of this NDA, Discloser is entitled to seek appropriate equitable relief, including an injunction, in addition to its other remedies.
+pandoc: render_p1 text identical to p1

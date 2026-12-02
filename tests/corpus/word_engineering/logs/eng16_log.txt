@@ -1,0 +1,5 @@
+Bonterms_Mutual_NDA/Bonterms-Mutual-NDA.docx | vars lxml 13 raw 13 | same vars True | same node sequence True | nodes 13
+nda_mutual/template.docx | vars lxml 15 raw 15 | same vars True | same node sequence True | nodes 15
+p_if_around_table/render_false.docx | vars lxml 0 raw 0 | same vars True | same node sequence True | nodes 0
+p_if_around_table/render_true.docx | vars lxml 0 raw 0 | same vars True | same node sequence True | nodes 0
+p_if_around_table/template.docx | vars lxml 15 raw 15 | same vars True | same node sequence True | nodes 17

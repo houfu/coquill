@@ -1,0 +1,19 @@
+schema_version: 2
+template: d3_tr_tags.docx
+template_path: dprobes/d3_tr_tags/d3_tr_tags.docx
+format: docx
+analyzed_at: '2026-11-29T05:23:04Z'
+variable_count: 3
+variables:
+- name: total_amount
+  label: Total Amount
+  type: number
+- name: item.description
+  label: Item.Description
+  type: text
+- name: item.amount
+  label: Item.Amount
+  type: text
+conditionals: []
+loops: []
+dependencies: {}

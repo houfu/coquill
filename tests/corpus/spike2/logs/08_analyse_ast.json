@@ -1,0 +1,70 @@
+{
+ "docxtpl_get_undeclared": [
+  "additional_terms",
+  "confidentiality_period",
+  "courts",
+  "effective_date",
+  "governing_law",
+  "party_1_name",
+  "party_1_signatory_name",
+  "party_1_signatory_title",
+  "party_1_signature_date",
+  "party_2_name",
+  "party_2_signatory_name",
+  "party_2_signatory_title",
+  "party_2_signature_date",
+  "purpose",
+  "term_of_nda"
+ ],
+ "ast_all_rendered_parts": [
+  "additional_terms",
+  "confidentiality_period",
+  "courts",
+  "effective_date",
+  "governing_law",
+  "party_1_name",
+  "party_1_signatory_name",
+  "party_1_signatory_title",
+  "party_1_signature_date",
+  "party_2_name",
+  "party_2_signatory_name",
+  "party_2_signatory_title",
+  "party_2_signature_date",
+  "purpose",
+  "term_of_nda"
+ ],
+ "per_part": {
+  "word/document.xml": {
+   "variables": [
+    "additional_terms",
+    "confidentiality_period",
+    "courts",
+    "effective_date",
+    "governing_law",
+    "party_1_name",
+    "party_1_signatory_name",
+    "party_1_signatory_title",
+    "party_1_signature_date",
+    "party_2_name",
+    "party_2_signatory_name",
+    "party_2_signatory_title",
+    "party_2_signature_date",
+    "purpose",
+    "term_of_nda"
+   ],
+   "structure": []
+  },
+  "word/header1.xml": {
+   "variables": [],
+   "structure": []
+  },
+  "word/footer1.xml": {
+   "variables": [],
+   "structure": []
+  }
+ },
+ "core_property_variables": [],
+ "agree": true,
+ "only_in_ast": [],
+ "only_in_docxtpl": []
+}

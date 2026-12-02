@@ -1,0 +1,98 @@
+# Pinned, vendored runtime dependencies of the CoQuill engine.
+#
+# This file is the source of truth for vendor/. Regenerate everything else in
+# vendor/ with:
+#
+#     uv run python tools/vendor.py
+#
+# To upgrade a package: change version, url and sha256 here, re-run the tool,
+# run the tests. Each entry says which paths are taken from the source archive
+# (`include`, relative to `strip`), what is deliberately left out (`trim`), and
+# where its licence comes from.
+#
+# lxml is NOT vendored. It is a native library supplied by the host (tier 2 in
+# PRD section 5.6); the dev venv gets it from the `dev` dependency group.
+
+[[package]]
+name = "Jinja2"
+version = "3.1.6"
+licence = "BSD-3-Clause"
+source = "jinja2-3.1.6-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl"
+sha256 = "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+strip = ""
+include = ["jinja2/"]
+trim = []
+licence_file = "jinja2-3.1.6.dist-info/licenses/LICENSE.txt"
+
+[[package]]
+name = "MarkupSafe"
+version = "3.0.4"
+licence = "BSD-3-Clause"
+source = "markupsafe-3.0.4.tar.gz"
+url = "https://files.pythonhosted.org/packages/38/9b/e422a865e1d5d57d0e509b4e0bf1c1a70a7f6382c29a5aa428df994c8bc8/markupsafe-3.0.4.tar.gz"
+sha256 = "2e9ad7dd851bf45fab9f75cbff4cb493fee9979e8d8c7c9c3ee119022518edd6"
+strip = "markupsafe-3.0.4/src/"
+include = ["markupsafe/"]
+# The C source of the optional speedups extension. Without the compiled module
+# markupsafe falls back to its pure-Python implementation (_native.py).
+trim = ["markupsafe/_speedups.c"]
+licence_file = "markupsafe-3.0.4/LICENSE.txt"
+
+[[package]]
+name = "PyYAML"
+version = "6.0.4"
+licence = "MIT"
+source = "pyyaml-6.0.4.tar.gz"
+url = "https://files.pythonhosted.org/packages/76/b8/c0b780928e2fb1c87e9e375818c6f121da2398b071012d1747be300b83f4/pyyaml-6.0.4.tar.gz"
+sha256 = "e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a"
+# Only the pure-Python package from the sdist; the libyaml binding (yaml/_yaml.pyx)
+# lives outside lib/yaml and is never built, so yaml.__with_libyaml__ is False.
+strip = "pyyaml-6.0.4/lib/"
+include = ["yaml/"]
+trim = []
+licence_file = "pyyaml-6.0.4/LICENSE"
+
+[[package]]
+name = "typing_extensions"
+version = "4.16.0"
+licence = "PSF-2.0"
+source = "typing_extensions-4.16.0-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+strip = ""
+include = ["typing_extensions.py"]
+trim = []
+licence_file = "typing_extensions-4.16.0.dist-info/licenses/LICENSE"
+
+[[package]]
+name = "python-docx"
+version = "1.2.0"
+licence = "MIT"
+source = "python_docx-1.2.0-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl"
+sha256 = "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7"
+strip = ""
+include = ["docx/"]
+# The unzipped source of templates/default.docx. Nothing in python-docx reads it
+# at run time (it only reads default.docx and the five default-*.xml files), and
+# it holds the two 438 KB style files and a JPEG thumbnail that would trip the
+# plugin directory's review thresholds. MIT licence permits the trim.
+trim = ["docx/templates/default-docx-template/"]
+licence_file = "python_docx-1.2.0.dist-info/licenses/LICENSE"
+
+[[package]]
+name = "docxtpl"
+version = "0.20.2"
+licence = "LGPL-2.1-only"
+source = "docxtpl-0.20.2-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/a4/ad/e07939d8e020e513d3860400413ba1e0e06102c469639b440d921337efef/docxtpl-0.20.2-py3-none-any.whl"
+sha256 = "626d5c570a46a62b2ca73b4d08f1c240fa031a5bc45371e1466a4fe184923d10"
+strip = ""
+include = ["docxtpl/"]
+# LGPL-2.1: vendored unmodified. Never trim or patch this package.
+trim = []
+# Neither the wheel nor the sdist ships the licence text, so it is taken from
+# the upstream repository at the release tag and pinned by hash.
+licence_url = "https://raw.githubusercontent.com/elapouya/python-docx-template/v0.20.2/LICENSE.txt"
+licence_sha256 = "9b872a8a070b8ad329c4bd380fb1bf0000f564c75023ec8e1e6803f15364b9e9"

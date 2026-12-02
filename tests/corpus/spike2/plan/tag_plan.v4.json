@@ -1,0 +1,248 @@
+{
+  "base_source_id": "src1",
+  "base_sha256": "1e0170caa08117501cbe875caf68868b9c334b20b5278bb10b6aba673eb30699",
+  "entries": [
+    {
+      "row_id": "D01",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0007",
+      "span": [
+        0,
+        94
+      ],
+      "literal": "Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia",
+      "tag": "{{ purpose }}",
+      "expected_paragraph_text": "Evaluating a potential joint venture for the distribution of solar inverters in Southeast Asia",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D02",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0009",
+      "span": [
+        0,
+        13
+      ],
+      "literal": "14 April 2026",
+      "tag": "{{ effective_date }}",
+      "expected_paragraph_text": "14 April 2026",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D03",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0011",
+      "span": [
+        0,
+        31
+      ],
+      "literal": "2 years from the Effective Date",
+      "tag": "{{ term_of_nda }}",
+      "expected_paragraph_text": "2 years from the Effective Date",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D04",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0013",
+      "span": [
+        0,
+        35
+      ],
+      "literal": "5 years from the date of disclosure",
+      "tag": "{{ confidentiality_period }}",
+      "expected_paragraph_text": "5 years from the date of disclosure",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D05",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0015",
+      "span": [
+        0,
+        13
+      ],
+      "literal": "Singapore law",
+      "tag": "{{ governing_law }}",
+      "expected_paragraph_text": "Singapore law ",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D06",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0017",
+      "span": [
+        0,
+        23
+      ],
+      "literal": "the courts of Singapore",
+      "tag": "{{ courts }}",
+      "expected_paragraph_text": "the courts of Singapore",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D07",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0022",
+      "span": [
+        0,
+        5
+      ],
+      "literal": "None.",
+      "tag": "{{ additional_terms }}",
+      "expected_paragraph_text": "None.",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D08",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0027",
+      "span": [
+        12,
+        33
+      ],
+      "literal": "Helios Grid Pte. Ltd.",
+      "tag": "{{ party_1_name }}",
+      "expected_paragraph_text": "Party Name: Helios Grid Pte. Ltd.",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D09",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0031",
+      "span": [
+        16,
+        28
+      ],
+      "literal": "Tan Wei Ling",
+      "tag": "{{ party_1_signatory_name }}",
+      "expected_paragraph_text": "Name and Title: Tan Wei Ling, Chief Executive Officer",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D09",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0031",
+      "span": [
+        30,
+        53
+      ],
+      "literal": "Chief Executive Officer",
+      "tag": "{{ party_1_signatory_title }}",
+      "expected_paragraph_text": "Name and Title: Tan Wei Ling, Chief Executive Officer",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D10",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0033",
+      "span": [
+        6,
+        19
+      ],
+      "literal": "14 April 2026",
+      "tag": "{{ party_1_signature_date }}",
+      "expected_paragraph_text": "Date: 14 April 2026",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D11",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0034",
+      "span": [
+        12,
+        36
+      ],
+      "literal": "Baker & Finch Energy LLP",
+      "tag": "{{ party_2_name }}",
+      "expected_paragraph_text": "Party Name: Baker & Finch Energy LLP",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D12",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0038",
+      "span": [
+        16,
+        28
+      ],
+      "literal": "Marcus Finch",
+      "tag": "{{ party_2_signatory_name }}",
+      "expected_paragraph_text": "Name and Title: Marcus Finch, Managing Partner",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D12",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0038",
+      "span": [
+        30,
+        46
+      ],
+      "literal": "Managing Partner",
+      "tag": "{{ party_2_signatory_title }}",
+      "expected_paragraph_text": "Name and Title: Marcus Finch, Managing Partner",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    },
+    {
+      "row_id": "D13",
+      "op": "wrap_variable",
+      "paragraph_id": "src1/body/0040",
+      "span": [
+        6,
+        19
+      ],
+      "literal": "15 April 2026",
+      "tag": "{{ party_2_signature_date }}",
+      "expected_paragraph_text": "Date: 15 April 2026",
+      "block": "inline",
+      "format_policy": "uniform",
+      "wording_origin": null,
+      "end_paragraph_id": null
+    }
+  ],
+  "scrub": [],
+  "metadata_decisions": {}
+}
