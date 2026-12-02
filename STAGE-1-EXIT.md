@@ -8,7 +8,8 @@ under Python 3.11, 3.12 and 3.13 (2,666 passed, 2 skipped each), the PDF tests t
 LibreOffice 26.2 (11 passed, none skipped), and skill validation.
 
 What is left of Stage 1 is the design-shaping product checks, which need the owner at their own Claude
-apps (see the first row below). Stage 1 is not declared exited here: that is the owner's call once those
+apps (see the first row below). The owner is running them in a separate Checks session on branch
+`claude/competent-moser-4b0e21`; its outcomes are merged here when the owner says so. Stage 1 is not declared exited here: that is the owner's call once those
 checks are in.
 
 Nothing known is open in the code, but read the history before trusting that: every review pass and both re-checks found blocking
