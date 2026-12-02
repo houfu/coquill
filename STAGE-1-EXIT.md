@@ -3,8 +3,9 @@
 Status on 2026-12-02: **not exited; nothing known is open in the code**. Every Stage 1 package is built.
 Every finding from seven verification passes, four code review passes and two re-checks of the fix
 rounds is fixed or recorded, and the model-free suite passes on a quiet tree (2,666 passed, 2 skipped). Two things stand between
-here and the exit, and both need the owner: CI has never run because nothing is pushed, and most of the
-design-shaping product checks need the owner's Claude hosts.
+here and the exit: the first CI run, now started (the branch was pushed and a draft pull request,
+houfu/coquill pull 21, opened on 2026-12-02 with the owner's go-ahead), and the design-shaping product
+checks, most of which need the owner's Claude hosts.
 
 Read the history before trusting "nothing known": every review pass and both re-checks found blocking
 defects, and the last two rounds of them were regressions introduced by the fixes themselves. The last
@@ -29,12 +30,12 @@ Stage 1 exits when all of these hold.
 
 | Row | Status | Evidence | Open |
 | --- | --- | --- | --- |
-| Design-shaping checks (1, 3, 4, 5, 6, 7, 11, 14) | Not done | Kit in `checks/`. Checks 1 (installs on only), 4 (a, b, d) and 11 are recorded by the owner on branch `claude/competent-moser-4b0e21`, not merged here | 1 with installs off, 3, 4 (c), 5, 6, 7, 14. All need the owner's Claude hosts |
+| Design-shaping checks (1, 3, 4, 5, 6, 7, 11, 14) | Not done | Kit in `checks/`. Checks 1 (installs on only), 4 (a, b, d) and 11 are recorded by the owner in `checks/OUTCOMES.md` (the Checks branch was merged here on 2026-12-02) | 1 with installs off, 3, 4 (c), 5, 6, 7, 14. All need the owner's Claude hosts |
 | Repair the core | Done locally | Three verification passes and the code reviews. D4 to D11 and D13 closed; one type rule (DESIGN §4.3a) with every filter and comparison side classed (§21, §23, §24) | None known |
 | Protocol and job file | Done locally | Two verification passes and the code reviews. T3 met; 290 random kills with no torn file or lost answer; a body gives the same job in any line order, tested by shuffling every shipped answers file | None known. T2 and T4a are measured with a byte estimate |
 | Authoring code | Done locally | Two verification passes and the code reviews. S0 to S7 run end to end on a blank form, a precedent pair and an adopted template; Gate 1, the tagger, the invariant check, S6 by source kind (§12.6a) and the leak check (§12.7a, §23, §24) hold | None known |
 | Upgrade path | Done locally | `migrate` on the spike 1 pack renders `word/document.xml` byte-identical to v3; `adopt` takes the Bonterms NDA to ready; Markdown and HTML packs refused | None |
-| Model-free CI | Not done | Every step of the workflow's test job was run by hand on macOS under Python 3.11, 3.12 and 3.13 from the locked dependencies: vendored pins checked, archive built (byte-identical under 3.11 and 3.12), whole suite, black, corpus scrub check. Under 3.11 and 3.12 the suite gave 2,665 passed and 1 failed; the failure was a test comparing unresolved paths in a scratch environment under `/tmp`, fixed and passing | The workflow itself has never run (nothing is pushed), so Ubuntu and the real LibreOffice PDF job are unproven. Plugin validation is deferred to Stage 3 with the v4 manifest (PKG-1) |
+| Model-free CI | Not done | Every step of the workflow's test job was run by hand on macOS under Python 3.11, 3.12 and 3.13 from the locked dependencies: vendored pins checked, archive built (byte-identical under 3.11 and 3.12), whole suite, black, corpus scrub check. Under 3.11 and 3.12 the suite gave 2,665 passed and 1 failed; the failure was a test comparing unresolved paths in a scratch environment under `/tmp`, fixed and passing | The first run on GitHub started with the draft pull request; its result is not in this record yet, so Ubuntu and the real LibreOffice PDF job are unproven until it is. Plugin validation is deferred to Stage 3 with the v4 manifest (PKG-1) |
 | Built archive | Done locally | Reproducible; 5 companion files, 2.99 MB; `fill`, an interview and authoring run from the archive with only lxml | Claude cloud session, Claude Code as host, Copilot Cowork (check 15) |
 
 "None known" is not "none". The find rate of the code review passes did not fall until the scope was
@@ -83,14 +84,12 @@ The owner has not confirmed them.
 
 ## Decisions for the owner
 
-1. **Pushing this branch** or opening a draft pull request, which is the only way to run CI.
-2. **More review before Stage 2.** Four code review passes found 8, 4, 6 and 4 blocking defects, and two re-checks of the fix rounds found 6 and 3 more, all introduced by the fixes. Everything that decides what prints or what is certified has now been read once, but the find rate never reached zero. The code not read line by line is listed under "Not reviewed" below.
-3. **Hard rule 1.** Its middle sentence allows wording "suggested by the model and accepted", shown again at Gate 2; its last sentence says the model may "never draft" an option's wording. The build follows the first.
-4. **Leak overrule.** Confirm that the author may overrule a leak finding with a recorded reason (ruling 20).
-5. **Approval and the overlay.** Approval is tied to the template's hash, as the architecture says. An overlay edited after approval (a rule removed, a label changed) keeps its `ready` status. Should it drop to `needs_review` too?
-6. **Non-Latin values.** T4a's bound of 12 engine calls for 10 messages does not hold for 80 fields of 40-character CJK values, because the token estimate is by bytes.
-7. **Merging the Checks branch** (`claude/competent-moser-4b0e21`) into this one.
-8. **Rules with a closed operand.** Should `check: "has_renewal and renewal_notice_days >= 30"` fire when `has_renewal` is no and the renewal field is therefore not asked? The build leaves such a rule unevaluated (ruling 33), so it never blocks; an author who wants it enforced writes it with `when: has_renewal`.
+1. **More review before Stage 2.** Four code review passes found 8, 4, 6 and 4 blocking defects, and two re-checks of the fix rounds found 6 and 3 more, all introduced by the fixes. Everything that decides what prints or what is certified has now been read once, but the find rate never reached zero. The code not read line by line is listed under "Not reviewed" below.
+2. **Hard rule 1.** Its middle sentence allows wording "suggested by the model and accepted", shown again at Gate 2; its last sentence says the model may "never draft" an option's wording. The build follows the first.
+3. **Leak overrule.** Confirm that the author may overrule a leak finding with a recorded reason (ruling 20).
+4. **Approval and the overlay.** Approval is tied to the template's hash, as the architecture says. An overlay edited after approval (a rule removed, a label changed) keeps its `ready` status. Should it drop to `needs_review` too?
+5. **Non-Latin values.** T4a's bound of 12 engine calls for 10 messages does not hold for 80 fields of 40-character CJK values, because the token estimate is by bytes.
+6. **Rules with a closed operand.** Should `check: "has_renewal and renewal_notice_days >= 30"` fire when `has_renewal` is no and the renewal field is therefore not asked? The build leaves such a rule unevaluated (ruling 33), so it never blocks; an author who wants it enforced writes it with `when: has_renewal`.
 
 ## Residuals (recorded, not blocking)
 
@@ -138,7 +137,7 @@ under Python 3.11, 3.12 and 3.13.
 ## Suspected, not confirmed
 
 Reviewers reported these from reading the code and could not reproduce them without a hand-edited
-file, or did not try. They are not fixed and not tested. They belong with decision 2.
+file, or did not try. They are not fixed and not tested. They belong with decision 1 (more review before Stage 2).
 
 - The plan binding covers `plan.json` and `proposal.json` by hash, but not `candidates.json` or the
   extract files, which the plan is also computed from.
@@ -197,4 +196,4 @@ set against each kind of literal).
 The verifiers' and reviewers' reproductions are kept as tests in `tests/verification/` (nine files,
 271 tests). A finding that is still open is marked there as an expected failure, so the suite
 fails the moment it is fixed and the marker has to be removed. Four markers remain: two owner decisions
-(5 and 6 above) and two residuals (the place-name leak case, the hand-edited cache).
+(approval and the overlay; non-Latin values) and two residuals (the place-name leak case, the hand-edited cache).
