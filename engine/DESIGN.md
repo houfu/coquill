@@ -54,7 +54,7 @@ are part of this contract.
 | `context.py` (frozen) | Per-call context | stdlib, paths | `RunContext(paths, now, stdin, json, argv)` |
 | `paths.py` (WP-E) | Project root discovery, connected vs scratch, well-known paths, id classification | stdlib | `discover(project, cwd=None) -> ProjectPaths`, `job_dir`, `job_file`, `workspace_dir`, `classify_id(id) -> "job"/"workspace"/"invalid"`, `pack_slug(name)`, `JOB_ID_RE`, `WORKSPACE_ID_RE`. `template_search` = the project's `templates/` only (plus an explicit path given to a command); no bundled examples ship inside the skill in Stage 1 |
 | `yamlio.py` (frozen) | The only YAML reader/writer: string-only scalars (§8.6) | PyYAML (lazy) | `load(text)`, `dump(obj)`, `to_bool(v, where=)`, `to_int(v, where=)` |
-| `util.py` (WP-E) | Hashing, atomic writes, file locks, clock | stdlib | `sha256_bytes`, `sha256_file`, `atomic_write(path, data)`, `FileLock(path, command=)`, `utc_now_iso()` |
+| `util.py` (WP-E) | Hashing, atomic writes, file locks, clock | stdlib | `sha256_bytes`, `sha256_file`, `atomic_write(path, data)`, `FileLock(path, command=)`, `utc_now_iso()`, `temp_file_of(name)`, `writer_gone(path, pid)` |
 
 ### 2.2 Subpackages
 
@@ -775,6 +775,34 @@ ENG-5); or it is older than 10 minutes, whatever the host or pid (no engine call
 this clears a lock left by an earlier cloud session and one whose pid was reused). Otherwise
 `LockedError` ("job open elsewhere", exit 8). Every mutating command holds the lock for the whole call
 and writes the job file once.
+
+**Temp files a killed command left (owner's ruling, 2026-12-06).** A kill between writing a temp file
+and renaming it leaves `<file>.tmp-<pid>-<8 hex>` in the job folder. For the job file and the record
+that is a copy of the answers, in the folder the user sees. Readers ignore it. The next command that
+takes the job's lock removes it, before it loads the job (`job.store.clear_leftovers`, called by
+`open_job` and by `import_job_file`). The rule, by exact name and only for files directly in
+`output/<job>/`:
+
+- Temp files of `<job>.job.json`, `record.md` and `record.json` are removed. Every writer of those three
+  holds the job's lock, so with the lock held none of them can still be in use.
+- Temp files of the lock (`<job>.job.json.lock.tmp-…`) may belong to a command that is waiting for the
+  lock right now. They are removed by the rule that breaks a lock: the pid in the name is not alive on
+  this host, or the file is older than 10 minutes (`util.writer_gone`).
+- Nothing else is touched: not a temp file of the compiled-template cache (commands that take no lock
+  write it; it holds the template, not the answers), not a lock moved aside while it was being broken
+  (`.lock.stale-…`), not a name of any other shape, not a folder or a link, not a file of the user's.
+  `purge` removes the folder whole.
+
+No event records the removal: the names carry a pid and random digits (R8), and the `resumed` event for
+the broken lock already marks the kill. A file that cannot be removed is left, and the command goes on.
+Commands that take no lock (`status`, `explain`) remove nothing. A command whose lock was broken after
+10 minutes while it was still running would find its temp file gone and fail at the rename, having
+written nothing; no engine call lasts that long.
+
+Not covered: authoring workspaces (their writers were not checked against the workspace lock), and a
+`start` killed before its first save. That one leaves `output/<job>/` holding a lock and a temp file
+with the answers but no job file, so no later command opens it, `status` does not list it and `purge`
+refuses the folder as not one of ours. It is open.
 
 ### 9.9 No folder (GEN-14)
 

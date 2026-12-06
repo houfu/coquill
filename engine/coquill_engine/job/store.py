@@ -2,7 +2,8 @@
 
 * ``create`` picks the id ``<pack>_<YYYY-MM-DD>_<NN>`` (NN = next free, 2+
   digits, scanning ``output/``), a random ``job_uid`` and the terminator.
-* ``open_job`` locks (``util.FileLock``) and loads; ``save`` checks the event
+* ``open_job`` locks (``util.FileLock``), removes the temp files a killed
+  command left (``clear_leftovers``) and loads; ``save`` checks the event
   log of the in-memory job starts with the on-disk log (append-only), bumps
   ``updated_at`` and writes atomically.
 * ``import_job_file`` (``resume <file>``) copies an attached job file into
@@ -177,12 +178,67 @@ def open_job(paths: ProjectPaths, job_id: str, *, command: str) -> Iterator[JobF
     load(paths, job_id)  # JobNotFound / ModeError before touching the folder
     lock = util.FileLock(job_file(paths, job_id), command=command)
     with lock:
+        clear_leftovers(paths, job_id)
         job = load(paths, job_id)
         if lock.broken is not None:
             events.append(
                 job, "resumed", at=util.utc_now_iso(), stale_lock=dict(lock.broken)
             )
         yield job
+
+
+#: Files in a job folder that are written only by a command holding the job's
+#: lock, besides the job file itself (``render.record.write_record``).
+_RECORD_FILES = ("record.md", "record.json")
+
+
+def clear_leftovers(paths: ProjectPaths, job_id: str) -> list[str]:
+    """Remove the temp files a killed command left in the job folder. Call
+    with the job's lock held. Returns the names removed (DESIGN.md §9.8).
+
+    A kill between writing a temp file and renaming it leaves
+    ``<file>.tmp-<pid>-<8 hex>``; for the job file and the record that is a
+    copy of the answers. Removed, by exact name only and directly in the
+    folder:
+
+    * temp files of the job file and of ``record.md`` / ``record.json``: every
+      writer of those holds the job's lock, so with the lock held none can
+      still be in use;
+    * temp files of the lock, which a command still waiting for the lock may
+      own, only when ``util.writer_gone`` says their writer is gone.
+
+    Everything else stays, including temp files of the compiled-template cache
+    (commands that take no lock write it) and any file of the user's; ``purge``
+    removes the folder whole. Nothing is logged: the names carry a pid and
+    random digits, and a ``resumed`` event already marks the kill. A file that
+    cannot be removed is left; this never fails the command."""
+    folder = job_dir(paths, job_id)
+    state = job_file(paths, job_id).name
+    locked = (state, *_RECORD_FILES)
+    removed: list[str] = []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return removed
+    for name in names:
+        found = util.temp_file_of(name)
+        if found is None:
+            continue
+        target, pid = found
+        path = folder / name
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            if target == f"{state}.lock":
+                if not util.writer_gone(path, pid):
+                    continue
+            elif target not in locked:
+                continue
+            path.unlink()
+        except OSError:
+            continue
+        removed.append(name)
+    return removed
 
 
 def _event_dicts(job: JobFile) -> list:
@@ -269,6 +325,7 @@ def import_job_file(paths: ProjectPaths, file: Path) -> JobFile:
         return job
     target.parent.mkdir(parents=True, exist_ok=True)
     with util.FileLock(target, command="resume"):
+        clear_leftovers(paths, job.job_id)
         if target.exists():
             here = _parse(target.read_bytes(), target.name)
             if here.job_uid != job.job_uid:

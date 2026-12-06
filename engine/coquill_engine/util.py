@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 import time
@@ -63,8 +64,10 @@ def atomic_write(path: Path, data: bytes) -> None:
     """Write ``path.tmp-<pid>-<rand>`` in the same directory, flush + fsync,
     ``os.replace`` onto ``path``, then fsync the directory (best effort on
     platforms without directory fsync). A crash leaves the old file or the new
-    one, never a partial file. Stray ``*.tmp-*`` files are ignored by readers
-    and removed by ``purge``."""
+    one, never a partial file. A kill between the write and the rename leaves
+    the temp file: readers ignore it, the next command that takes the job's
+    lock removes it (``job.store.clear_leftovers``, DESIGN.md §9.8), and
+    ``purge`` removes whatever is left."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}{TMP_INFIX}{os.getpid()}-{secrets.token_hex(4)}")
@@ -86,6 +89,28 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 
 _O_BINARY = getattr(os, "O_BINARY", 0)
+
+_TEMP_RE = re.compile(r"(.+)" + re.escape(TMP_INFIX) + r"(\d+)-[0-9a-f]{8}")
+
+
+def temp_file_of(name: str) -> tuple[str, int] | None:
+    """``(target name, pid)`` when ``name`` has exactly the shape of a temp file
+    made by ``atomic_write`` or ``FileLock`` (``<target>.tmp-<pid>-<8 hex>``);
+    None for any other name."""
+    m = _TEMP_RE.fullmatch(name)
+    return (m.group(1), int(m.group(2))) if m else None
+
+
+def writer_gone(path: Path, pid: int) -> bool:
+    """Whether the process that made the temp file ``path`` can no longer be
+    using it, by the rule that breaks a lock (DESIGN.md §9.8): its pid is not
+    alive on this host, or the file is older than 10 minutes."""
+    if _pid_alive(pid) is False:
+        return True
+    try:
+        return time.time() - path.stat().st_mtime > STALE_LOCK_SECONDS
+    except OSError:
+        return False
 
 
 def _parse_iso(text: str) -> dt.datetime:

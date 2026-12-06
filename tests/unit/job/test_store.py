@@ -212,6 +212,133 @@ def test_open_job_breaks_a_dead_sessions_lock_and_records_it(proj):
 # --- listing and start replay -------------------------------------------------
 
 
+# --- temp files a killed command left (DESIGN.md §9.8) -------------------------
+
+DEAD_PID = 2**22 + 12345  # above any pid a test machine hands out
+
+
+def leftover(folder, target, pid=DEAD_PID, rand="0a1b2c3d", data="left behind"):
+    path = folder / f"{target}.tmp-{pid}-{rand}"
+    path.write_text(data)
+    return path
+
+
+@pytest.mark.req("ENG-5")
+def test_open_job_removes_temp_files_of_the_job_file_and_the_record(proj):
+    job = new_job(proj, a="1")
+    folder = proj.output / job.job_id
+    state = f"{job.job_id}.job.json"
+    mine = [
+        leftover(folder, state),
+        leftover(folder, state, pid=os.getpid(), rand="ffffffff"),
+        leftover(folder, "record.md"),
+        leftover(folder, "record.json"),
+    ]
+    assert store.load(proj, job.job_id) == job  # reading removes nothing
+    assert all(p.exists() for p in mine)
+    with store.open_job(proj, job.job_id, command="set") as held:
+        assert not [p.name for p in mine if p.exists()]
+        store.save(proj, held)
+    assert sorted(p.name for p in folder.iterdir()) == [state]
+
+
+@pytest.mark.req("ENG-5")
+def test_open_job_leaves_every_other_file_alone(proj):
+    job = new_job(proj, a="1")
+    folder = proj.output / job.job_id
+    state = f"{job.job_id}.job.json"
+    (folder / "inbox").mkdir()
+    kept = [
+        leftover(folder, "compiled.json"),  # written without the lock
+        leftover(folder, "notes"),  # the user's own
+        leftover(folder, "Advice.docx"),
+        leftover(folder / "inbox", state),  # not directly in the folder
+        folder / f"{state}.tmp-1-abcd",  # not the engine's shape
+        folder / f"{state}.tmp-1-0A1B2C3D",
+        folder / f"{state}.tmp-x-0a1b2c3d",
+        folder / f"{state}.tmp-1-0a1b2c3d.bak",
+        folder / f"x{state}.tmp-1-0a1b2c3d",
+    ]
+    for p in kept[4:]:
+        p.write_text("not ours")
+    a_folder = folder / f"{state}.tmp-{DEAD_PID}-00000000"
+    a_folder.mkdir()
+    with store.open_job(proj, job.job_id, command="set"):
+        pass
+    assert all(p.exists() for p in kept) and a_folder.is_dir()
+    other = new_job(proj, pack="Other", a="2")
+    in_other = leftover(proj.output / other.job_id, f"{other.job_id}.job.json")
+    assert store.clear_leftovers(proj, job.job_id) == []
+    assert in_other.exists()  # another job's folder is that job's business
+
+
+@pytest.mark.req("ENG-5", "ENG-19")
+def test_a_lock_temp_file_goes_only_when_its_writer_is_gone(proj):
+    """A command still waiting for the lock may own a temp file of the lock:
+    it is removed by the rule that breaks a lock, never just for being there."""
+    job = new_job(proj, a="1")
+    folder = proj.output / job.job_id
+    lock = f"{job.job_id}.job.json.lock"
+    dead = leftover(folder, lock)
+    live = leftover(folder, lock, pid=os.getpid(), rand="11111111")
+    old = leftover(folder, lock, pid=os.getpid(), rand="22222222")
+    long_ago = old.stat().st_mtime - util.STALE_LOCK_SECONDS - 60
+    os.utime(old, (long_ago, long_ago))
+    with store.open_job(proj, job.job_id, command="set"):
+        assert not dead.exists() and not old.exists()
+        assert live.exists()
+    assert live.exists()
+
+
+@pytest.mark.req("ENG-5")
+def test_a_temp_file_that_cannot_be_removed_does_not_fail_the_command(
+    proj, monkeypatch
+):
+    job = new_job(proj, a="1")
+    stuck = leftover(proj.output / job.job_id, f"{job.job_id}.job.json")
+
+    real = type(stuck).unlink
+
+    def refuse(self, *a, **k):
+        if self.name == stuck.name:
+            raise PermissionError(13, "not permitted", str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(type(stuck), "unlink", refuse)
+    with store.open_job(proj, job.job_id, command="set") as held:
+        set_value(held, "b", "2")
+        store.save(proj, held)
+    monkeypatch.undo()
+    assert stuck.exists()
+    assert "b" in store.load(proj, job.job_id).scalars
+
+
+@pytest.mark.req("GEN-14", "ENG-5")
+def test_import_removes_temp_files_too(proj, tmp_path):
+    job = new_job(proj, a="1")
+    folder = proj.output / job.job_id
+    left = leftover(folder, f"{job.job_id}.job.json")
+    attached = tmp_path / "attached.job.json"
+    attached.write_bytes((folder / f"{job.job_id}.job.json").read_bytes())
+    assert store.import_job_file(proj, attached) == job
+    assert not left.exists()
+
+
+@pytest.mark.req("ENG-5")
+def test_temp_file_names_are_recognised_exactly():
+    assert util.temp_file_of("a.job.json.tmp-12-0a1b2c3d") == ("a.job.json", 12)
+    assert util.temp_file_of("a.job.json.lock.tmp-7-ffffffff") == ("a.job.json.lock", 7)
+    for name in (
+        "a.job.json",
+        "a.job.json.tmp-12-0a1b2c3",
+        "a.job.json.tmp-12-0a1b2c3d4",
+        "a.job.json.tmp--0a1b2c3d",
+        ".tmp-12-0a1b2c3d",
+        "a.job.json.tmp-12-0a1b2c3d\n",
+    ):
+        assert util.temp_file_of(name) is None, name
+
+
 @pytest.mark.req("ENG-19", "ENG-21")
 def test_list_jobs_is_sorted_and_skips_non_jobs(proj):
     b = new_job(proj, pack="beta")

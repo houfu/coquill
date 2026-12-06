@@ -56,6 +56,8 @@ elif mode == "before_replace":
     os.replace = lambda *a, **k: die()
 elif mode == "after_replace":
     util._fsync_dir = lambda directory: die()
+elif mode == "before_link":
+    os.link = lambda *a, **k: die()  # the lock's temp file is written, not yet linked
 
 proj = paths.discover(root)
 for r in range(rounds):
@@ -149,7 +151,8 @@ def test_kill_inside_a_write(proj, mode, survives):
         assert path.read_bytes() == before  # the earlier state, byte for byte
         assert len(job.events) == 3
         leftovers = [p.name for p in path.parent.iterdir() if ".tmp-" in p.name]
-        assert len(leftovers) == 1  # ignored by readers, removed by purge
+        # ignored by readers; removed by the next command that takes the lock
+        assert len(leftovers) == 1
     else:
         assert len(job.events) == 6  # the save that was under way is complete
     assert store.list_jobs(proj)[0].job_id == job_id
@@ -162,6 +165,26 @@ def test_kill_inside_a_write(proj, mode, survives):
         store.save(proj, held)
     assert_consistent(proj, job_id)
     assert not Path(f"{path}.lock").exists()
+    # ... and it removed the copy of the answers the kill left (DESIGN.md §9.8)
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+@pytest.mark.req("ENG-5", "ENG-19")
+def test_kill_while_taking_the_lock_leaves_nothing_for_long(proj):
+    """Killed between writing the lock's temp file and linking it: no lock is
+    held, the temp file stays, and the next command removes it."""
+    job_id = start_job(proj)
+    path = paths.job_file(proj, job_id)
+    before = path.read_bytes()
+    proc = child(proj, job_id, "before_link")
+    out, err = proc.communicate(timeout=60)
+    assert proc.returncode == -signal.SIGKILL, err
+    left = sorted(p.name for p in path.parent.iterdir() if p != path)
+    assert len(left) == 1 and left[0].startswith(f"{path.name}.lock.tmp-"), left
+    assert path.read_bytes() == before
+    with store.open_job(proj, job_id, command="set") as held:
+        assert held.events[-1].kind != "resumed"  # no lock was ever published
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
 
 
 @pytest.mark.req("ENG-5")
