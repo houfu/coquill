@@ -3,7 +3,8 @@
 ``purge <job|workspace> [--yes]``: without --yes lists what would be removed (ENG-21).
 
 The store's ``purge`` does the work and the refusals (not an id, missing,
-not one of CoQuill's folders, locked). Each file is an ``outputs:`` line of
+not one of CoQuill's folders, locked). A job folder a killed ``start`` or
+``fill`` left without a job file is purged like any other (DESIGN.md §9.8). Each file is an ``outputs:`` line of
 kind ``removed`` (``--yes``) or ``would_remove``.
 """
 

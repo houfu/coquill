@@ -799,10 +799,35 @@ Commands that take no lock (`status`, `explain`) remove nothing. A command whose
 10 minutes while it was still running would find its temp file gone and fail at the rename, having
 written nothing; no engine call lasts that long.
 
-Not covered: authoring workspaces (their writers were not checked against the workspace lock), and a
-`start` killed before its first save. That one leaves `output/<job>/` holding a lock and a temp file
-with the answers but no job file, so no later command opens it, `status` does not list it and `purge`
-refuses the folder as not one of ours. It is open.
+**A folder a killed `start` or `fill` left (owner's ruling, 2026-12-06).** `start` and `fill` reserve
+`output/<job>/` and save the job file once, at the end. Killed before that save they leave a folder
+with no job file: no command opens it, `status` does not list it, and a retried `start` takes the next
+number. It can hold the answers (a temp copy of the job file) or a rendered document (the staging
+folder). `purge <job>` takes such a folder when every entry directly in it is one of these, by exact
+name, as a real file or folder and never a link:
+
+- the job's lock, `<job>.job.json.lock`;
+- a temp file of the job file;
+- a temp file of the lock whose writer is gone (`util.writer_gone`);
+- the render's staging folder, `.<stem>.partial/`. This one carries no job id; it is the name
+  `finish` already treats as the engine's own.
+
+`purge` takes the job's own lock for it, not the lock it uses for an empty folder, so a `start` or
+`fill` still running there refuses the purge (`LockedError`) and a dead one's lock is broken by the
+usual rule. The folder is checked again once the lock is held; a job file that appeared, or any other
+entry, refuses it, and nothing but that dead lock has been removed. The preview and `--yes` apply the same check, and the preview
+breaks a dead lock as any locked command does. One entry of any other name and the folder is refused as
+before ("not a CoQuill folder"): a document, the record, an `inbox/`, another job's files.
+
+Still open:
+
+- **A `fill` killed after its documents were moved into place** leaves the documents, `record.md` and
+  `record.json` and no job file. `purge` refuses that folder, because it cannot tell those documents
+  from the user's own. Saving the job file before the render would close it; that changes "writes the
+  job file once".
+- **Nothing points at such a folder.** `status` shows `open: none`; the user has to notice the folder.
+- **Authoring workspaces.** Neither rule above covers them: workspace writers were not checked against
+  the workspace lock, and `purge author/<pack>` is as strict as before.
 
 ### 9.9 No folder (GEN-14)
 

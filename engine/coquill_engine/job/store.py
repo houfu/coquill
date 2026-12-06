@@ -373,6 +373,37 @@ def _files_under(folder: Path) -> list[Path]:
     return sorted(found)
 
 
+def _killed_leftover(path: Path, state: str) -> bool:
+    """Whether ``path``, directly in a job folder, is something a ``start`` or
+    ``fill`` killed before its first save leaves: the job's lock, a temp file
+    of the job file, a temp file of the lock whose writer is gone
+    (``util.writer_gone``), or the render's staging folder
+    (``.<stem>.partial/``). Exact names, real files and folders only."""
+    name = path.name
+    if path.is_symlink():
+        return False
+    if name.startswith(".") and name.endswith(".partial"):
+        return path.is_dir()
+    if not path.is_file():
+        return False
+    if name == f"{state}.lock":
+        return True
+    found = util.temp_file_of(name)
+    if found is None:
+        return False
+    target, pid = found
+    if target == state:
+        return True
+    return target == f"{state}.lock" and util.writer_gone(path, pid)
+
+
+def _only_killed_leftovers(folder: Path, state: str) -> bool:
+    try:
+        return all(_killed_leftover(p, state) for p in folder.iterdir())
+    except OSError:
+        return False
+
+
 def purge(paths: ProjectPaths, identifier: str, *, dry_run: bool) -> list[Path]:
     """ENG-21: every file of the job or workspace (folder, locks, temp files,
     inbox, cache copies). Returns what was (or would be) removed.
@@ -385,7 +416,15 @@ def purge(paths: ProjectPaths, identifier: str, *, dry_run: bool) -> list[Path]:
     a missing folder, StateConflict for a folder that is not one of ours.
     Takes the job's (workspace's) lock; LockedError while it is in use. The
     shared cache ``<root>/.coquill/cache/`` is keyed by template, not by job,
-    and is not touched."""
+    and is not touched.
+
+    A job folder with no job file is also accepted when everything in it is
+    what a ``start`` or ``fill`` killed before its first save leaves
+    (``_killed_leftover``; owner's ruling of 2026-12-06, DESIGN.md §9.8). The
+    job's own lock is taken, so a command still running there refuses the
+    purge, and the folder is checked again once the lock is held. One file of
+    any other name (a document, the record) and the folder is refused as
+    before: purge cannot tell such a file from the user's."""
     kind = classify_id(identifier)
     if kind == "job":
         folder, base = job_dir(paths, identifier), paths.output
@@ -409,13 +448,24 @@ def purge(paths: ProjectPaths, identifier: str, *, dry_run: bool) -> list[Path]:
         folder.resolve(), paths.root.resolve()
     ):
         raise StateConflict(f"refusing to purge {folder}: outside {base}")
+    killed = False
     if not state_file.is_file() and any(folder.iterdir()):
-        raise StateConflict(
-            f"refusing to purge {folder}: it holds files but no {state_file.name}, "
-            "so it is not a CoQuill folder"
-        )
-    lock_target = state_file if state_file.is_file() else folder / ".purge"
+        if kind != "job" or not _only_killed_leftovers(folder, state_file.name):
+            raise StateConflict(
+                f"refusing to purge {folder}: it holds files but no "
+                f"{state_file.name}, so it is not a CoQuill folder"
+            )
+        killed = True
+    held = state_file.is_file() or killed
+    lock_target = state_file if held else folder / ".purge"
     with util.FileLock(lock_target, command="purge"):
+        if killed and (
+            state_file.is_file() or not _only_killed_leftovers(folder, state_file.name)
+        ):
+            raise StateConflict(
+                f"refusing to purge {folder}: it changed while purge was starting",
+                hint=f"run `status`, then purge {identifier} again if it is still wanted",
+            )
         listed = [p for p in _files_under(folder) if p != Path(f"{lock_target}.lock")]
         if not dry_run:
             shutil.rmtree(folder)

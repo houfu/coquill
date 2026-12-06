@@ -547,6 +547,187 @@ def test_purge_refuses_folders_that_are_not_ours(proj, tmp_path):
     assert not empty.exists()
 
 
+# --- purge of a folder a killed start or fill left (DESIGN.md §9.8) -------------
+
+KILLED = "nda_2026-12-01_07"
+
+
+def lock_record(pid):
+    return json.dumps(
+        {"pid": pid, "host": socket.gethostname(), "at": NOW, "command": "start"}
+    )
+
+
+def killed_folder(proj, *, lock_pid=DEAD_PID):
+    """What a ``start`` killed at the rename leaves: a lock and a temp copy of
+    the job file, and no job file."""
+    folder = proj.output / KILLED
+    folder.mkdir(parents=True)
+    state = f"{KILLED}.job.json"
+    if lock_pid is not None:
+        (folder / f"{state}.lock").write_text(lock_record(lock_pid))
+    leftover(folder, state, data='{"scalars": "the answers"}')
+    return folder
+
+
+def tree(folder):
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*"))
+
+
+@pytest.mark.req("ENG-21", "ENG-5")
+def test_purge_takes_a_folder_a_killed_start_left(proj):
+    folder = killed_folder(proj)
+    state = f"{KILLED}.job.json"
+    leftover(folder, f"{state}.lock", rand="99999999")  # its writer is gone
+    staging = folder / ".nda_acme_2026-12-01_DRAFT.partial"
+    staging.mkdir()
+    (staging / "render.partial.docx").write_bytes(b"PK")
+    keep = new_job(proj, pack="Other", a="2")
+    with pytest.raises(JobNotFound):
+        store.load(proj, KILLED)
+
+    preview = store.purge(proj, KILLED, dry_run=True)
+    assert folder.is_dir() and folder in preview
+    assert staging / "render.partial.docx" in preview
+    assert [p.name for p in preview if ".tmp-" in p.name]
+    # the dry run broke the dead command's lock; the folder still qualifies
+    assert not (folder / f"{state}.lock").exists()
+    removed = store.purge(proj, KILLED, dry_run=False)
+    assert removed == preview and not folder.exists()
+    assert store.load(proj, keep.job_id) == keep
+
+
+@pytest.mark.req("ENG-21")
+def test_purge_takes_a_folder_holding_only_a_dead_lock(proj):
+    folder = proj.output / KILLED
+    folder.mkdir(parents=True)
+    (folder / f"{KILLED}.job.json.lock").write_text(lock_record(DEAD_PID))
+    assert store.purge(proj, KILLED, dry_run=False) == [folder]
+    assert not folder.exists()
+
+
+def _a_document(folder):
+    (folder / "nda_acme_2026-12-01.docx").write_bytes(b"PK")
+
+
+def _the_record(folder):
+    (folder / "record.md").write_text("# Record")
+
+
+def _an_inbox(folder):
+    (folder / "inbox").mkdir()
+
+
+def _another_jobs_temp_file(folder):
+    leftover(folder, "nda_2026-12-01_08.job.json")
+
+
+def _a_live_commands_lock_temp_file(folder):
+    leftover(folder, f"{KILLED}.job.json.lock", pid=os.getpid())
+
+
+def _a_link_named_like_a_temp_file(folder):
+    target = folder.parent.parent / "precious.docx"
+    target.write_bytes(b"PK")
+    (folder / f"{KILLED}.job.json.tmp-{DEAD_PID}-aaaaaaaa").symlink_to(target)
+
+
+def _a_folder_named_like_a_temp_file(folder):
+    (folder / f"{KILLED}.job.json.tmp-{DEAD_PID}-bbbbbbbb").mkdir()
+
+
+def _a_staging_name_that_is_a_file(folder):
+    (folder / ".nda.partial").write_text("not a folder")
+
+
+def _a_staging_name_that_is_a_link(folder):
+    target = folder.parent.parent / "precious"
+    target.mkdir()
+    (target / "client.docx").write_bytes(b"PK")
+    (folder / ".nda.partial").symlink_to(target, target_is_directory=True)
+
+
+def _a_partial_name_without_the_dot(folder):
+    (folder / "chapter.partial").mkdir()
+
+
+def _a_temp_file_of_the_wrong_shape(folder):
+    (folder / f"{KILLED}.job.json.tmp-1-abcd").write_text("not the engine's shape")
+
+
+@pytest.mark.req("ENG-21")
+@pytest.mark.parametrize(
+    "extra",
+    [
+        _a_document,
+        _the_record,
+        _an_inbox,
+        _another_jobs_temp_file,
+        _a_live_commands_lock_temp_file,
+        _a_link_named_like_a_temp_file,
+        _a_folder_named_like_a_temp_file,
+        _a_staging_name_that_is_a_file,
+        _a_staging_name_that_is_a_link,
+        _a_partial_name_without_the_dot,
+        _a_temp_file_of_the_wrong_shape,
+    ],
+    ids=lambda f: f.__name__.strip("_"),
+)
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_purge_still_refuses_a_killed_folder_holding_anything_else(
+    proj, extra, dry_run
+):
+    """One name off the list and the folder is not provably ours: nothing in
+    it is removed, the dead lock included."""
+    folder = killed_folder(proj)
+    extra(folder)
+    before = tree(proj.root)  # the folder, and what its links point at
+    with pytest.raises(StateConflict) as err:
+        store.purge(proj, KILLED, dry_run=dry_run)
+    assert "not a CoQuill folder" in err.value.message
+    assert tree(proj.root) == before
+
+
+@pytest.mark.req("ENG-21", "ENG-19")
+def test_purge_waits_for_a_start_still_running_in_the_folder(proj):
+    folder = killed_folder(proj, lock_pid=os.getpid())  # alive: not killed at all
+    before = tree(folder)
+    for dry_run in (True, False):
+        with pytest.raises(LockedError):
+            store.purge(proj, KILLED, dry_run=dry_run)
+    assert tree(folder) == before
+
+
+@pytest.mark.req("ENG-21")
+def test_purge_refuses_a_folder_that_became_a_job_while_it_waited(proj, monkeypatch):
+    """Checked again once the lock is held: a job saved in the meantime is a
+    job, not a killed command's leftovers."""
+    folder = killed_folder(proj, lock_pid=None)
+    real_enter = util.FileLock.__enter__
+
+    def enter(self):
+        got = real_enter(self)
+        (folder / f"{KILLED}.job.json").write_text("{}")
+        return got
+
+    monkeypatch.setattr(util.FileLock, "__enter__", enter)
+    before = tree(folder)
+    with pytest.raises(StateConflict) as err:
+        store.purge(proj, KILLED, dry_run=False)
+    assert "changed while purge was starting" in err.value.message
+    assert tree(folder) == sorted(before + [f"{KILLED}.job.json"])
+
+
+@pytest.mark.req("ENG-21")
+def test_purge_of_a_workspace_without_its_file_is_as_strict_as_before(proj):
+    ws = proj.authoring / "NDA"
+    ws.mkdir(parents=True)
+    left = leftover(ws, "workspace.json")
+    with pytest.raises(StateConflict):
+        store.purge(proj, "author/NDA", dry_run=False)
+    assert left.exists()
+
+
 @pytest.mark.req("ENG-21", "ENG-19")
 def test_purge_waits_for_a_job_in_use(proj):
     job = new_job(proj, a="1")
