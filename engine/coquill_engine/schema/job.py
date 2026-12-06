@@ -112,7 +112,7 @@ class TurnRecord:
 class OutputRecord:
     """A file the engine wrote into the job folder (relative path)."""
 
-    kind: str  # docx | pdf | txt | review_docx | record_md | record_json
+    kind: str  # docx | pdf | txt | md | review_docx | record_md | record_json
     path: str
     sha256: str
     version: int = 1

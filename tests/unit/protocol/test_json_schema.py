@@ -52,6 +52,7 @@ PAYLOADS: dict[str, str | None] = {
     "migrate": None,
     "test": None,
     "adopt": "StageReport",
+    "adapt": "AdaptReport",
 }
 for _c in cli.COMMANDS:
     if _c.startswith("author "):

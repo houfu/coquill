@@ -28,12 +28,14 @@ from coquill_engine.job.setgrammar import parse_body  # noqa: E402
 SKILL_DIR = REPO / "coquill" / "skills" / "coquill"
 SKILL = SKILL_DIR / "SKILL.md"
 AUTHORING = SKILL_DIR / "references" / "authoring.md"
+HANDED = SKILL_DIR / "references" / "handed-over.md"
 LANGUAGE = SKILL_DIR / "references" / "template-language.md"
 AGENT = REPO / "coquill" / "agents" / "template-reviewer.md"
-FILES = [SKILL, AUTHORING, LANGUAGE, AGENT]
+FILES = [SKILL, AUTHORING, HANDED, LANGUAGE, AGENT]
 
 SKILL_MAX_BYTES = 6_000  # T1: 2,000 tokens at the bytes/3 proxy
 AUTHORING_MAX_BYTES = 12_000  # authoring reference: 4,000 tokens at bytes/3
+HANDED_MAX_BYTES = 6_000  # handed-over reference: 2,000 tokens at bytes/3
 PORTABLE_FIELDS = {
     "name",
     "description",
@@ -248,6 +250,47 @@ def test_skill_covers_protocol():
     assert "Say a switch aloud and get the user's yes" in src
 
 
+@pytest.mark.req("GEN-18", "GEN-19")
+def test_handed_over_reference_is_reached_and_covers_the_routes():
+    skill = text(SKILL)
+    assert re.search(
+        r"handed over .{0,80}read `references/handed-over\.md`; no `find`", skill
+    )
+    assert len(HANDED.read_bytes()) <= HANDED_MAX_BYTES
+    src = text(HANDED)
+    for needle in [
+        "start <file>",
+        "adapt <file>",
+        "Do not run `find`",
+        "replace:",
+        "remove:",
+        "optional:",
+        "insert:",
+        "occurrence",
+        "rejected:",
+        "change:",
+        "`_DRAFT` until `signoff`",
+        "!from suggested",
+        "PCK007",
+        "references/authoring.md",
+        "not from an approved template",
+        "What it cannot do",
+        "fill <file> --answers F",
+        "holds only values the user gave",
+        "Never mark your own wording as the user's",
+        "Check every `xN`",
+        "resume <file> --template <path>",
+        "[PENDING:",
+    ]:
+        assert needle in src, needle
+    # the adapt example is a body the engine accepts
+    from coquill_engine.authoring import adapt
+
+    line, body = next(b for b in heredoc_bodies(src) if " adapt " in b[0])
+    data = yamlio.load(body.rstrip("\n").rsplit("\n", 1)[0])
+    assert set(data) <= set(adapt.OPS) | {"name"}
+
+
 @pytest.mark.req("AUT-1", "AUT-4", "AUT-16")
 def test_authoring_reference_covers_workflow():
     src = text(AUTHORING)
@@ -275,7 +318,7 @@ def test_authoring_reference_covers_workflow():
 
 
 @pytest.mark.req("ENG-13")
-@pytest.mark.parametrize("path", [SKILL, AUTHORING], ids=lambda p: p.name)
+@pytest.mark.parametrize("path", [SKILL, AUTHORING, HANDED], ids=lambda p: p.name)
 def test_every_example_command_exists_and_parses(path):
     examples = command_examples(text(path))
     assert examples, path
@@ -291,7 +334,7 @@ def test_every_example_command_exists_and_parses(path):
 
 
 @pytest.mark.req("ENG-19", "GEN-2")
-@pytest.mark.parametrize("path", [SKILL, AUTHORING], ids=lambda p: p.name)
+@pytest.mark.parametrize("path", [SKILL, AUTHORING, HANDED], ids=lambda p: p.name)
 def test_every_example_body_parses(path):
     bodies = heredoc_bodies(text(path))
     assert bodies, path

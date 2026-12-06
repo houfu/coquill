@@ -92,6 +92,7 @@ def test_parser_covers_every_command():
         "test",
         "migrate",
         "adopt",
+        "adapt",
         "author intake",
         "author extract",
         "author propose",
@@ -128,6 +129,7 @@ def test_parser_covers_every_command():
         "test": ["test", "nda"],
         "migrate": ["migrate", "nda", "--write"],
         "adopt": ["adopt", "nda"],
+        "adapt": ["adapt", "earlier.docx"],
         "author intake": [
             "author",
             "intake",

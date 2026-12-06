@@ -125,12 +125,20 @@ def test_find_confirms_inexact_stops_on_none_and_warns_on_non_ready(tmp_path, d_
     assert "(confirm with the user before starting)" in text.line("match")
 
     none = eng("find", body="a will and testament\n!end\n", json=True)
-    assert none.data["payload"] == {"match": "none", "confirm": False, "candidates": []}
+    assert none.data["payload"] == {
+        "match": "none",
+        "confirm": False,
+        "candidates": [],
+        "files": [],
+    }
     stop = eng("find", body="a will and testament\n!end\n")
     assert stop.line("match") == "none"  # no "confirm with the user"
+    # DESIGN.md §27.4: what the user handed over is used; otherwise stop
     assert stop.line("checks") == (
-        "match fail: no template matches this request; stop and tell the user "
-        "(nothing to start)"
+        "match fail: no template in templates/ matches this request. A template "
+        "the user handed over (a file, or pasted text saved to a file): start "
+        "<file>. An earlier document to reuse: adapt <file>. Neither: stop and "
+        "tell the user (nothing to start)"
     )
     assert none.code == 0  # no match is an answer, not an error
 

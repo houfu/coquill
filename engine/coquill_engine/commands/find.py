@@ -8,7 +8,10 @@ is dropped, a ``request:`` prefix is removed, lines are joined with spaces.
 The argument is used only when the body is empty (DESIGN.md §15 item 7);
 given an argument, ``find`` reads standard input only if a body (or EOF) is
 there within half a second, so it never waits on an idle one. ``match: none`` comes with
-``confirm`` False and a ``checks: match fail`` line that says to stop.
+``confirm`` False and a ``checks: match fail`` line that says what to do: use
+what the user handed over (``start <file>``, ``adapt <file>``), else stop.
+Loose files in the project root are listed as ``file:`` lines whatever the
+match (``template.takein.loose_files``, DESIGN.md §27).
 """
 
 from __future__ import annotations
@@ -17,6 +20,15 @@ import argparse
 
 from coquill_engine.context import RunContext
 from coquill_engine.schema.response import Response
+
+#: ``match: none`` is about the packs in ``templates/``. What the user handed
+#: over in the conversation is not looked for there (DESIGN.md §27).
+NO_MATCH = (
+    "no template in templates/ matches this request. A template the user "
+    "handed over (a file, or pasted text saved to a file): start <file>. An "
+    "earlier document to reuse: adapt <file>. Neither: stop and tell the user "
+    "(nothing to start)"
+)
 
 
 def request_text(text: str) -> str:
@@ -56,6 +68,10 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.commands.start import not_ready
 
     result = find(request, paths.template_search, limit=max(1, args.limit or 5))
+    from coquill_engine.schema.response import FindFile
+    from coquill_engine.template.takein import loose_files
+
+    result.files = [FindFile(name, kind) for name, kind in loose_files(paths)]
     resp = Response(state=State.INFO, mode=Mode.ADMIN, command="find", payload=result)
     for c in result.candidates:  # GEN-5: offered only with a warning
         warn = not_ready(c.pack, c.status)
@@ -66,8 +82,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             CheckResult(
                 name="match",
                 status="fail",
-                detail="no template matches this request; stop and tell the user "
-                "(nothing to start)",
+                detail=NO_MATCH,
             )
         )
     setgrammar.consume_inbox_file(in_file, paths.inbox)

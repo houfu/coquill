@@ -33,6 +33,7 @@ from coquill_engine.schema.response import (
     Card,
     DoctorReport,
     ExplainResult,
+    AdaptReport,
     FindResult,
     IndexEntry,
     Response,
@@ -555,6 +556,21 @@ def _render_payload(resp: Response, out: list[str], k: _Knobs | None = None) -> 
                 f'candidate: {i} {c.pack} "{c.display_name}" score {c.score:.2f} '
                 f"status {c.status} ({c.reason})"
             )
+        for f in p.files:
+            ref = f"./{f.name}"
+            if " " in ref:
+                ref = f'"{ref}"'
+            use = f"start {ref}" if f.kind == "template" else f"no tags: adapt {ref}"
+            add(f"file: {f.name} ({f.kind}; {use})")
+    elif isinstance(p, AdaptReport):
+        add(f"adapted: {p.source} -> {p.template} (a draft; nobody approved it)")
+        for line in p.changes:
+            add(f"change: {line}")
+        add("fields: " + " | ".join(p.fields))
+        add(
+            f"start: {p.template} (every other word stays as in {p.source}; "
+            "outputs are _DRAFT until signed off)"
+        )
     elif isinstance(p, StatusList):
         cap = k.listing if k is not None else None
         jobs = sorted(p.jobs, key=lambda j: j.last_activity, reverse=True)

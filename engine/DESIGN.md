@@ -10,7 +10,8 @@ text is fixed. Section 15 lists where the PRD left a choice open or contradicted
 Contents: 1 Layers and import rules · 2 Module map · 3 Shared types · 4 Compiled template and cache ·
 5 Expression model · 6 Lint · 7 Overlay · 8 Typed values and filters · 9 Job file · 10 Protocol
 (`set` grammar, responses, budget) · 11 CLI, errors, exit codes · 12 Authoring workspace ·
-13 Requirements map · 14 Work packages · 15 Conflicts and assumptions · 16 Things builders get wrong.
+13 Requirements map · 14 Work packages · 15 Conflicts and assumptions · 16 Things builders get wrong ·
+27 Templates and earlier documents the user hands over.
 
 ---
 
@@ -35,7 +36,7 @@ cli.py ─► commands/* ─► job/*, render/*, template/*, authoring/*, upgrad
 | R7 Python 3.11 | No PEP 695 syntax, no `itertools.batched`, no nested same-quote f-strings, no 3.12+ stdlib. Black style. |
 | R8 Deterministic | Time comes from `context.RunContext.now` / `util.utc_now_iso()`, both honouring `COQUILL_NOW`. Never depend on `os.listdir` order: sort. |
 | R10 YAML | Every YAML read goes through `yamlio.load` (strings only, §8.6). Never call `yaml.safe_load`. |
-| R9 Writes | The engine writes only: the job folder, the authoring workspace, the pack's `.coquill/` cache (or the fallback cache), the notice file, `<root>/.coquill/scratch` (the scratch marker), `<root>/.coquill/inbox/` (deleting ingested files), and (at freeze) the pack. Every state file goes through `util.atomic_write` (T3). |
+| R9 Writes | The engine writes only: the job folder, the authoring workspace, the pack's `.coquill/` cache (or the fallback cache), the notice file, `<root>/.coquill/scratch` (the scratch marker), `<root>/.coquill/inbox/` (deleting ingested files), `<root>/.coquill/packs/` (the private packs of §27), and (at freeze) the pack. Every state file goes through `util.atomic_write` (T3). |
 
 ## 2. Module map
 
@@ -78,12 +79,15 @@ are part of this contract.
 | `template/cache.py` (WP-A2) | Content-hash cache (ENG-8) | stdlib, util | `cache_key`, `read_cache`, `write_cache` |
 | `template/overlay.py` (WP-B) | Load/validate overlay; merge; drift (ENG-7) | PyYAML (lazy), expr, values, lint | `load_overlay(path)` (fills `Overlay.lines`: dotted key path → YAML line), `merge(compiled, overlay, template_sha256=)`, `dump_overlay(overlay)`. **To adopt (B):** store lines in the frozen `Overlay.lines` field instead of the private `_coquill_lines` attribute, and take `today=` in `merge` instead of reading `COQUILL_NOW` itself |
 | `template/find.py` (WP-D) | Rank packs for a request | stdlib, template.pack, overlay meta | `find(request, search_dirs, limit=) -> FindResult` |
+| `template/takein.py` (§27) | Resolve a `start`/`fill`/`batch` template argument; take a handed-over file into a private pack | stdlib, template.pack, word.fromtext (lazy) | `resolve_template(arg, paths) -> Pack`, `take_in(path, paths) -> Pack`, `handed_file(arg, paths)`, `origin(pack_dir)`, `write_origin`, `require_fields(pack, compiled)`, `loose_files(paths)`, `packs_root(paths)`, `TEXT_SUFFIXES` |
 | `word/__init__.py` (WP-C1) | Choose the template reader | word | `reader_for()` |
 | `word/adapter.py` (WP-C1) | **The** docxtpl/python-docx adapter (ENG-20) | docxtpl, docx (lazy) | `available() -> Availability`, `read_template(path) -> TemplateSource`, `patch_xml(xml)`, `compile_text(...)` (the marked compile-time text of §4.2), `refusal(source)` (the ENG-15 refusal for tracked changes/comments), `render(template, context, env, out)` |
 | `word/ox.py` (WP-C2) | lxml facade for faithful XML writes | lxml (lazy) | `NS`, `q("w:p")` (Clark name), `parse_xml`, `serialize`, `open_package(path) -> Package` with `names`, `has(part)`, `read(part)`, `xml(part)`, `set_xml(part, root)`, `write(part, bytes)`, `remove(part)`, relationship helpers, `save(out)` |
 | `word/parts.py` (WP-C1) | Part names -> Story | stdlib | `story_of(part)`, `RENDERED_PARTS`, `paragraph_facts(...)`, `package_facts(...)`, `core_properties(...)` (stdlib readers shared by the adapter and an ENG-16 reader) |
 | `word/structure.py` (WP-C2) | ENG-17 output checks; compile-time DOC lint | stdlib (zipfile+ElementTree) | `check_output(docx, *, expected_sections=None, literal_values=())` (`literal_values`: answers that legitimately contain tag-like text, so OUT001 skips them), `count_sections(docx)`, `lint_structure(source, tree)` (ranges from the raw text, §6.3) |
 | `word/text.py` (WP-C2) | Plain-text rendition of outputs (§5.7) | stdlib | `docx_to_text(docx) -> str` |
+| `word/fromtext.py` (§27) | A `.docx` from Markdown or plain text, deterministic; reads no `.docx` and imports no Word library | stdlib | `parse(text) -> list[Block]`, `inline(text) -> list[Span]`, `docx_bytes(text)`, `write_docx(text, out)`, `has_tags(text)` |
+| `word/tomarkdown.py` (§27) | Markdown rendition of an output whose template was handed over as text | stdlib, word.text | `docx_to_markdown(docx) -> str` |
 | `word/census.py` (WP-C2) | S0 construct census | stdlib | `census(path, source_id=) -> CensusReport` |
 | `word/scrub.py` (WP-C2) | Metadata scrub (ENG-18) | ox | `scrub(docx, out, keep=, remove=, tagged_properties=) -> ScrubResult(removed, reported, refused, kept)` (`kept`: DEFAULT_SCRUB items left in place, which `verify_scrubbed` honours), `verify_scrubbed(docx, result, keep=)` (OUT010), `DEFAULT_SCRUB`, `REPORT_ONLY` |
 | `word/review.py` (WP-C2) | Review-copy highlighting (GEN-13) | ox | `highlight_marked(docx, out) -> int` |
@@ -112,6 +116,7 @@ are part of this contract.
 | `authoring/tagger.py` (WP-I) | S4 tag insertion | word.ox | `apply_plan(base, plan, out)` |
 | `authoring/invariant.py` (WP-I) | S4 invariant check | word.ox | `check(base, template, plan) -> InvariantReport` |
 | `authoring/redline.py` (WP-I) | AUT-13 redline and accept | word.ox | `make_redline(base, plan, out)`, `accept(redline, out, plan)` |
+| `authoring/adapt.py` (§27) | A draft pack from one earlier document, with no gate: place the named texts, tag with `tagger`, prove with `invariant` | authoring.extract, tagger, invariant, template | `build(source, data, body_sha256=, packs_root=) -> Adapted`, `place(paragraphs, data)`, `plan_for(spans, paragraphs, base_sha256)`, `Refused`, `OPS` |
 | `authoring/enrich.py` (WP-J) | S5 compile, lint, question table | template, lint | `enrich(ws, overlay_yaml, now=)` |
 | `authoring/prove.py` (WP-J) | S6 round trip and combinations | render, word | `prove(ws, answers, now=)` |
 | `authoring/freeze.py` (WP-J) | S7 Gate 2 | word.scrub, render | `freeze(ws, by=, version=, now=)` |
@@ -785,7 +790,7 @@ to the user. `resume <file> [--template PATH]` imports an attached job file into
 (refusing a file whose job id already exists with a different `job_uid`, or whose event log has
 diverged from, or is shorter than, the one on disk), binds it to the uploaded template when given, and
 prints the resume card. Templates come from an upload or project knowledge: `start <path>` accepts a
-pack path.
+pack path, and a file that is not inside a pack is taken into a private pack first (§27).
 
 Pack resolution for every job command (`template.pack.resolve_for_job`): `resume --template` if given;
 else `job.pack_dir` when its template's sha256 equals `job.template_sha256`; else the pack named
@@ -993,6 +998,7 @@ records the key set and types per command; a change is a schema bump.
 | lint | info | `LintReport` (or list with `--all`) |
 | purge, notice, migrate, test | info | None (lines in `checks`/`outputs`) |
 | adopt, author * | authoring | `StageReport` |
+| adapt | info | `AdaptReport` (source, template path for `start`, fields, change lines); state `error` with `rejected:` lines and exit 5 when an entry cannot be placed |
 
 ### 10.5 Token budget (T2, T4a)
 
@@ -1077,6 +1083,7 @@ never travel in arguments**: identifiers, field names, file paths and flags do; 
 | Command | Mode | Arguments | Body | Exit codes |
 |---|---|---|---|---|
 | `find` | admin | `["<request>"] [--limit N] [--in F]` | the request text (preferred) | 0 |
+| `adapt` | interview | `<file> [--in F]` | YAML: `replace`, `remove`, `optional`, `insert` (§27) | 0, 5, 6, 9, 13 |
 | `start` | interview | `<template> [--from-job JOB] [--in F]` | optional values | 0, 4, 5, 6, 9, 10 |
 | `set` | interview | `<job> [--in F]` | `!turn n` + values | 0, 4, 5, 6, 7, 8, 12 |
 | `explain` | interview | `<job> <field>` | — | 0, 6, 7 |
@@ -1980,3 +1987,214 @@ RE3). The fixes for §25 went wider than their findings; these rules narrow them
 Recorded, not changed: the interview does not show an escalate rule on `x != ''` for an optional field
 until that field is skipped or answered, although `finish` reports it; and `x in ['', 'a']` on a skipped
 value is true in the template and unevaluated in a rule.
+
+## 27. Templates and earlier documents the user hands over (2026-12-06)
+
+Added after the first pilot (108 cases per condition). Every CoQuill run in it stopped at
+`match: none`, because the reference material was in the request and `find` looks only in
+`templates/`. The engine already took a pack path at `start` (§9.9); the skill never said so, and three
+things around it did not work. This section fixes those and adds two routes. It amends PRD rows GEN-5,
+GEN-14 and ENG-9 and decision 6, and adds GEN-18 and GEN-19; the owner asked for all three routes on
+2026-12-06 and has not read this text.
+
+**What was wrong with `start <path>` as built (probed, then fixed).**
+
+- A loose `.docx` made a pack of its parent folder: the job took the folder's name (an empty name for
+  `./file.docx`, which gave the job id `job_…` and `PCK007:  is draft`), the cache was written beside
+  the user's file, and a second `.docx` in the same folder made every later `set` fail with
+  `E_TEMPLATE_NOT_FOUND` (`resolve_for_job` wants exactly one `.docx` in `pack_dir`).
+- A bare file name (`client_form.docx`) was read as a pack name and not found.
+- A `.md` file answered "No template pack at …" with nothing about formats or what to do.
+
+### 27.1 Resolving a template argument
+
+`start`, `fill` and `batch` call `template.takein.resolve_template(arg, paths)`; nothing else calls
+`load_pack` with a user's argument.
+
+| The argument is | It resolves to |
+|---|---|
+| a pack name, or a folder | as before (`load_pack`) |
+| a `.docx` whose folder has `coquill.yaml`, or sits directly under a templates folder | that pack, as before |
+| any other existing file: a path, or a bare name found in the working folder or the project root | taken in (§27.2) |
+| a name ending `.docx`, `.md`, `.markdown`, `.txt` (or a refused Word suffix) that matches no pack and no file | `E_TEMPLATE_NOT_FOUND` "No file at …" |
+
+A taken-in file must be `.docx`, `.md`, `.markdown` or `.txt`. `.doc`, `.docm`, `.dotx`, `.dotm`,
+`.rtf` and `.odt` raise `PackLayoutError` with PCK006's message; anything else raises
+`TemplateNotFound` naming the formats. Text must be UTF-8 (a BOM is dropped) and at most 2,000,000
+bytes, else `InputRefused`.
+
+### 27.2 Taking a file in
+
+```
+<root>/.coquill/packs/<first 12 hex of the source file's sha256>/<name>/
+    <name>.docx      a copy of a .docx; the conversion of a text file (§27.3)
+    origin.json      {"schema": "coquill.origin/1", "kind": "template", "format": "word|markdown|text",
+                      "source_name": ..., "source_sha256": ...}
+```
+
+`<name>` is the source's stem with every run of characters outside `[A-Za-z0-9_.-]` turned into `_`
+(`template` when nothing is left). The pack is made on first use and reused while `origin.json` names
+the same source hash, so the same file started twice is one pack, and `job.pack_dir` plus the template
+hash find it again for every later command. Nothing is ever written beside the user's file. A taken-in
+pack has no overlay: it is `draft`, and `start`, `fill` and `batch` warn with PCK007, exactly as for any
+unapproved template. `.coquill/packs/` is engine state like the cache: `purge` of a job leaves it, and a
+job whose private pack was deleted answers `E_TEMPLATE_NOT_FOUND` with the `resume --template` hint.
+
+After compiling, `takein.require_fields` refuses a taken-in file with no field (`PackLayoutError`, exit
+9): "`<file>` has no {{ }} tags, so there is nothing to fill in", with the hint to `adapt` it. No job is
+created.
+
+Decision 6 stands for packs: a `.md` or `.html` in a pack folder is still PCK003, and the engine still
+compiles, tags and renders Word only. What changes is that text handed over in a conversation is
+converted to Word at the door.
+
+### 27.3 Text to Word and back
+
+`word/fromtext.py` writes the `.docx` with `zipfile` alone (five parts, fixed order, 1980 timestamps,
+no metadata): the same text gives the same bytes, and the file passes lint, scrub and the output checks
+unchanged. It is in `word/` because it is the Word boundary, but it imports no Word library (R2 is about
+`lxml`, `docx` and `docxtpl`; none is used).
+
+| Text | Word |
+|---|---|
+| `#` … `######` | paragraph in style `Heading1` … `Heading6` |
+| a run of lines with no blank line between | one paragraph, lines joined by `w:br` (an address or signature block) |
+| a line starting with a list marker (`-`, `*`, `+`, `1.`, `1)`, `(a)`, `a)`) | its own paragraph in `ListParagraph`, indented 180 twips per leading space; **the marker stays in the text**, because the numbering of a legal document is part of its wording. An item with the next item on the very next line gets `w:spacing w:after="0"` (a tight list), which is how the reverse tells a tight list from a spaced one |
+| a pipe table | `w:tbl`, first row bold and marked as header, each column's alignment kept on its cells |
+| `**bold**`, `*italic*` | `w:b`, `w:i`. Asterisks only: an underscore is always literal. `\` escapes punctuation |
+| a line that is only one block tag (`{% if %}`, `{% for %}`, `{% else %}`, `{% endif %}` …) | its own paragraph, the tag rewritten to `{%p … %}` |
+| a table row whose only content is one block tag | the tag rewritten to `{%tr … %}` |
+| `---` alone | empty paragraph in style `Rule` |
+
+A tag is never split across runs and never read as Markdown. Not read: nested block structure (quotes,
+code fences), links, images, HTML; they stay as the characters typed.
+
+`word/tomarkdown.py` is the reverse, for outputs. `commands.finish.wants_markdown(pack)` is true when
+the pack's `origin.json` says `markdown` or `text`; `render_job(..., markdown=True)` then writes
+`<stem>.md` beside `<stem>.txt` (output kind `md`, listed after `txt`; `remove_orphans` knows the name).
+A pack that began as Word gets no `.md`. For text that uses only the constructs in the table, text to
+Word to Markdown gives the text back (tested, and checked by hand against the 15 distinct reference
+files of the pilot, none of which is in this repository); that is a property of the two modules, not a
+promise for arbitrary Word files.
+
+### 27.4 `find`
+
+`find` still ranks only packs, and `match:` still describes only them. Two additions:
+
+- `FindResult.files`: files in the project root (not below it) that can be used as they are, at most
+  five, by name: every `.docx` (kind `template` when `word/document.xml` holds `{{` or `{%`, else
+  `document`) and a `.md`/`.markdown`/`.txt` only when it holds a tag (a project root is full of text
+  that is no template). Text: `file: <name> (template; start ./<name>)` or
+  `file: <name> (document; no tags: adapt ./<name>)`.
+- The `checks: match fail` line of `match: none` no longer only says stop: it names `start <file>` for
+  a template the user handed over and `adapt <file>` for an earlier document, then "Neither: stop and
+  tell the user (nothing to start)".
+
+### 27.5 `adapt`: a draft from one earlier document
+
+For the user who hands over one completed document and wants the next one like it now. It is not
+authoring, and it claims nothing authoring proves by a person's decision:
+
+| | Authoring (§12) | `adapt` |
+|---|---|---|
+| Who decides what varies | the author, row by row, at Gate 1 | nobody: the model names texts, the engine lists them back |
+| Where the result lives | `templates/<pack>/`, frozen | `<root>/.coquill/packs/<key>/<name>/`, never in `templates/` |
+| Status | `ready` after Gate 2 | `draft`, always; overlay `review: required` |
+| Outputs | final | `_DRAFT` until `signoff` (unattended: cannot be signed off) |
+| A person's name recorded | `by:` at decide and freeze | none: no `by:` is taken, invented or implied |
+
+What it keeps is what code can prove. The body names exact text and what becomes of it; the engine
+never receives a rewritten document:
+
+```yaml
+name: demand_letter            # optional
+replace:  [{find: "<text>", field: creditor_name, occurrence: 2, type: text_block}]
+remove:   ["<text>"]           # or {find:, occurrence:}
+optional: [{find: "<text>", field: include_x, row: true}]
+insert:   [{after: "<text>", field: extra_sentence}]
+```
+
+- **Placing.** The source becomes Word (`takein.docx_for`), `authoring.extract.build_model` gives the
+  paragraphs, and each `find`/`after` is searched as exact text inside one paragraph, in document
+  order. A match that starts or ends on a letter or digit must start or end a word (`A-1` is not found
+  inside `A-10`). Every match is taken unless `occurrence: n`; an `insert` anchor found more than once
+  needs `occurrence`.
+- **Ops.** `replace` → `wrap_variable` with `{{ field }}`. `remove` → `remove_alternative`; a `find`
+  that is a whole paragraph removes the paragraph (`block: p`), otherwise one neighbouring space goes
+  with it so that no double space is left. `optional` → `wrap_condition` on `{% if field %}`: inline
+  (same space rule), `{%p %}` for a whole paragraph, `{%tr %}` with `row: true`. `insert` →
+  `insert_control` with `{% if field != '' %} {{ field }}{% endif %}` after the anchor (the space only
+  when the anchor does not end in one), so text that is not given leaves no trace; the overlay marks
+  the field `required: false`.
+- **A text inside a longer one.** A `replace` or `remove` match that lies wholly inside a longer text
+  which another entry replaces or removes is dropped: the longer entry decides what stands there (a
+  party's name inside a sentence that is replaced whole). An entry left with no match at all is
+  rejected ("leave this entry out"), not dropped in silence. Any other overlap is rejected.
+- **All or nothing.** Any entry that cannot be placed (text not there, a bad field name, two entries
+  overlapping, one field as both yes/no and text, an unknown key) makes the response `state: error`,
+  exit 5, with one `rejected: line N <op>[i]: <reason>` per entry and, for text not found, the nearest
+  paragraph as a suggestion. Nothing is written.
+- **Proof.** `tagger.apply_plan` writes the tagged copy (its refusals apply: field results, tracked
+  changes, range boundaries, mixed formatting → `TagRefused`, exit 13). `invariant.check(base, copy,
+  plan)` must PASS, else `InvariantFailed` and nothing is kept. So every word of an output that is not
+  a recorded answer is a word of the earlier document.
+- **The pack.** Built in a temporary folder under `.coquill/packs/` and renamed into place:
+  `<name>.docx`, `coquill.yaml` (`meta.status: draft`, `review: required`, a `help` per field saying
+  which text it replaces), `origin.json` (`kind: adapted`, hashes of source, base, body and plan, and
+  the change records) and `source/<name>.docx` (the base, for a later comparison). `<key>` is the first
+  12 hex of `sha256(source sha256 + NUL + body sha256)`: the same file and body give the same pack and
+  the same bytes.
+- **Response.** `adapted: <source> -> <template>`, one `change:` line per distinct edit with its count,
+  `fields:`, `start: <template>` and PCK007. A source that already holds tags is refused (`E_GRAMMAR`,
+  "it is a template: start it").
+
+Limits, stated to the user by the skill: `adapt` cannot add or reorder clauses, add table rows, or
+merge two documents. A set of precedents to be turned into something reusable is authoring.
+
+**What this does not change.** Wording the model composes for a field is still `!from suggested` and
+still needs the user's yes (rule 7, §9.3); an unattended run still cannot confirm it, so it is a gap or
+a `[PENDING: …]` marker in a draft. `adapt` widens where the fixed words may come from. It does not let
+the model write them.
+
+### 27.6 Skill
+
+`SKILL.md` step 2 sends a handed-over template or earlier document to `references/handed-over.md`
+(read only then, as `authoring.md` is read only for authoring), and `none` now says "say so, and what
+else blocks the document; stop": in the pilot the stop crowded out the account of what else was wrong
+with the request. Rule 8 is unchanged. `SKILL.md` stays within T1 (5,988 of 6,000 bytes); the new
+reference has its own 6,000-byte limit in `tests/build/test_skill_files.py`.
+
+**Resume.** `resume --template <file>` takes a handed-over file in exactly as `start` does (the same
+file gives the same private pack and the same hash, so no OVL005); a folder or a file inside a pack is
+used as before. An adapted draft whose private pack is gone is recovered by sending the same `adapt`
+again (same source and body: the same pack at the same place) and then `resume <job file> --template
+<the start path>`. The body is not kept outside the pack, so without it the draft cannot be continued;
+its outputs and job file are unaffected.
+
+**Response schema.** `FindResult.files` and the `AdaptReport` payload are additions to
+`coquill.response/1`. The snapshot was regenerated and the string was not bumped: no response of
+either kind is persisted (find and adapt have no job), nothing has been released against `/1`, and §17
+set the same precedent. This is a coordinator ruling the owner has not confirmed.
+
+### 27.7 Not done, and why
+
+- **Client text in the private packs.** `.coquill/packs/` holds a copy of every handed-over file (as
+  Word), for an adapted draft also `source/<name>.docx`, and the overlay's `help:` lines quote the
+  texts that were replaced. Nothing removes them: `purge <job>` leaves the pack (another job may use
+  it). They are client data in the project's state folder, as the authoring workspace is, but with no
+  `purge` of their own yet. Owner decision: a `purge` target for private packs, or a recorded residual.
+- **One field at several places.** `replace` takes every occurrence by default, so two facts that
+  happen to share a value (a delivery date and an invoice date on the same day) become one field. The
+  response shows the count (`x2`) and the reference tells the model to check each; the engine cannot
+  know.
+
+- **The pilot cannot score this.** Its CoQuill condition runs `find` itself, asserts `match: none` and
+  gives the model no tools, so no engine change can show there. The harness has to run the engine.
+- **Rule 8 on Sonnet.** In the pilot Sonnet produced the document by other means after a stop in 25 of
+  108 runs. That was measured with no route for the material in hand; whether it persists with these
+  routes needs a run.
+- **Suggested values in a one-turn draft** print as `[PENDING: …]`, not as the suggestion (§21). A draft
+  that showed suggestions marked as such would serve a no-questions request better; that is a change to
+  §21 and an owner decision.
+- **A choice between packs and a handed-over file** when both fit the request: the skill prefers what
+  the user handed over; `find` does not compare them.

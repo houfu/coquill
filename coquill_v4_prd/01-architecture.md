@@ -278,7 +278,7 @@ rules:
 
 ### 5.5 Workflow B: document generation
 
-1. **Find.** If the match is not exact, confirm. If nothing matches, stop and say so. Templates whose status is not `ready` are offered only with an explicit warning.
+1. **Find.** If the user handed over the template or an earlier document, use it (GEN-18, GEN-19) and skip the search. Otherwise: if the match is not exact, confirm. If nothing matches, stop and say so. Templates whose status is not `ready` are offered only with an explicit warning.
 2. **Start.** Record anything the opening message or an attached source already supplies. On first use, say plainly that answers pass through Claude and that the job file and the outputs hold client information.
 3. **Converse.** One `set` per user message. Cards for closed questions, chat for everything else. `explain` when the user asks why.
 4. **Review.** The engine's table shows each value with its source: *you*, *from a named file*, *default*, *suggested by Claude*. Suggested values need an explicit yes.

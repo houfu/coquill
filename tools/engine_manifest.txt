@@ -4,6 +4,7 @@
 coquill_engine/__init__.py
 coquill_engine/__main__.py
 coquill_engine/authoring/__init__.py
+coquill_engine/authoring/adapt.py
 coquill_engine/authoring/align.py
 coquill_engine/authoring/brackets.py
 coquill_engine/authoring/enrich.py
@@ -19,6 +20,7 @@ coquill_engine/authoring/tagger.py
 coquill_engine/authoring/workspace.py
 coquill_engine/cli.py
 coquill_engine/commands/__init__.py
+coquill_engine/commands/adapt.py
 coquill_engine/commands/adopt.py
 coquill_engine/commands/author_accept.py
 coquill_engine/commands/author_decide.py
@@ -97,6 +99,7 @@ coquill_engine/template/compiler.py
 coquill_engine/template/find.py
 coquill_engine/template/overlay.py
 coquill_engine/template/pack.py
+coquill_engine/template/takein.py
 coquill_engine/upgrade/__init__.py
 coquill_engine/upgrade/adopt.py
 coquill_engine/upgrade/migrate.py
@@ -112,6 +115,7 @@ coquill_engine/values/types.py
 coquill_engine/word/__init__.py
 coquill_engine/word/adapter.py
 coquill_engine/word/census.py
+coquill_engine/word/fromtext.py
 coquill_engine/word/ox.py
 coquill_engine/word/parts.py
 coquill_engine/word/pdf.py
@@ -119,4 +123,5 @@ coquill_engine/word/review.py
 coquill_engine/word/scrub.py
 coquill_engine/word/structure.py
 coquill_engine/word/text.py
+coquill_engine/word/tomarkdown.py
 coquill_engine/yamlio.py

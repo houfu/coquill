@@ -46,6 +46,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "undo": ("undo", "interview"),
     "reopen": ("reopen", "interview"),
     "notice": ("notice", "admin"),
+    "adapt": ("adapt", "interview"),
     # admin
     "doctor": ("doctor", "admin"),
     "purge": ("purge", "admin"),
@@ -129,6 +130,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="JOB",
         help="copy matching values from another job (to confirm)",
     )
+    _in(p)
+
+    p = add(
+        "adapt",
+        "make a draft template from an earlier document (body: what to replace)",
+    )
+    p.add_argument("source", help="the earlier document: a .docx, .md or .txt file")
     _in(p)
 
     p = add("set", "record values from the user's latest message (body with !turn n)")

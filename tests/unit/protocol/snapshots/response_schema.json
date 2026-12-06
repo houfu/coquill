@@ -31,6 +31,7 @@
   "footer"
  ],
  "commands": {
+  "adapt": "AdaptReport",
   "adopt": "StageReport",
   "author accept": "StageReport",
   "author decide": "StageReport",
@@ -66,6 +67,12 @@
   "undo": null
  },
  "types": {
+  "AdaptReport": {
+   "source": "str",
+   "template": "str",
+   "fields": "list[str]",
+   "changes": "list[str]"
+  },
   "Ask": {
    "field": "str",
    "question": "str",
@@ -144,10 +151,15 @@
    "status": "str",
    "reason": "str"
   },
+  "FindFile": {
+   "name": "str",
+   "kind": "str"
+  },
   "FindResult": {
    "match": "str",
    "confirm": "bool",
-   "candidates": "list[FindCandidate]"
+   "candidates": "list[FindCandidate]",
+   "files": "list[FindFile]"
   },
   "Finding": {
    "code": "str",

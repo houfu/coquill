@@ -379,9 +379,12 @@ def render_job(
     draft: bool = False,
     pdf: bool = True,
     review_copy: bool = False,
+    markdown: bool = False,
 ) -> RenderOutcome:
     """Raises IncompleteError (gaps), RenderError family, DependencyMissing.
-    Does not mutate ``job``; the caller records outputs and events."""
+    Does not mutate ``job``; the caller records outputs and events.
+    ``markdown``: also write the Markdown rendition (``<stem>.md``), for a
+    template that was handed over as text (DESIGN.md §27)."""
     from coquill_engine import util
     from coquill_engine.expr.environment import make_environment
     from coquill_engine.render.context import build_context
@@ -411,6 +414,7 @@ def render_job(
     names = {
         "docx": f"{stem}.docx",
         "txt": f"{stem}.txt",
+        "md": f"{stem}.md",
         "review_docx": f"{stem}.review.docx",
     }
 
@@ -446,6 +450,13 @@ def render_job(
             text.docx_to_text(final), encoding="utf-8", newline="\n"
         )
 
+        if markdown:
+            from coquill_engine.word import tomarkdown
+
+            (staging / names["md"]).write_text(
+                tomarkdown.docx_to_markdown(final), encoding="utf-8", newline="\n"
+            )
+
         # 8. review copy: a separate render with marks, highlighted, scrubbed
         if review_copy:
             marked = build_context(job, compiled, mode=mode, mark=True)
@@ -466,7 +477,8 @@ def render_job(
 
         # move into place
         at = util.utc_now_iso()
-        order = ["docx", "txt"] + (["review_docx"] if review_copy else [])
+        order = ["docx", "txt"] + (["md"] if markdown else [])
+        order += ["review_docx"] if review_copy else []
         for kind in order:
             os.replace(staging / names[kind], job_dir / names[kind])
         for kind in order:

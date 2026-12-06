@@ -34,7 +34,16 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
 
     paths = require_paths(ctx)
     imported = store.import_job_file(paths, Path(args.job_file))
-    override = Path(args.template).expanduser().resolve() if args.template else None
+    override = None
+    if args.template:
+        # a handed-over file is taken in exactly as at start (DESIGN.md §27),
+        # so the same file gives the same private pack and the same hash
+        from coquill_engine.template.takein import handed_file, resolve_template
+
+        if handed_file(args.template, paths) is not None:
+            override = resolve_template(args.template, paths).template
+        else:
+            override = Path(args.template).expanduser().resolve()
     now = now_iso(ctx)
     with store.open_job(paths, imported.job_id, command="resume") as job:
         pack, compiled, changed = compile_for_job(paths, job, override=override)

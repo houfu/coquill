@@ -241,12 +241,35 @@ class FindCandidate:
 
 
 @dataclass
+class FindFile:
+    """A file in the project root that is no pack but can be used as it is
+    (DESIGN.md §27). ``kind``: ``template`` (it holds tags: ``start`` it) or
+    ``document`` (a Word file without tags: ``adapt`` it)."""
+
+    name: str
+    kind: str
+
+
+@dataclass
 class FindResult:
-    """``match``: exact | probable | weak | none. ``confirm`` True unless exact."""
+    """``match``: exact | probable | weak | none. ``confirm`` True unless exact.
+    ``files``: loose files in the project root, listed whatever the match."""
 
     match: str
     confirm: bool
     candidates: list[FindCandidate] = field(default_factory=list)
+    files: list[FindFile] = field(default_factory=list)
+
+
+@dataclass
+class AdaptReport:
+    """Payload of ``adapt`` (DESIGN.md §27). ``template`` is the path to give
+    ``start``; ``changes`` say, one line each, what differs from ``source``."""
+
+    source: str
+    template: str
+    fields: list[str] = field(default_factory=list)
+    changes: list[str] = field(default_factory=list)
 
 
 @dataclass

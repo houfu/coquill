@@ -114,15 +114,16 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.commands.fill import fill_job
     from coquill_engine.commands.finish import require_paths
     from coquill_engine.template.compiler import compile_pack
-    from coquill_engine.template.pack import load_pack
+    from coquill_engine.template.takein import require_fields, resolve_template
 
     paths = require_paths(ctx)
     rows_path = Path(args.rows)
     header, rows = read_rows(rows_path)
     mapping = read_map(Path(args.map) if args.map else None)
     check_header(header, mapping, rows_path.name)
-    pack = load_pack(args.template, list(paths.template_search))
+    pack = resolve_template(args.template, paths)
     compiled = compile_pack(pack)
+    require_fields(pack, compiled)
 
     summary = BatchSummary(rows=0, rendered=0, incomplete=0, failed=0)
     gaps: list[Gap] = []

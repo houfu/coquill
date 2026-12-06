@@ -85,7 +85,7 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
     from coquill_engine.paths import classify_id, job_file
     from coquill_engine.schema._base import to_jsonable
     from coquill_engine.template.compiler import compile_pack
-    from coquill_engine.template.pack import load_pack
+    from coquill_engine.template.takein import require_fields, resolve_template
 
     paths = require_paths(ctx)
     if classify_id(args.template) == "workspace":
@@ -106,8 +106,9 @@ def run(args: argparse.Namespace, ctx: RunContext) -> Response:
             "later messages go to set <job>",
         )
 
-    pack = load_pack(args.template, paths.template_search)
+    pack = resolve_template(args.template, paths)
     compiled = compile_pack(pack, cache_dirs=cache_dirs(paths))
+    require_fields(pack, compiled)
     template_sha = util.sha256_file(pack.template)
     # the pack's identity is part of the fingerprint: two packs sharing a
     # byte-identical .docx are different templates (another overlay, name)

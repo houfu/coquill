@@ -298,7 +298,7 @@ def replay_done(
 def remove_orphans(paths: Any, job: JobFile, compiled: Any, *, now: str) -> list[str]:
     """Files a killed ``finish`` left behind: ``.partial`` staging names, and
     files with exactly a name this job's render produces (``<stem>.docx``,
-    ``.txt``, ``.pdf``, ``.review.docx`` and the ``_DRAFT`` forms) that no
+    ``.txt``, ``.md``, ``.pdf``, ``.review.docx`` and the ``_DRAFT`` forms) that no
     ``job.outputs`` record covers. Removed before rendering again and logged;
     anything else in the folder (the user's own files) is never touched
     (DESIGN.md §9.7, §21 RV6)."""
@@ -319,7 +319,7 @@ def remove_orphans(paths: Any, job: JobFile, compiled: Any, *, now: str) -> list
     producible = {
         base + ext
         for base in (stem, stem + DRAFT_SUFFIX)
-        for ext in (".docx", ".txt", ".pdf", ".review.docx")
+        for ext in (".docx", ".txt", ".md", ".pdf", ".review.docx")
     }
     known = {o.path for o in job.outputs}
     removed: list[str] = []
@@ -337,6 +337,15 @@ def remove_orphans(paths: Any, job: JobFile, compiled: Any, *, now: str) -> list
     if removed:
         events.append(job, "status_warning", at=now, orphans_removed=removed)
     return removed
+
+
+def wants_markdown(pack: Any) -> bool:
+    """A pack that was handed over as text gets a Markdown rendition of its
+    document beside the ``.docx`` (DESIGN.md §27)."""
+    from coquill_engine.template.takein import origin
+
+    data = origin(getattr(pack, "dir", None))
+    return bool(data) and data.get("format") in ("markdown", "text")
 
 
 def finish_job(
@@ -379,6 +388,7 @@ def finish_job(
             draft=draft,
             pdf=pdf,
             review_copy=review_copy,
+            markdown=wants_markdown(pack),
         )
     except IncompleteError as exc:
         gaps = [from_jsonable(Gap, g) for g in exc.details.get("gaps", [])]
