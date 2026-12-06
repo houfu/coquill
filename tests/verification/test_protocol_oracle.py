@@ -369,6 +369,10 @@ def _kill_run(root, args, body, delay):
     return finished and p.returncode == 0
 
 
+def _temp_files(root, job) -> set[str]:
+    return {f.name for f in (root / "output" / job).iterdir() if ".tmp-" in f.name}
+
+
 @pytest.mark.req("ENG-5", "GEN-4")
 def test_p12_a_killed_set_keeps_the_job_parseable_and_unlocked(tmp_path):
     """P12 A killed `set` (SIGKILL at a random moment, a handful of seeded kills) never leaves an unparseable job file, never loses an acknowledged turn, never locks the job out."""
@@ -383,18 +387,29 @@ def test_p12_a_killed_set_keeps_the_job_parseable_and_unlocked(tmp_path):
     for _ in range(10):
         turn += 1
         body = f"!turn {turn}\nborrower_name: T{turn}\nrepayments[+].amount: {turn}\n!end\n"
-        if _kill_run(root, ["set", job], body, rng.uniform(dur * 0.55, dur * 1.25)):
+        before = _temp_files(root, job)
+        finished = _kill_run(
+            root, ["set", job], body, rng.uniform(dur * 0.55, dur * 1.25)
+        )
+        if finished:
             committed.add(turn)
         j = json.loads(job_path(root, job).read_text("utf-8"))  # must parse
         for t in committed:
             assert str(t) in j["turns"], f"acknowledged turn {t} lost"
+        # A kill between writing a temp file and renaming it leaves that file:
+        # readers ignore it and `purge` removes it (DESIGN.md §9.8,
+        # tests/unit/job/test_store_crash.py). A `set` that ran to its end
+        # leaves none of its own, and neither does the retry.
+        left = _temp_files(root, job)
+        if finished:
+            assert left <= before, f"a finished set left {sorted(left - before)}"
         rc, out = set_(root, job, body)  # the retry the skill would send
         assert rc == 0, f"retry after a kill: exit {rc}: {out[:200]}"
         committed.add(turn)
+        after = _temp_files(root, job)
+        assert after <= left, f"the retry left {sorted(after - left)}"
         assert not [
-            f.name
-            for f in (root / "output" / job).iterdir()
-            if ".tmp-" in f.name or ".partial" in f.name
+            f.name for f in (root / "output" / job).iterdir() if ".partial" in f.name
         ]
     assert str(turn) in jobfile(root, job)["turns"]
 
