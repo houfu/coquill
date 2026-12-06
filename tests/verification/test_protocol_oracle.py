@@ -397,9 +397,9 @@ def test_p12_a_killed_set_keeps_the_job_parseable_and_unlocked(tmp_path):
         for t in committed:
             assert str(t) in j["turns"], f"acknowledged turn {t} lost"
         # A kill between writing a temp file and renaming it leaves that file:
-        # readers ignore it and `purge` removes it (DESIGN.md §9.8,
-        # tests/unit/job/test_store_crash.py). A `set` that ran to its end
-        # leaves none of its own, and neither does the retry.
+        # readers ignore it and `purge` removes it (the `util.atomic_write`
+        # docstring; tests/unit/job/test_store_crash.py pins it). A `set` that
+        # ran to its end leaves none of its own, and neither does the retry.
         left = _temp_files(root, job)
         if finished:
             assert left <= before, f"a finished set left {sorted(left - before)}"
