@@ -1,0 +1,16 @@
+{"var": "purpose", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "effective_date", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "term_of_nda", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "confidentiality_period", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "governing_law", "runs_deleted": 2, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "courts", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "additional_terms", "runs_deleted": 1, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_1_name", "runs_deleted": 2, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_1_signatory_title", "runs_deleted": 1, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_1_signatory_name", "runs_deleted": 2, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_1_signature_date", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_2_name", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_2_signatory_title", "runs_deleted": 1, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_2_signatory_name", "runs_deleted": 2, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+{"var": "party_2_signature_date", "runs_deleted": 3, "uniform_formatting": true, "distinct_rpr": 1, "policy": "first_char"}
+wrote spike2/out/redline/template_redline.docx changes: 15 comments: 15

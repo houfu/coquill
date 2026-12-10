@@ -1,0 +1,11 @@
+== which extraction path does analyze.py take?
+get_xml raises AttributeError 'NoneType' object has no attribute '_element'
+== analyze.py on the UNACCEPTED redline
+  Variables: 0
+  Conditionals: 0
+  Loops: 0
+== render.py on footnote template without the footnote answer (default Undefined)
+    "passed": true,
+    "unfilled_variables": [],
+    "unprocessed_tags": []
+Signed on behalf of .

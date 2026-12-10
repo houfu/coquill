@@ -1,0 +1,42 @@
+######## p_if_around_table
+-- AST / docxtpl
+docxtpl vars: 15 agree: True
+AST if-nodes: [{'kind': 'if', 'test': ['additional_terms'], 'scope': []}]
+AST names inside if: ['additional_terms']
+-- raw tag text in document.xml:
+{%p if additional_terms %}
+{%p endif %}
+-- repo analyze.py
+  Variables: 15
+  Conditionals: 0
+  Loops: 0
+conditionals: []
+additional_terms entry: [{'name': 'additional_terms', 'label': 'Additional Terms', 'type': 'text'}]
+######## tr_if_all_rows
+-- AST / docxtpl
+docxtpl vars: 15 agree: True
+AST if-nodes: [{'kind': 'if', 'test': ['additional_terms'], 'scope': []}]
+AST names inside if: ['additional_terms']
+-- raw tag text in document.xml:
+{%tr if additional_terms %}
+{%tr endif %}
+-- repo analyze.py
+  Variables: 15
+  Conditionals: 0
+  Loops: 0
+conditionals: []
+additional_terms entry: [{'name': 'additional_terms', 'label': 'Additional Terms', 'type': 'text'}]
+######## tr_if_value_rows
+-- AST / docxtpl
+docxtpl vars: 15 agree: True
+AST if-nodes: [{'kind': 'if', 'test': ['additional_terms'], 'scope': []}]
+AST names inside if: ['additional_terms']
+-- raw tag text in document.xml:
+{%tr if additional_terms %}
+{%tr endif %}
+-- repo analyze.py
+  Variables: 15
+  Conditionals: 0
+  Loops: 0
+conditionals: []
+additional_terms entry: [{'name': 'additional_terms', 'label': 'Additional Terms', 'type': 'text'}]

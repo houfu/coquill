@@ -1,0 +1,21 @@
+# Expected analyzer/lint results for the issue #16 fixtures.
+# Source: issue #16 "Expected" section, and the assertions of PR #19's test_word_artifacts()
+# and test_lint_flag() (PR closed unmerged; its v3 analyzer is not part of v4, the expectations are).
+issue16_repro.docx:
+  conditionals:
+    - gate_type: equality
+      gate_variable: jurisdiction_type
+      gate_value: siac          # smart quotes must be read as straight quotes
+  loops:
+    - loop_var: party
+      collection: parties_list
+      sub_variables: [name, place_of_incorporation]
+  must_not_appear:
+    - flat top-level variables party.name / party.place_of_incorporation
+  warnings:
+    - undefined callable: country_name
+pr19_word_artifacts.docx:       # same constructs; the PR's lint codes were smart_quote, docxtpl_prefix, undefined_callable
+  conditionals: 1
+  loops: 1
+  warnings: [smart_quote, docxtpl_prefix, "undefined_callable: country_name"]
+  lint_mode: exits non-zero on warnings and writes no manifest

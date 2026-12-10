@@ -1,0 +1,60 @@
+coquill: "3"
+meta:
+  display_name: Bonterms Mutual Nda
+  category: legal
+  version: "1.0.0"
+  status: ready
+  approved:
+    by: A. Reviewer
+    "on": "2026-12-01"
+    template_sha256: 39ad9128223f397be04f7d14df892b9b046e8d82f3ac07dfcd10bdad40c0aeea
+  provenance:
+    source: Bonterms Mutual NDA (Version 1.0), https://bonterms.com/
+    licence: CC BY 4.0
+    attribution: Bonterms Mutual NDA (Version 1.0). (c) 2021. Free to use under CC
+      BY 4.0.
+    share_scope: public
+review: required
+fields:
+  purpose:
+    label: Purpose
+    ask: What is the purpose?
+  effective_date:
+    label: Effective date
+    ask: What is the effective date?
+    type: date
+  term_of_nda:
+    label: Term of nda
+    ask: What is the term of nda?
+  confidentiality_period:
+    label: Confidentiality period
+    ask: What is the confidentiality period?
+  governing_law:
+    label: Governing law
+    ask: What is the governing law?
+  courts:
+    label: Courts
+    ask: What is the courts?
+  additional_terms:
+    label: Additional terms
+    ask: What is the additional terms?
+  party1_name:
+    label: Party1 name
+    ask: What is the party1 name?
+  party1_signatory_name_and_title:
+    label: Party1 signatory name and title
+    ask: What is the party1 signatory name and title?
+  party1_signing_date:
+    label: Party1 signing date
+    ask: What is the party1 signing date?
+    type: date
+  party2_name:
+    label: Party2 name
+    ask: What is the party2 name?
+  party2_signatory_name_and_title:
+    label: Party2 signatory name and title
+    ask: What is the party2 signatory name and title?
+  party2_signing_date:
+    label: Party2 signing date
+    ask: What is the party2 signing date?
+    type: date

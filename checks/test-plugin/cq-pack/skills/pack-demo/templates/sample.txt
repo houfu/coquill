@@ -1,0 +1,2 @@
+SAMPLE TEMPLATE v1 for check 6. If you can read this line, the path hand-off worked.
+Second line.

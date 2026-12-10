@@ -1,0 +1,8 @@
+
+FAILED - Found NEW validation errors:
+  word/document.xml: 1 new error(s)
+    - Element '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}pgMar': The attribute '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}gutter' is required but missing.
+  word/settings.xml: 1 new error(s)
+    - Element '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}displayBackgroundShape': This element is not expected. Expected is one of ( {http://schemas.openxmlformats.org/wordprocessingml/2006/main}gutterAtTop, {http://schemas.openxmlforma...
+
+Paragraphs: 62

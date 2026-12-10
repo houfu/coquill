@@ -1,0 +1,50 @@
+CONSULTING AGREEMENT
+1. PARTIES
+This Consulting Agreement ("Agreement") is entered into on Sample agreement date 1 by and between:
+1.1 Client
+Name: Sample client name 1
+Address: Sample client address 1
+Email: Sample client email 1
+1.2 Consultant
+Name: Sample consultant name 1
+Address: Sample consultant address 1
+Email: Sample consultant email 1
+2. SCOPE OF SERVICES
+The Consultant shall provide the following consulting services:
+Sample scope of services 1
+3. PROJECT MILESTONES
+The project shall be completed in the following milestones:
+Milestone	Description
+
+Sample milestone number 1 Sample milestone title 1
+   Description: Sample milestone description 1
+   Due Date: Sample milestone due date 1
+
+4. COMPENSATION
+The total compensation for the Services shall be: Sample total compensation 1
+Payment shall be made as follows:
+Sample payment terms 1
+
+4.1 Bank Transfer Details
+Bank Name: Sample bank name 1
+Account Name: Sample account name 1
+Account Number: Sample account number 1
+SWIFT/BIC: Sample swift/bic 1
+
+
+5. INTELLECTUAL PROPERTY
+The Client shall own all Intellectual Property rights in the deliverables created by the Consultant under this Agreement.
+
+6. GOVERNING LAW AND DISPUTE RESOLUTION
+This Agreement shall be governed by and construed in accordance with the laws of Sample governing law 1.
+Any disputes arising out of or in connection with this Agreement shall be settled by arbitration in accordance with the rules of the Sample arbitration institution 1.
+
+
+7. SIGNATURES
+IN WITNESS WHEREOF, the parties have executed this Agreement as of the date first above written.
+
+Client Signature: __________________________
+Date: Sample client signature date 1
+
+Consultant Signature: __________________________
+Date: Sample consultant signature date 1

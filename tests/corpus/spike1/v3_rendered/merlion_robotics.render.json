@@ -1,0 +1,13 @@
+{
+  "job_dir": "spike1/out/merlion_robotics/",
+  "files": [
+    "spike1/out/merlion_robotics/merlion_robotics.docx"
+  ],
+  "pdf_produced": false,
+  "pdf_warning": null,
+  "validation": {
+    "passed": true,
+    "unfilled_variables": [],
+    "unprocessed_tags": []
+  }
+}

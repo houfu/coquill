@@ -1,0 +1,74 @@
+{
+ "paragraph_pairs": 64,
+ "identical_text": 50,
+ "fragmentation_only": 1,
+ "non_story_parts_identical": [
+  "[Content_Types].xml",
+  "_rels/.rels",
+  "docProps/app.xml",
+  "docProps/core.xml",
+  "word/_rels/document.xml.rels",
+  "word/fontTable.xml",
+  "word/numbering.xml",
+  "word/settings.xml",
+  "word/styles.xml",
+  "word/theme/theme1.xml"
+ ],
+ "non_story_parts_different": []
+}
+D01 TEXT word/document.xml document/tbl1/tr1/tc1/p0 [Key Terms|Purpose] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 3] proofErr=[1, 1]
+     replace 'Evaluating' -> 'Discussing'
+     replace 'potential' -> 'possible'
+     replace 'joint' -> 'software'
+     replace 'venture' -> 'licensing arrangement'
+     replace 'the' -> 'clinical'
+     replace 'distribution' -> 'scheduling'
+     replace 'of solar inverters in Southeast Asia' -> 'tools'
+D02 TEXT word/document.xml document/tbl1/tr2/tc1/p0 [Key Terms|Effective Date] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 3] proofErr=[1, 1]
+     replace '14' -> '2'
+     replace 'April' -> 'September'
+D03 TEXT word/document.xml document/tbl1/tr3/tc1/p0 [Key Terms|Term of NDA] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 3] proofErr=[1, 1]
+     replace '2' -> '1'
+     replace 'years' -> 'year'
+D04 TEXT word/document.xml document/tbl1/tr4/tc1/p0 [Key Terms|Confidentiality Period] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 3] proofErr=[1, 1]
+     replace '5' -> '3'
+     replace 'disclosure' -> 'disclosure, and for trade secrets for as long as they remain trade secrets'
+D05 TEXT word/document.xml document/tbl1/tr5/tc1/p0 [Key Terms|Governing Law] | numbered=False ws_only=False same_norm_fmt=True runs=[2, 3] proofErr=[1, 1]
+     replace 'Singapore' -> 'the'
+     replace 'law' -> 'laws'
+     insert '' -> 'of the State of New York'
+D06 TEXT word/document.xml document/tbl1/tr6/tc1/p0 [Key Terms|Courts] | numbered=False ws_only=False same_norm_fmt=True runs=[3, 3] proofErr=[1, 1]
+     insert '' -> ' state and federal'
+     replace 'of' -> 'located'
+     replace 'Singapore' -> 'in New York County, New York'
+D07 TEXT word/document.xml document/tbl2/tr2/tc0/p0 [Additional Terms|None.] | numbered=False ws_only=False same_norm_fmt=True runs=[1, 3] proofErr=[0, 1]
+     replace 'None.' -> 'Section 3 (Exceptions) is amended so that Recipient must notify Discloser in writing within 10 business days of relying on any exception.'
+D08 TEXT word/document.xml document/tbl3/tr2/tc0/p0 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[5, 5] proofErr=[1, 1]
+     replace 'Helios' -> 'Northlake'
+     replace 'Grid' -> 'Medical'
+     replace 'Pte.' -> 'Systems,'
+     replace 'Ltd.' -> 'Inc.'
+D09 TEXT word/document.xml document/tbl3/tr2/tc0/p4 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[4, 4] proofErr=[1, 1]
+     replace 'Tan' -> 'Dr.'
+     replace 'Wei' -> 'Aisha'
+     replace 'Ling,' -> 'Rahman,'
+     replace 'Chief' -> 'General'
+     replace 'Executive Officer' -> 'Counsel'
+D10 TEXT word/document.xml document/tbl3/tr2/tc0/p6 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[4, 4] proofErr=[1, 1]
+     replace '14' -> '2'
+     replace 'April' -> 'September'
+D11 TEXT word/document.xml document/tbl3/tr2/tc1/p0 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[6, 6] proofErr=[1, 1]
+     replace 'Baker' -> 'Calder'
+     replace '&' -> 'Health'
+     replace 'Finch' -> 'Analytics'
+     replace 'Energy LLP' -> 'Ltd'
+D12 TEXT word/document.xml document/tbl3/tr2/tc1/p4 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[5, 5] proofErr=[1, 1]
+     replace 'Marcus' -> 'James'
+     replace 'Finch,' -> "O'Connor,"
+     replace 'Managing Partner' -> 'Director'
+D13 TEXT word/document.xml document/tbl3/tr2/tc1/p6 [Signatures|Party Name: Helios Grid Pte. Ltd.] | numbered=False ws_only=False same_norm_fmt=True runs=[5, 5] proofErr=[1, 1]
+     replace '15' -> '4'
+     replace 'April' -> 'September'
+D14 TRACKED b word/document.xml document/p23 [None|None] ins J. O'Connor 2026-08-28T10:12:00Z ' Nothing in this NDA grants a licence by implication or estoppel.'
+D15 TEXT word/document.xml document/p26 [None|None] | numbered=True ws_only=False same_norm_fmt=True runs=[2, 2] proofErr=[0, 0]
+     insert '' -> ' serious and'

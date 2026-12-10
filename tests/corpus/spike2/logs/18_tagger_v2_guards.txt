@@ -1,0 +1,15 @@
+v2 tagger: main redline document.xml identical to v1
+== d1 rerun (tag inside HYPERLINK result)
+TagError: form_url: literal is inside a field result, refusing
+== d4 rerun (bookmark inside span)
+TagError: party_1_name: span crosses <bookmarkStart>, refusing
+== verify v1 d4 redline (bookmark swallowed)
+FAIL accept     word/document.xml: range markers inside CoQuill deletions (lost on accept): ['bookmarkStart']
+PASS accept     word/footer1.xml: range markers inside CoQuill deletions (lost on accept): none
+PASS accept     word/header1.xml: range markers inside CoQuill deletions (lost on accept): none
+RESULT: FAIL (1) | warnings: 0
+== verify main redline again
+PASS accept     word/document.xml: range markers inside CoQuill deletions (lost on accept): none
+PASS accept     word/footer1.xml: range markers inside CoQuill deletions (lost on accept): none
+PASS accept     word/header1.xml: range markers inside CoQuill deletions (lost on accept): none
+RESULT: PASS | warnings: 0

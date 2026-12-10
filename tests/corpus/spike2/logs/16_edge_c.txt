@@ -1,0 +1,17 @@
+paragraph document/p25 literal at 27 52
+runs covering the literal (normalised):
+   chars 27-31 'The '  rPr=<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:rtl w:val="0"/><w:lang w:val="en-US"/></w:rPr>
+   chars 31-44 'Governing Law'  rPr=<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b w:val="1"/><w:bCs w:val="1"/><w:outline w:val="0"/><w:color w:val="3f6797"/><w:rtl w:val="0"/><w:lang
+   chars 44-52 ' governs'  rPr=<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:rtl w:val="0"/><w:lang w:val="en-US"/></w:rPr>
+== policy first_char {"var": "straddle", "runs_deleted": 3, "uniform_formatting": false, "distinct_rpr": 2, "policy": "first_char"}
+   inserted run rPr: <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:rtl w:val="0"/><w:lang w:val="en-US"/></w:rPr>
+   verify: WARN inserted   {{ straddle }}: deleted literal had 2 formats; tag took format #1 | RESULT: PASS | warnings: 1
+   round trip vs P1: UNEXPECTED                   document/p25       formatting                     per-character formatting differs | compared 64 paragraphs; deviations=1 unexpected=1
+== policy majority {"var": "straddle", "runs_deleted": 3, "uniform_formatting": false, "distinct_rpr": 2, "policy": "majority"}
+   inserted run rPr: <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b w:val="1"/><w:bCs w:val="1"/><w:outline w:val="0"/><w:color w:val="3f6797"/><w:rtl w:val="0"/><w:lang w:val="en-US"/><w14:textFill><w14:solid
+   verify: WARN inserted   {{ straddle }}: deleted literal had 2 formats; tag took format #2 | RESULT: PASS | warnings: 1
+   round trip vs P1: UNEXPECTED                   document/p25       formatting                     per-character formatting differs | compared 64 paragraphs; deviations=1 unexpected=1
+== policy common {"var": "straddle", "runs_deleted": 3, "uniform_formatting": false, "distinct_rpr": 2, "policy": "common"}
+   inserted run rPr: <w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:rtl w:val="0"/><w:lang w:val="en-US"/></w:rPr>
+   verify: WARN inserted   {{ straddle }}: deleted literal had 2 formats; tag took format #1 | RESULT: PASS | warnings: 1
+   round trip vs P1: UNEXPECTED                   document/p25       formatting                     per-character formatting differs | compared 64 paragraphs; deviations=1 unexpected=1

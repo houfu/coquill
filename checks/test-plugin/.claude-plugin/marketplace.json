@@ -1,0 +1,21 @@
+{
+  "name": "cq-checks",
+  "owner": {
+    "name": "CoQuill checks"
+  },
+  "metadata": {
+    "description": "Throwaway test marketplace for the CoQuill v4 design checks. Safe to delete."
+  },
+  "plugins": [
+    {
+      "name": "cq-ctest",
+      "source": "./cq-ctest",
+      "description": "Two probe skills and an engine-shaped call skill. Prints labelled result blocks."
+    },
+    {
+      "name": "cq-pack",
+      "source": "./cq-pack",
+      "description": "A frozen-pack stand-in: one skill that hands its template path to cq-ctest."
+    }
+  ]
+}

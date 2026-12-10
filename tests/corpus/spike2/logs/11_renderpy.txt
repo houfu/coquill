@@ -1,0 +1,30 @@
+$ python scripts/render.py --template template.docx --format docx --context answers_p1.json --output-dir out/renderpy --job-name nda_p1
+{
+  "job_dir": "spike2/out/renderpy/nda_p1/",
+  "files": [
+    "spike2/out/renderpy/nda_p1/nda_p1.docx"
+  ],
+  "pdf_produced": false,
+  "pdf_warning": null,
+  "validation": {
+    "passed": true,
+    "unfilled_variables": [],
+    "unprocessed_tags": []
+  }
+}
+exit=0
+$ python scripts/render.py --template template.docx --format docx --context answers_p2.json --output-dir out/renderpy --job-name nda_p2
+{
+  "job_dir": "spike2/out/renderpy/nda_p2/",
+  "files": [
+    "spike2/out/renderpy/nda_p2/nda_p2.docx"
+  ],
+  "pdf_produced": false,
+  "pdf_warning": null,
+  "validation": {
+    "passed": true,
+    "unfilled_variables": [],
+    "unprocessed_tags": []
+  }
+}
+exit=0

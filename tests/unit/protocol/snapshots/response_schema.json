@@ -1,0 +1,317 @@
+{
+ "envelope": "coquill.response/1",
+ "envelope_keys": [
+  "coquill",
+  "engine",
+  "state",
+  "mode",
+  "command",
+  "exit_code",
+  "job",
+  "workspace",
+  "replayed",
+  "lines",
+  "changes",
+  "gates",
+  "index",
+  "hidden",
+  "asks",
+  "cards",
+  "handoffs",
+  "progress",
+  "review",
+  "gaps",
+  "outputs",
+  "checks",
+  "findings",
+  "notice",
+  "deliver",
+  "payload",
+  "error",
+  "footer"
+ ],
+ "commands": {
+  "adapt": "AdaptReport",
+  "adopt": "StageReport",
+  "author accept": "StageReport",
+  "author decide": "StageReport",
+  "author enrich": "StageReport",
+  "author extract": "StageReport",
+  "author freeze": "StageReport",
+  "author intake": "StageReport",
+  "author propose": "StageReport",
+  "author prove": "StageReport",
+  "author redline": "StageReport",
+  "author status": "StageReport",
+  "author tag": "StageReport",
+  "author verify": "StageReport",
+  "batch": "BatchSummary",
+  "cancel": null,
+  "doctor": "DoctorReport",
+  "explain": "ExplainResult",
+  "fill": null,
+  "find": "FindResult",
+  "finish": null,
+  "lint": "LintReport | list[LintReport]",
+  "migrate": null,
+  "notice": null,
+  "purge": null,
+  "reopen": null,
+  "resume": "ResumeCard",
+  "set": null,
+  "signoff": null,
+  "skip": null,
+  "start": null,
+  "status": "StatusList | ResumeCard | null",
+  "test": null,
+  "undo": null
+ },
+ "types": {
+  "AdaptReport": {
+   "source": "str",
+   "template": "str",
+   "fields": "list[str]",
+   "changes": "list[str]"
+  },
+  "Ask": {
+   "field": "str",
+   "question": "str",
+   "type": "str",
+   "optional": "bool",
+   "default": "str | null",
+   "help": "str | null",
+   "choices": "list[str]"
+  },
+  "BatchSummary": {
+   "rows": "int",
+   "rendered": "int",
+   "incomplete": "int",
+   "failed": "int",
+   "jobs": "list[str]"
+  },
+  "Card": {
+   "kind": "str",
+   "question": "str",
+   "header": "str",
+   "options": "list[CardOption]",
+   "field": "str | null",
+   "multi": "bool"
+  },
+  "CardOption": {
+   "label": "str",
+   "value": "str",
+   "description": "str | null"
+  },
+  "Change": {
+   "path": "str",
+   "before": "str | null",
+   "after": "str | null"
+  },
+  "CheckResult": {
+   "name": "str",
+   "status": "str",
+   "detail": "str | null"
+  },
+  "DamagedFile": {
+   "path": "str",
+   "reason": "str"
+  },
+  "DoctorReport": {
+   "checks": "list[CheckResult]",
+   "folder": "str",
+   "root": "str | null",
+   "can_read_word": "bool",
+   "can_render": "bool",
+   "can_pdf": "bool"
+  },
+  "ErrorInfo": {
+   "code": "str",
+   "message": "str",
+   "hint": "str | null",
+   "details": "dict[str, any]"
+  },
+  "ExplainResult": {
+   "field": "str",
+   "label": "str",
+   "help": "str | null",
+   "clause": "str | null",
+   "shown_when": "str | null",
+   "choices": "list[str]"
+  },
+  "FieldIndex": {
+   "entries": "list[IndexEntry]",
+   "collapsed_filled": "int",
+   "page": "int",
+   "pages": "int"
+  },
+  "FindCandidate": {
+   "pack": "str",
+   "display_name": "str",
+   "score": "float",
+   "status": "str",
+   "reason": "str"
+  },
+  "FindFile": {
+   "name": "str",
+   "kind": "str"
+  },
+  "FindResult": {
+   "match": "str",
+   "confirm": "bool",
+   "candidates": "list[FindCandidate]",
+   "files": "list[FindFile]"
+  },
+  "Finding": {
+   "code": "str",
+   "severity": "Severity{error,warning,note,escalate}",
+   "message": "str",
+   "location": "SourceLocation | null",
+   "fix": "str | null",
+   "subject": "str | null",
+   "data": "dict[str, any]"
+  },
+  "Footer": {
+   "next_turn": "int | null",
+   "terminator": "str | null"
+  },
+  "Gap": {
+   "field": "str",
+   "reason": "str",
+   "detail": "str | null"
+  },
+  "GateChange": {
+   "kind": "str",
+   "fields": "list[str]",
+   "because": "str"
+  },
+  "Handoff": {
+   "step": "str",
+   "reason": "str",
+   "path": "str | null"
+  },
+  "HiddenField": {
+   "name": "str",
+   "gate": "str"
+  },
+  "IndexEntry": {
+   "name": "str",
+   "type": "str",
+   "required": "bool",
+   "mark": "str",
+   "items": "int | null",
+   "item_fields": "list[str]"
+  },
+  "JobSummary": {
+   "job": "str",
+   "pack": "str",
+   "status": "str",
+   "progress": "str",
+   "last_activity": "str",
+   "stale": "bool"
+  },
+  "LineResult": {
+   "lineno": "int",
+   "path": "str",
+   "status": "str",
+   "display": "str | null",
+   "entered": "str | null",
+   "reason": "str | null",
+   "suggestions": "list[str]"
+  },
+  "LintReport": {
+   "pack": "str",
+   "template_sha256": "str | null",
+   "overlay_sha256": "str | null",
+   "findings": "list[Finding]"
+  },
+  "OutputInfo": {
+   "kind": "str",
+   "path": "str",
+   "draft": "bool"
+  },
+  "Progress": {
+   "required_filled": "int",
+   "required_total": "int",
+   "pending": "int",
+   "confirm": "int"
+  },
+  "Response": {
+   "state": "State{collecting,review,done,cancelled,authoring,info,error}",
+   "mode": "Mode{interview,author,admin}",
+   "command": "str",
+   "exit_code": "int",
+   "job": "str | null",
+   "workspace": "str | null",
+   "replayed": "bool",
+   "lines": "list[LineResult]",
+   "changes": "list[Change]",
+   "gates": "list[GateChange]",
+   "index": "FieldIndex | null",
+   "hidden": "list[HiddenField]",
+   "asks": "list[Ask]",
+   "cards": "list[Card]",
+   "handoffs": "list[Handoff]",
+   "progress": "Progress | null",
+   "review": "ReviewTable | null",
+   "gaps": "list[Gap]",
+   "outputs": "list[OutputInfo]",
+   "checks": "list[CheckResult]",
+   "findings": "list[Finding]",
+   "notice": "str | null",
+   "deliver": "str | null",
+   "payload": "any",
+   "error": "ErrorInfo | null",
+   "footer": "Footer | null"
+  },
+  "ResumeCard": {
+   "template": "str",
+   "template_status": "str",
+   "unconfirmed": "list[str]",
+   "last_events": "list[str]",
+   "reminder": "list[str]"
+  },
+  "ReviewRow": {
+   "field": "str",
+   "label": "str",
+   "value": "str",
+   "source": "str",
+   "flag": "str"
+  },
+  "ReviewTable": {
+   "rows": "list[ReviewRow]",
+   "page": "int",
+   "pages": "int",
+   "changed_only": "bool"
+  },
+  "SourceLocation": {
+   "part": "str",
+   "story": "Story{body,header,footer,footnotes,endnotes,comments,docprops,overlay,other}",
+   "paragraph": "int | null",
+   "path": "str | null",
+   "span": "list[int] | null",
+   "excerpt": "str | null",
+   "line": "int | null",
+   "source_id": "str | null"
+  },
+  "StageReport": {
+   "stage": "str",
+   "status": "str",
+   "summary": "list[str]",
+   "table": "list[list[str]]",
+   "open_questions": "list[str]",
+   "files": "list[str]",
+   "severity": "Severity{error,warning,note,escalate} | null"
+  },
+  "StatusList": {
+   "jobs": "list[JobSummary]",
+   "workspaces": "list[WorkspaceSummary]",
+   "damaged": "list[DamagedFile]"
+  },
+  "WorkspaceSummary": {
+   "workspace": "str",
+   "stage": "str",
+   "last_activity": "str",
+   "stale": "bool"
+  }
+ }
+}

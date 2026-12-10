@@ -1,0 +1,197 @@
+{
+ "p_if_around_table": {
+  "template": "spike2/out/edge_b/p_if_around_table/template.docx",
+  "true": {
+   "tables": 4,
+   "rows_per_table": [
+    2,
+    7,
+    3,
+    3
+   ],
+   "empty_tables": 0,
+   "numbered_paragraphs": 14,
+   "numPr_values": [
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"5\"/></w:numPr>"
+   ],
+   "paragraphs": 62,
+   "body_children_before_sectPr": [
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p"
+   ]
+  },
+  "false": {
+   "tables": 3,
+   "rows_per_table": [
+    2,
+    7,
+    3
+   ],
+   "empty_tables": 0,
+   "numbered_paragraphs": 14,
+   "numPr_values": [
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"5\"/></w:numPr>"
+   ],
+   "paragraphs": 59,
+   "body_children_before_sectPr": [
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p"
+   ]
+  }
+ },
+ "tr_if_all_rows": {
+  "template": "spike2/out/edge_b/tr_if_all_rows/template.docx",
+  "true": {
+   "tables": 4,
+   "rows_per_table": [
+    2,
+    7,
+    3,
+    3
+   ],
+   "empty_tables": 0,
+   "numbered_paragraphs": 14,
+   "numPr_values": [
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"5\"/></w:numPr>"
+   ],
+   "paragraphs": 62,
+   "body_children_before_sectPr": [
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p"
+   ]
+  },
+  "false": {
+   "tables": 4,
+   "rows_per_table": [
+    2,
+    7,
+    0,
+    3
+   ],
+   "empty_tables": 1,
+   "numbered_paragraphs": 14,
+   "numPr_values": [
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"5\"/></w:numPr>"
+   ],
+   "paragraphs": 59,
+   "body_children_before_sectPr": [
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p"
+   ]
+  }
+ },
+ "tr_if_value_rows": {
+  "template": "spike2/out/edge_b/tr_if_value_rows/template.docx",
+  "true": {
+   "tables": 4,
+   "rows_per_table": [
+    2,
+    7,
+    3,
+    3
+   ],
+   "empty_tables": 0,
+   "numbered_paragraphs": 14,
+   "numPr_values": [
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"5\"/></w:numPr>"
+   ],
+   "paragraphs": 62,
+   "body_children_before_sectPr": [
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p"
+   ]
+  },
+  "false": {
+   "tables": 4,
+   "rows_per_table": [
+    2,
+    7,
+    1,
+    3
+   ],
+   "empty_tables": 0,
+   "numbered_paragraphs": 14,
+   "numPr_values": [
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>",
+    "<w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"5\"/></w:numPr>"
+   ],
+   "paragraphs": 60,
+   "body_children_before_sectPr": [
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p",
+    "p",
+    "tbl",
+    "p"
+   ]
+  }
+ }
+}
+baseline render_p2: {"tables": 4, "rows_per_table": [2, 7, 3, 3], "empty_tables": 0, "numbered_paragraphs": 14, "numPr_values": ["<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>", "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr>", "<w:numPr><w:ilvl w:val=\"1\"/><w:numId w:val=\"5\"/></w:numPr>"], "paragraphs": 62, "body_children_before_sectPr": ["p", "tbl", "p", "p", "tbl", "p", "p", "tbl", "p", "p", "tbl", "p"]}

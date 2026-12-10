@@ -1,0 +1,63 @@
+{
+ "d1_field_result": {
+  "tagger_exit": 0,
+  "tagger_out": "wrote spike2/out/edge_d/d1_redline.docx changes: 1 comments: 0",
+  "instrText_after_render": [
+   " HYPERLINK \"https://bonterms.com/forms/bonterms-mutual-nda-v1/\""
+  ],
+  "field_result_after_render": true
+ },
+ "d2_footer_tag": {
+  "footer_ref_in": {
+   "docxtpl": true,
+   "ast": true,
+   "analyze_py": true
+  },
+  "rendered_footer_text": [
+   "",
+   "",
+   "Helios Grid Pte. Ltd. / REF-1"
+  ]
+ },
+ "d3_footnote_tag": {
+  "fn_var_found": {
+   "docxtpl": false,
+   "ast_mine": true,
+   "analyze_py": false
+  },
+  "rendered_footnote": [
+   "Signed on behalf of Helios Grid Pte. Ltd.."
+  ],
+  "render_without_answer": "error: jinja2.exceptions.UndefinedError: 'fn_signatory_entity' is undefined"
+ },
+ "d4_bookmark_in_span": {
+  "tagger_exit": 0,
+  "bookmarkStart": {
+   "source": 1,
+   "redline": 1,
+   "template": 0
+  },
+  "bookmarkEnd": {
+   "source": 1,
+   "redline": 1,
+   "template": 1
+  },
+  "verify_redline": "RESULT: PASS | warnings: 0"
+ },
+ "d5_tag_split_by_word": {
+  "d5_split_samefmt": {
+   "docxtpl_sees": true,
+   "analyze_py_sees": true,
+   "analyze_py_count": 15,
+   "rendered": "Party Name: Helios Grid Pte. Ltd.",
+   "rendered_value_bold": false
+  },
+  "d5_split_mixedfmt": {
+   "docxtpl_sees": true,
+   "analyze_py_sees": true,
+   "analyze_py_count": 15,
+   "rendered": "Party Name: Helios Grid Pte. Ltd.",
+   "rendered_value_bold": false
+  }
+ }
+}

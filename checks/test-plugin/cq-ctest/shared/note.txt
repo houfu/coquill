@@ -1,0 +1,1 @@
+This note sits in shared/ at the plugin root. If a skill reads it, a skill can reach the plugin root.
