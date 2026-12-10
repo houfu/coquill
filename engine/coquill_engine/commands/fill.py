@@ -22,7 +22,10 @@ parses only with an assumption (``48,000`` with no currency) needs
 confirming, which an unattended run cannot do: it is a gap.
 
 The job is saved either way, so the answers are kept and the gaps can be
-seen with ``status``.
+seen with ``status``. A job with no gaps is saved before the render and again
+after it (DESIGN.md §9.8): a ``fill`` killed in between leaves an open
+unattended job that ``status`` lists, ``finish`` completes and ``purge``
+removes, never documents in a folder with no job file.
 """
 
 from __future__ import annotations
@@ -259,7 +262,8 @@ def fill_job(
     draft: bool,
     pdf: bool,
 ) -> Response:
-    """Create, apply, render (when complete) and save one unattended job."""
+    """Create, apply, render (when complete) and save one unattended job. A
+    complete job is saved twice: before the render and after it."""
     from coquill_engine import paths as P
     from coquill_engine import util
     from coquill_engine.commands.finish import deliver, finish_job, job_state
@@ -301,6 +305,10 @@ def fill_job(
                     deliver=deliver(paths, job),
                 )
             else:
+                # Saved before the render (DESIGN.md §9.8): a kill from here on
+                # leaves a job `status` lists and `purge` takes, never
+                # documents in a folder with no job file.
+                store.save(paths, job)
                 resp = finish_job(
                     paths, job, pack, compiled, command=command, draft=draft, pdf=pdf
                 )

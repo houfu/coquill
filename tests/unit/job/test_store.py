@@ -579,17 +579,13 @@ def test_purge_takes_a_folder_a_killed_start_left(proj):
     folder = killed_folder(proj)
     state = f"{KILLED}.job.json"
     leftover(folder, f"{state}.lock", rand="99999999")  # its writer is gone
-    staging = folder / ".nda_acme_2026-12-01_DRAFT.partial"
-    staging.mkdir()
-    (staging / "render.partial.docx").write_bytes(b"PK")
     keep = new_job(proj, pack="Other", a="2")
     with pytest.raises(JobNotFound):
         store.load(proj, KILLED)
 
     preview = store.purge(proj, KILLED, dry_run=True)
     assert folder.is_dir() and folder in preview
-    assert staging / "render.partial.docx" in preview
-    assert [p.name for p in preview if ".tmp-" in p.name]
+    assert len([p.name for p in preview if ".tmp-" in p.name]) == 2
     # the dry run broke the dead command's lock; the folder still qualifies
     assert not (folder / f"{state}.lock").exists()
     removed = store.purge(proj, KILLED, dry_run=False)
@@ -636,19 +632,11 @@ def _a_folder_named_like_a_temp_file(folder):
     (folder / f"{KILLED}.job.json.tmp-{DEAD_PID}-bbbbbbbb").mkdir()
 
 
-def _a_staging_name_that_is_a_file(folder):
-    (folder / ".nda.partial").write_text("not a folder")
-
-
-def _a_staging_name_that_is_a_link(folder):
-    target = folder.parent.parent / "precious"
-    target.mkdir()
-    (target / "client.docx").write_bytes(b"PK")
-    (folder / ".nda.partial").symlink_to(target, target_is_directory=True)
-
-
-def _a_partial_name_without_the_dot(folder):
-    (folder / "chapter.partial").mkdir()
+def _a_render_staging_folder(folder):
+    # written only after the job file is saved, so never without one
+    staging = folder / ".nda_acme_2026-12-01_DRAFT.partial"
+    staging.mkdir()
+    (staging / "render.partial.docx").write_bytes(b"PK")
 
 
 def _a_temp_file_of_the_wrong_shape(folder):
@@ -666,9 +654,7 @@ def _a_temp_file_of_the_wrong_shape(folder):
         _a_live_commands_lock_temp_file,
         _a_link_named_like_a_temp_file,
         _a_folder_named_like_a_temp_file,
-        _a_staging_name_that_is_a_file,
-        _a_staging_name_that_is_a_link,
-        _a_partial_name_without_the_dot,
+        _a_render_staging_folder,
         _a_temp_file_of_the_wrong_shape,
     ],
     ids=lambda f: f.__name__.strip("_"),

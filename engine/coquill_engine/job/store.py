@@ -14,8 +14,9 @@ As built (for the command packages):
 * ``create`` reserves the id by creating ``output/<job_id>/`` with an
   exclusive ``mkdir`` and returns the job in memory with a ``job_created``
   event (data: ``job_id``, ``job_uid``, ``pack``). It neither writes the job
-  file nor locks: the caller fills it in and calls ``save`` once (wrap the
-  call in ``util.FileLock(paths.job_file(...))`` if it needs the lock).
+  file nor locks: the caller fills it in and calls ``save`` (wrap the call
+  in ``util.FileLock(paths.job_file(...))`` if it needs the lock). ``start``
+  saves once; ``fill`` saves before its render and after it (DESIGN.md §9.8).
 * ``save`` also refuses a job whose ``job_uid`` differs from the file on disk.
 * A job file that is not valid JSON, not a ``coquill.job/1`` file or not of
   the expected shape raises ``InputRefused`` (exit 5); never a traceback.
@@ -376,15 +377,12 @@ def _files_under(folder: Path) -> list[Path]:
 def _killed_leftover(path: Path, state: str) -> bool:
     """Whether ``path``, directly in a job folder, is something a ``start`` or
     ``fill`` killed before its first save leaves: the job's lock, a temp file
-    of the job file, a temp file of the lock whose writer is gone
-    (``util.writer_gone``), or the render's staging folder
-    (``.<stem>.partial/``). Exact names, real files and folders only."""
+    of the job file, or a temp file of the lock whose writer is gone
+    (``util.writer_gone``). Exact names, each carrying the job's id; real
+    files only. Both commands save the job file before anything else is
+    written in the folder, so nothing else can be there."""
     name = path.name
-    if path.is_symlink():
-        return False
-    if name.startswith(".") and name.endswith(".partial"):
-        return path.is_dir()
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return False
     if name == f"{state}.lock":
         return True
@@ -423,8 +421,8 @@ def purge(paths: ProjectPaths, identifier: str, *, dry_run: bool) -> list[Path]:
     (``_killed_leftover``; owner's ruling of 2026-12-06, DESIGN.md §9.8). The
     job's own lock is taken, so a command still running there refuses the
     purge, and the folder is checked again once the lock is held. One file of
-    any other name (a document, the record) and the folder is refused as
-    before: purge cannot tell such a file from the user's."""
+    any other name (a document, the record, a staging folder) and the folder
+    is refused as before: purge cannot tell such a file from the user's."""
     kind = classify_id(identifier)
     if kind == "job":
         folder, base = job_dir(paths, identifier), paths.output

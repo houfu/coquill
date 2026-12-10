@@ -4,8 +4,9 @@
 A `set` killed after the job file's temp copy is written and before it is
 renamed leaves that copy, answers included. The next command on the job
 removes it. A `start` or `fill` killed before its first save leaves a folder
-with no job file: `purge` takes it when it holds only what such a kill
-leaves, and refuses it when it holds a document.
+with no job file, holding only a lock and that temp copy: `purge` takes it.
+`fill` saves the job file before it renders, so killed any later it leaves a
+job that `status` lists, `finish` completes and `purge` removes.
 
 The random kills of `tests/verification` reach these windows only by chance
 (once, on CI, on 2026-12-06). Here each kill is placed on purpose: the engine
@@ -25,18 +26,24 @@ pytestmark = pytest.mark.skipif(
     not hasattr(signal, "SIGKILL"), reason="needs POSIX SIGKILL"
 )
 
-KILLED_AT_THE_RENAME = r"""
+KILLED_AT_A_RENAME = r"""
 import os, runpy, signal, sys
 
-real = os.replace
+real, seen = os.replace, [0]
 def replace(src, dst, *a, **k):
     if str(dst).endswith(".job.json"):
-        os.kill(os.getpid(), signal.SIGKILL)
+        seen[0] += 1
+        if seen[0] == NTH:
+            os.kill(os.getpid(), signal.SIGKILL)
     return real(src, dst, *a, **k)
 os.replace = replace
 sys.argv = ["coquill_engine"] + sys.argv[1:]
 runpy.run_module("coquill_engine", run_name="__main__")
 """
+#: killed at the rename of the command's first save of the job file
+KILLED_AT_THE_RENAME = KILLED_AT_A_RENAME.replace("NTH", "1")
+#: `fill` saves twice: before the render and after it
+KILLED_AT_THE_SECOND_RENAME = KILLED_AT_A_RENAME.replace("NTH", "2")
 
 
 KILLED_IN_THE_RENDER = r"""
@@ -137,41 +144,67 @@ def test_purge_clears_the_folder_a_killed_start_left(tmp_path, d_kit):
     assert eng("start", "small", body=body).job == job  # the id is free again
 
 
-@pytest.mark.req("ENG-21")
-def test_purge_clears_a_fill_killed_in_the_render(tmp_path, d_kit):
-    root = d_kit.project(tmp_path, ("small",))
-    eng = d_kit.Engine(root)
+def _fill_killed(eng, tmp_path, script):
     answers = tmp_path / "answers.json"
     answers.write_text(json.dumps(ANSWERS), encoding="utf-8")
-    _killed(
-        eng,
-        *("fill", "small", "--answers", str(answers), "--no-pdf"),
-        script=KILLED_IN_THE_RENDER,
-    )
-    (folder,) = (root / "output").iterdir()
+    _killed(eng, "fill", "small", "--answers", str(answers), "--no-pdf", script=script)
+    (folder,) = (eng.root / "output").iterdir()
+    return folder
+
+
+@pytest.mark.req("ENG-21", "ENG-5")
+def test_purge_clears_a_fill_killed_at_its_first_save(tmp_path, d_kit):
+    """Nothing is rendered before the first save, so the folder holds a lock
+    and the temp copy and nothing else."""
+    root = d_kit.project(tmp_path, ("small",))
+    eng = d_kit.Engine(root)
+    folder = _fill_killed(eng, tmp_path, KILLED_AT_THE_RENAME)
+    job = folder.name
     left = _tree(folder)
-    staging = [n for n in left if "/" not in n and n.endswith(".partial")]
-    assert len(staging) == 1 and staging[0].startswith("."), left
-    assert f"{staging[0]}/render.partial.docx" in left
-    assert f"{folder.name}.job.json" not in left
-    eng("purge", folder.name, "--yes")
+    assert len(left) == 2 and f"{job}.job.json.lock" in left, left
+    assert _temp_files(folder) and f"{job}.job.json" not in left
+    assert eng("status").line("open") == "none"
+    eng("purge", job, "--yes")
     assert not folder.exists()
 
 
-@pytest.mark.req("ENG-21")
-def test_purge_refuses_a_fill_killed_after_its_documents_were_made(tmp_path, d_kit):
-    """The documents are in place and the job file is not: purge cannot tell
-    them from the user's own, so the folder stays as it is."""
+@pytest.mark.req("ENG-21", "ENG-5")
+@pytest.mark.parametrize(
+    "script,has_documents",
+    [(KILLED_IN_THE_RENDER, False), (KILLED_AT_THE_SECOND_RENAME, True)],
+    ids=["in_the_render", "after_its_documents_were_made"],
+)
+@pytest.mark.parametrize("then", ["finish", "purge"])
+def test_a_fill_killed_after_its_first_save_leaves_a_job(
+    tmp_path, d_kit, script, has_documents, then
+):
+    """Killed in the render or after the documents are in place: the job file
+    is there, so the folder is a job like any other. Before `fill` saved
+    first, the second case left documents that no command could remove."""
     root = d_kit.project(tmp_path, ("small",))
     eng = d_kit.Engine(root)
-    answers = tmp_path / "answers.json"
-    answers.write_text(json.dumps(ANSWERS), encoding="utf-8")
-    _killed(eng, "fill", "small", "--answers", str(answers), "--no-pdf")
-    (folder,) = (root / "output").iterdir()
+    folder = _fill_killed(eng, tmp_path, script)
+    job = folder.name
     left = _tree(folder)
-    assert [n for n in left if n.endswith(".docx")], left
-    assert f"{folder.name}.job.json" not in left
-    for extra in ((), ("--yes",)):
-        refused = eng("purge", folder.name, *extra, expect=None)
-        assert refused.code != 0 and "not a CoQuill folder" in refused.out
-    assert _tree(folder) == left
+    state = folder / f"{job}.job.json"
+    assert state.name in left, left
+    saved = json.loads(state.read_text("utf-8"))
+    assert saved["unattended"] is True and saved["status"] != "done"
+    assert saved["scalars"]["client_name"]["value"] == ANSWERS["client_name"]
+    assert bool([n for n in left if n.endswith(".docx") and "/" not in n]) == (
+        has_documents
+    )
+    assert bool([n for n in left if n.endswith(".partial")]) == (not has_documents)
+    assert (eng("status").line("open") or "").startswith(job)
+
+    if then == "purge":
+        eng("purge", job, "--yes")
+        assert not folder.exists()
+        return
+    done = eng("finish", job, "--no-pdf")
+    assert done.state == "done"
+    after = _tree(folder)
+    assert [n for n in after if n.endswith(".docx")]
+    assert not [n for n in after if ".tmp-" in n or ".partial" in n or ".lock" in n]
+    saved = json.loads(state.read_text("utf-8"))
+    assert saved["unattended"] is True and saved["status"] == "done"

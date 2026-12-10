@@ -774,7 +774,8 @@ this host and its pid is no longer alive (at once: a command killed mid-call mus
 ENG-5); or it is older than 10 minutes, whatever the host or pid (no engine call lasts that long, so
 this clears a lock left by an earlier cloud session and one whose pid was reused). Otherwise
 `LockedError` ("job open elsewhere", exit 8). Every mutating command holds the lock for the whole call
-and writes the job file once.
+and writes the job file once. The one exception is a `fill` (or a `batch` row) with no gaps, which
+writes it twice: before the render and after it (see below).
 
 **Temp files a killed command left (owner's ruling, 2026-12-06).** A kill between writing a temp file
 and renaming it leaves `<file>.tmp-<pid>-<8 hex>` in the job folder. For the job file and the record
@@ -799,33 +800,41 @@ Commands that take no lock (`status`, `explain`) remove nothing. A command whose
 10 minutes while it was still running would find its temp file gone and fail at the rename, having
 written nothing; no engine call lasts that long.
 
-**A folder a killed `start` or `fill` left (owner's ruling, 2026-12-06).** `start` and `fill` reserve
-`output/<job>/` and save the job file once, at the end. Killed before that save they leave a folder
-with no job file: no command opens it, `status` does not list it, and a retried `start` takes the next
-number. It can hold the answers (a temp copy of the job file) or a rendered document (the staging
-folder). `purge <job>` takes such a folder when every entry directly in it is one of these, by exact
-name, as a real file or folder and never a link:
+**A folder a killed `start` or `fill` left (owner's rulings, 2026-12-06 and 2026-12-10).** `start` and
+`fill` reserve `output/<job>/` and then save the job file. Killed before that first save they leave a
+folder with no job file: no command opens it, `status` does not list it, and a retried `start` takes
+the next number. It holds the answers, in a temp copy of the job file.
+
+`fill` saves before it renders. A `fill` with no gaps saves the job file once the answers are applied,
+runs the finish pipeline, and saves again. Until 2026-12-10 it saved once, at the end, so a kill after
+the documents were moved into place left documents and a record in a folder with no job file, which no
+command could remove. Now a `fill` killed in the render or after it leaves an open unattended job with
+every answer recorded: `status` lists it, `finish <job>` completes it (removing the staging folder and
+any document the killed run left, §9.7), and `purge` removes it. A rerun of `fill` makes a new job and
+leaves that one; nothing marks the two as the same request. The second save extends the first by the
+append-only rule; event data is a snapshot taken when the event is appended, so nothing the render
+does to a value can make it refuse.
+
+So the only thing either command writes in the folder before its first save is its lock and the temp
+files of §9.8 above. `purge <job>` takes a folder with no job file when every entry directly in it is
+one of these, by exact name, as a real file and never a link or a folder:
 
 - the job's lock, `<job>.job.json.lock`;
 - a temp file of the job file;
-- a temp file of the lock whose writer is gone (`util.writer_gone`);
-- the render's staging folder, `.<stem>.partial/`. This one carries no job id; it is the name
-  `finish` already treats as the engine's own.
+- a temp file of the lock whose writer is gone (`util.writer_gone`).
 
-`purge` takes the job's own lock for it, not the lock it uses for an empty folder, so a `start` or
-`fill` still running there refuses the purge (`LockedError`) and a dead one's lock is broken by the
-usual rule. The folder is checked again once the lock is held; a job file that appeared, or any other
-entry, refuses it, and nothing but that dead lock has been removed. The preview and `--yes` apply the same check, and the preview
-breaks a dead lock as any locked command does. One entry of any other name and the folder is refused as
-before ("not a CoQuill folder"): a document, the record, an `inbox/`, another job's files.
+Each name carries the job's id. `purge` takes the job's own lock for it, not the lock it uses for an
+empty folder, so a `start` or `fill` still running there refuses the purge (`LockedError`) and a dead
+one's lock is broken by the usual rule. The folder is checked again once the lock is held; a job file
+that appeared, or any other entry, refuses it, and nothing but that dead lock has been removed. The
+preview and `--yes` apply the same check, and the preview breaks a dead lock as any locked command
+does. One entry of any other name and the folder is refused as before ("not a CoQuill folder"): a
+document, the record, a staging folder, an `inbox/`, another job's files.
 
 Still open:
 
-- **A `fill` killed after its documents were moved into place** leaves the documents, `record.md` and
-  `record.json` and no job file. `purge` refuses that folder, because it cannot tell those documents
-  from the user's own. Saving the job file before the render would close it; that changes "writes the
-  job file once".
-- **Nothing points at such a folder.** `status` shows `open: none`; the user has to notice the folder.
+- **Nothing points at a folder with no job file.** `status` shows `open: none` for a `start` or `fill`
+  killed at its first save; the user has to notice the folder.
 - **Authoring workspaces.** Neither rule above covers them: workspace writers were not checked against
   the workspace lock, and `purge author/<pack>` is as strict as before.
 
